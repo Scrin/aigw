@@ -15,6 +15,8 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	collogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/observe"
@@ -261,13 +263,27 @@ func TestSamplerOverridesAClientsDecisionByDefault(t *testing.T) {
 
 func TestExportEndToEnd(t *testing.T) {
 	var traces, logs atomic.Int64
+	var mu sync.Mutex
+	var eventNames []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		body, _ := io.ReadAll(r.Body)
 		switch r.URL.Path {
 		case TracesPath:
 			traces.Add(1)
 		case LogsPath:
 			logs.Add(1)
+			var req collogs.ExportLogsServiceRequest
+			if err := proto.Unmarshal(body, &req); err == nil {
+				mu.Lock()
+				for _, rl := range req.GetResourceLogs() {
+					for _, sl := range rl.GetScopeLogs() {
+						for _, lr := range sl.GetLogRecords() {
+							eventNames = append(eventNames, lr.GetEventName())
+						}
+					}
+				}
+				mu.Unlock()
+			}
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -300,6 +316,11 @@ func TestExportEndToEnd(t *testing.T) {
 	if traces.Load() == 0 || logs.Load() == 0 {
 		t.Errorf("traces %d, logs %d", traces.Load(), logs.Load())
 	}
+	mu.Lock()
+	if len(eventNames) == 0 || eventNames[0] != "gen_ai.client.inference.exception" {
+		t.Errorf("the exported log record's event name: %q", eventNames)
+	}
+	mu.Unlock()
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	if rec.exports["traces/ok"] == 0 || rec.items["traces"] != 1 || rec.exports["logs/ok"] == 0 {
