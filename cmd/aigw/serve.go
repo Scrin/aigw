@@ -12,10 +12,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Scrin/aigw/internal/api"
+	"github.com/Scrin/aigw/internal/api/openai"
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/backend"
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/gateway"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/metrics"
 	"github.com/Scrin/aigw/internal/server"
@@ -37,7 +40,7 @@ func serve(args []string, stderr io.Writer) error {
 
 // runServer is serve's body, with the environment and output as parameters for tests. ready, when set, is told the
 // listeners' addresses once they're up.
-func runServer(ctx context.Context, file string, env config.Env, out io.Writer, ready func(apiAddr, metricsAddr string)) error {
+func runServer(ctx context.Context, file string, env config.Env, out io.Writer, listening func(apiAddr, metricsAddr string)) error {
 	cfg, _, err := loadConfig(file)
 	if err != nil {
 		return err
@@ -67,9 +70,12 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		}
 	}
 
+	// The API modules: the only place they're wired in.
+	modules := api.NewRegistry([]api.Module{openai.New()}, nil)
+
 	m := metrics.New(cfg)
 	root.CountLines(m.LogLine)
-	m.Init(bounds(cfg))
+	m.Init(bounds(cfg, gateway.APIs(modules)))
 
 	provider, err := telemetry.Setup(ctx, tel, m, root.Component(logging.Telemetry))
 	if err != nil {
@@ -91,10 +97,36 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	if err != nil {
 		return err
 	}
-	_ = apiAuth
 	metricsAuth, err := auth.ForMetrics(cfg, m, clk)
 	if err != nil {
 		return err
+	}
+	backends := make([]*backend.Backend, 0, len(cfg.Backends))
+	for i := range cfg.Backends {
+		b, err := backend.New(cfg, &cfg.Backends[i], secrets[cfg.Backends[i].Name], m)
+		if err != nil {
+			return err
+		}
+		backends = append(backends, b)
+	}
+	defer func() {
+		for _, b := range backends {
+			b.CloseIdle()
+		}
+	}()
+	registry := backend.NewRegistry(cfg)
+	ready := func() bool { return registry.Ready(cfg.Server.Readiness) }
+	m.Ready(ready())
+	gw := gateway.New(gateway.Options{
+		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: m,
+		Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
+	})
+	disc := &backend.Discoverer{
+		Backends: backends, Registry: registry, Modules: modules, Clock: clk, Observer: m,
+		Propagator: provider.Propagator, Log: root.Component(logging.Discovery), OnChange: func() { m.Ready(ready()) },
+	}
+	if tel.TracesEnabled && cfg.Telemetry.Traces.Discovery {
+		disc.Tracer = provider.Tracer
 	}
 
 	relaxed := relaxations(cfg, tel, levels)
@@ -110,13 +142,17 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 
 	srv, err := server.New(server.Options{
 		Config: cfg, Telemetry: provider, Observer: m, Metrics: m.Handler(), MetricsAuth: metricsAuth,
-		Ready: func() bool { return cfg.Server.Readiness == config.ReadyAlways },
-		Log:   root.Component(logging.Server),
+		Ready: ready, Routes: gw.Routes(), Log: root.Component(logging.Server),
 	})
 	if err != nil {
 		return err
 	}
-	err = srv.Run(ctx, ready)
+	discCtx, stopDiscovery := context.WithCancel(ctx)
+	discDone := make(chan struct{})
+	go func() { disc.Run(discCtx); close(discDone) }()
+	err = srv.Run(ctx, listening)
+	stopDiscovery()
+	<-discDone
 	log.Log(context.Background(), logging.LevelNotice, "stopped")
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
@@ -133,9 +169,9 @@ func resolveSecrets(cfg *config.Config, env config.Env) (map[string]backend.Secr
 }
 
 // bounds are the label values metrics create every series for at startup.
-func bounds(cfg *config.Config) metrics.Bounds {
+func bounds(cfg *config.Config, apis []string) metrics.Bounds {
 	b := metrics.Bounds{
-		Clients: map[string][]string{}, Realms: []string{auth.RealmAPI, auth.RealmMetrics},
+		Clients: map[string][]string{}, APIs: apis, Realms: []string{auth.RealmAPI, auth.RealmMetrics},
 		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components,
 	}
 	for _, n := range logging.Names {

@@ -100,7 +100,7 @@ hasn't succeeded), `unknown_model`, `unsupported_endpoint` (e.g. stored response
 Every request to a backend: inference attempts and discovery polls. Attempt `outcome` is `ok`, `connect_error`,
 `connection_lost`, `timeout`, `status_429`, `status_4xx`, `status_500`, `status_502`, `status_503`, `status_504`,
 `status_5xx` or `cancelled`. Retry `reason` is `connect`, `connection_lost`, `status_429`, `status_502`,
-`status_503` or `status_504`. Connection `phase` is `dns`, `connect` or `tls`; `reused` is `true` or `false`.
+`status_503`, `status_504`, or `status_other` for a status added to `retries.on_status`. Connection `phase` is `dns`, `connect` or `tls`; `reused` is `true` or `false`.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|

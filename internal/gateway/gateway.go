@@ -1,0 +1,291 @@
+// Package gateway is aigw's API-neutral core: for every request it authenticates the client, resolves the model to a
+// backend, checks the client may use it, chooses the path (straight through when the backend speaks the client's
+// API, else through a translator), calls the backend with retries, relays the response, and records everything
+// that happened. It knows APIs only through the interfaces in internal/api, and never imports a module.
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/Scrin/aigw/internal/api"
+	"github.com/Scrin/aigw/internal/auth"
+	"github.com/Scrin/aigw/internal/backend"
+	"github.com/Scrin/aigw/internal/clock"
+	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/logging"
+	"github.com/Scrin/aigw/internal/observe"
+	"github.com/Scrin/aigw/internal/router"
+	"github.com/Scrin/aigw/internal/server"
+	"github.com/Scrin/aigw/internal/telemetry"
+)
+
+// Options are what the gateway needs.
+type Options struct {
+	Config    *config.Config
+	Modules   *api.Registry
+	Backends  []*backend.Backend
+	Registry  *backend.Registry
+	Auth      *auth.Authenticator
+	Observer  observe.All
+	Telemetry *telemetry.Provider
+	Clock     clock.Clock
+	Log       *slog.Logger
+}
+
+// Gateway serves the API routes of every module.
+type Gateway struct {
+	o        Options
+	cfg      *config.Config
+	backends map[string]*backend.Backend
+	router   *router.Router
+	clients  map[string]config.ClientSettings
+	obs      observe.All
+	tracer   trace.Tracer
+	prop     propagation.TextMapPropagator
+	log      *slog.Logger
+	clk      clock.Clock
+	// capture is the global content capture mode, the config's or OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT's.
+	capture config.CaptureMode
+}
+
+// New builds the gateway.
+func New(o Options) *Gateway {
+	if o.Observer == nil {
+		o.Observer = observe.Nop{}
+	}
+	if o.Clock == nil {
+		o.Clock = clock.Real{}
+	}
+	g := &Gateway{
+		o: o, cfg: o.Config, backends: map[string]*backend.Backend{}, clients: map[string]config.ClientSettings{},
+		obs: o.Observer, log: logging.Or(o.Log), clk: o.Clock, capture: config.NoContent,
+		router: &router.Router{States: o.Registry, Default: o.Config.Routing.DefaultBackend},
+	}
+	for _, b := range o.Backends {
+		g.backends[b.Name] = b
+	}
+	for i := range o.Config.Clients {
+		c := &o.Config.Clients[i]
+		g.clients[c.Name] = o.Config.ClientSettings(c)
+	}
+	if o.Telemetry != nil {
+		g.tracer, g.prop = o.Telemetry.Tracer, o.Telemetry.Propagator
+		g.capture = o.Telemetry.Settings.CaptureContent
+	} else {
+		g.tracer = noop.NewTracerProvider().Tracer("")
+		g.prop = propagation.NewCompositeTextMapPropagator()
+	}
+	return g
+}
+
+// APIs are the aigw_api label values of every inbound endpoint, for metrics that start their series at zero.
+func APIs(modules *api.Registry) []string {
+	var out []string
+	for _, m := range modules.Modules() {
+		for _, ep := range m.Inbound().Endpoints() {
+			if !slices.Contains(out, ep.Name) {
+				out = append(out, ep.Name)
+			}
+		}
+	}
+	return out
+}
+
+// Routes are the server routes of every module's endpoints.
+func (g *Gateway) Routes() []server.Route {
+	var out []server.Route
+	for _, m := range g.o.Modules.Modules() {
+		for _, ep := range m.Inbound().Endpoints() {
+			out = append(out, server.Route{Method: ep.Method, Path: ep.Path, Handler: g.handler(m, ep)})
+		}
+	}
+	return out
+}
+
+func (g *Gateway) handler(m api.Module, ep api.Endpoint) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rq := &request{g: g, w: w, r: r, mod: m, in: m.Inbound(), ep: ep, start: time.Now()}
+		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("aigw.api", ep.Name))
+		if !rq.authenticate() {
+			return
+		}
+		switch ep.Kind {
+		case api.KindInference:
+			rq.inference()
+		case api.KindModels:
+			rq.listModels()
+		case api.KindModel:
+			rq.showModel()
+		case api.KindUnsupported:
+			rq.reject("unsupported_endpoint", api.Errorf(api.ErrNotFound, "unsupported_endpoint", ep.Explanation))
+		}
+	})
+}
+
+// request is one request's state, from authentication to the log line.
+type request struct {
+	g     *Gateway
+	w     http.ResponseWriter
+	r     *http.Request
+	mod   api.Module
+	in    api.Inbound
+	ep    api.Endpoint
+	start time.Time
+
+	client  string
+	cs      config.ClientSettings
+	model   string
+	backend string
+}
+
+func (rq *request) ctx() context.Context { return rq.r.Context() }
+
+// challenge is the WWW-Authenticate value on a 401.
+func (rq *request) challenge() string {
+	realm := rq.g.cfg.Auth.Realm
+	return fmt.Sprintf(`Bearer realm="%s", Basic realm="%s"`, realm, realm)
+}
+
+// authenticate checks the request's credential, answering 401 when it fails.
+func (rq *request) authenticate() bool {
+	span := trace.SpanFromContext(rq.ctx())
+	o := rq.g.o.Auth.Check(rq.ctx(), rq.in.Credential(rq.r))
+	if o.Cache != "" {
+		span.SetAttributes(attribute.String("aigw.auth.cache", o.Cache))
+	}
+	if o.Wait > 0 {
+		span.SetAttributes(attribute.Float64("aigw.auth.wait", o.Wait.Seconds()))
+	}
+	span.SetAttributes(attribute.String("aigw.auth.result", o.Result))
+	if !o.OK() {
+		msg := "invalid credentials"
+		if o.Result == auth.ResultMissing {
+			msg = "no credentials: send Authorization: Bearer <token> or Basic auth"
+		}
+		span.SetAttributes(attribute.String("error.type", "auth_"+o.Result))
+		rq.in.WriteError(rq.w, api.Errorf(api.ErrUnauthenticated, "invalid_api_key", msg), rq.challenge())
+		rq.logLine(http.StatusUnauthorized, "auth_"+o.Result, nil)
+		return false
+	}
+	rq.client = o.Client
+	rq.cs = rq.g.clients[o.Client]
+	span.SetAttributes(attribute.String("aigw.client", o.Client))
+	return true
+}
+
+// allowed returns the client's backend restriction, or nil for none.
+func (rq *request) allowed() func(string) bool {
+	if rq.cs.Backends == nil {
+		return nil
+	}
+	return func(b string) bool { return slices.Contains(rq.cs.Backends, b) }
+}
+
+// reject refuses a request before it reaches a backend: counted by reason, the reason on the span and in the log,
+// and the client told in its API's shape.
+func (rq *request) reject(reason string, e *api.Error) {
+	rq.g.obs.RequestRejected(rq.client, rq.ep.Name, reason)
+	trace.SpanFromContext(rq.ctx()).SetAttributes(attribute.String("error.type", reason))
+	rq.in.WriteError(rq.w, e, "")
+	rq.logLine(e.Status, reason, nil)
+}
+
+// routeError is what a client hears for a model that doesn't route. An unknown backend, a refused one and an unknown
+// model get the same answer, so a restricted client learns nothing about backends it can't use.
+func routeError(reason, model string) *api.Error {
+	switch reason {
+	case router.ReasonBadModel:
+		return api.Errorf(api.ErrBadRequest, "invalid_model", fmt.Sprintf("model %q has no backend prefix: name it <backend>/<model>", model))
+	case router.ReasonBackendUnavailable:
+		return api.Errorf(api.ErrUnavailable, "backend_unavailable", fmt.Sprintf("model %q: its backend's models haven't been discovered yet; try again shortly", model))
+	default:
+		return api.Errorf(api.ErrNotFound, "model_not_found", fmt.Sprintf("model %q not found", model))
+	}
+}
+
+// listModels lists the models the client may use.
+func (rq *request) listModels() {
+	allowed := rq.allowed()
+	var list []api.ListedModel
+	for _, name := range rq.g.o.Registry.Names() {
+		if allowed != nil && !allowed(name) {
+			continue
+		}
+		st, _ := rq.g.o.Registry.Get(name)
+		for _, m := range st.List {
+			list = append(list, rq.listed(name, m))
+		}
+	}
+	if list == nil {
+		list = []api.ListedModel{}
+	}
+	rq.in.WriteModels(rq.w, list)
+	rq.logLine(http.StatusOK, "ok", nil)
+}
+
+func (rq *request) listed(backendName string, m api.ModelInfo) api.ListedModel {
+	lm := api.ListedModel{ID: backendName + "/" + m.ID, Backend: backendName, Info: m}
+	if rq.g.cfg.Routing.RewriteOwnedBy {
+		lm.OwnedBy = backendName
+	}
+	return lm
+}
+
+// showModel shows one model the client may use.
+func (rq *request) showModel() {
+	id := rq.r.PathValue("id")
+	rq.model = id
+	route, reason := rq.g.router.Resolve(id, rq.allowed())
+	if reason == "" && route.Forwarded {
+		reason = router.ReasonUnknownModel
+	}
+	if reason != "" {
+		rq.reject(reason, routeError(reason, id))
+		return
+	}
+	st, _ := rq.g.o.Registry.Get(route.Backend)
+	rq.backend = route.Backend
+	rq.in.WriteModel(rq.w, rq.listed(route.Backend, st.Models[route.Model]))
+	rq.logLine(http.StatusOK, "ok", nil)
+}
+
+// readBody reads the body up to the client's limit.
+func (rq *request) readBody() ([]byte, bool, error) {
+	limit := rq.cs.MaxRequestBody
+	b, err := io.ReadAll(io.LimitReader(rq.r.Body, limit+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(b)) > limit {
+		return nil, true, nil
+	}
+	return b, false, nil
+}
+
+// shuttingDown reports whether the request's context was cancelled because the shutdown grace ran out.
+func shuttingDown(ctx context.Context) bool { return errors.Is(context.Cause(ctx), api.ErrShutdown) }
+
+// logLine writes the request's line: one INFO line per request, unless logging.request_line is off.
+func (rq *request) logLine(status int, outcome string, extra []any) {
+	if !rq.g.cfg.Logging.RequestLine {
+		return
+	}
+	attrs := []any{
+		"client", rq.client, "api", rq.ep.Name, "backend", rq.backend, "model", rq.model,
+		"status", status, "outcome", outcome, "duration", time.Since(rq.start),
+		"client_address", api.ClientAddress(rq.ctx()),
+	}
+	rq.g.log.InfoContext(rq.ctx(), "request", append(attrs, extra...)...)
+}

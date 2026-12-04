@@ -25,7 +25,7 @@ linters:
       - std-error-handling
     rules:
       - path: _test\.go
-        linters: [gosec, noctx, bodyclose]
+        linters: [gosec, noctx, bodyclose, usestdlibvars]
 
 formatters:
   enable:

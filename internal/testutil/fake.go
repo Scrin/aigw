@@ -1,0 +1,316 @@
+// Package testutil has the fakes aigw's tests run against: an OpenAI-compatible backend whose behaviour each test
+// scripts, so tests need no network.
+package testutil
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Received is one request the fake got.
+type Received struct {
+	Method, Path string
+	Header       http.Header
+	Body         map[string]any
+	Raw          []byte
+}
+
+// Step scripts how the fake answers one inference request. The zero Step answers successfully.
+type Step struct {
+	// Status answers with this error status and Body (or an OpenAI-style error).
+	Status     int
+	RetryAfter string
+	Body       string
+	// Drop closes the connection without answering.
+	Drop bool
+	// Stall waits before answering.
+	Stall time.Duration
+	// StallAfter, for a stream, waits StallFor after this many chunks.
+	StallAfter int
+	StallFor   time.Duration
+	// BreakAfter, for a stream, drops the connection after this many chunks.
+	BreakAfter int
+	// NoUsage ignores stream_options.include_usage, as some backends do.
+	NoUsage bool
+}
+
+// Fake is a fake OpenAI-compatible backend under /v1.
+type Fake struct {
+	*httptest.Server
+	mu           sync.Mutex
+	models       []string
+	modelsStatus int
+	script       []Step
+	received     []Received
+	// Words are the content a successful completion streams, one chunk each.
+	Words []string
+}
+
+// NewFake starts a fake serving the given models.
+func NewFake(models ...string) *Fake {
+	f := &Fake{models: models, Words: []string{"Hel", "lo", "!"}}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	return f
+}
+
+// BaseURL is the fake's OpenAI base URL.
+func (f *Fake) BaseURL() string { return f.URL + "/v1" }
+
+// SetModels changes the models the fake lists.
+func (f *Fake) SetModels(models ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.models = models
+}
+
+// FailModels makes the model list answer with status (0 to answer again).
+func (f *Fake) FailModels(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modelsStatus = status
+}
+
+// Script queues how the next inference requests are answered, one step each.
+func (f *Fake) Script(steps ...Step) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.script = append(f.script, steps...)
+}
+
+// Received returns the inference requests the fake got.
+func (f *Fake) Received() []Received {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Received(nil), f.received...)
+}
+
+// Last returns the last inference request the fake got.
+func (f *Fake) Last() Received {
+	r := f.Received()
+	if len(r) == 0 {
+		return Received{}
+	}
+	return r[len(r)-1]
+}
+
+func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+		f.serveModels(w)
+		return
+	}
+	raw, _ := io.ReadAll(r.Body)
+	var body map[string]any
+	_ = json.Unmarshal(raw, &body)
+	f.mu.Lock()
+	f.received = append(f.received, Received{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: body, Raw: raw})
+	var step Step
+	if len(f.script) > 0 {
+		step, f.script = f.script[0], f.script[1:]
+	}
+	words := f.Words
+	f.mu.Unlock()
+
+	if step.Stall > 0 {
+		select {
+		case <-time.After(step.Stall):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if step.Drop {
+		drop(w)
+		return
+	}
+	if step.Status != 0 {
+		if step.RetryAfter != "" {
+			w.Header().Set("Retry-After", step.RetryAfter)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(step.Status)
+		b := step.Body
+		if b == "" {
+			b = fmt.Sprintf(`{"error":{"message":"fake error %d","type":"server_error"}}`, step.Status)
+		}
+		_, _ = io.WriteString(w, b)
+		return
+	}
+	model, _ := body["model"].(string)
+	switch r.URL.Path {
+	case "/v1/chat/completions":
+		if stream, _ := body["stream"].(bool); stream {
+			f.streamChat(w, r, model, body, step, words)
+			return
+		}
+		writeJSON(w, map[string]any{
+			"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": model,
+			"choices": []any{map[string]any{
+				"index": 0, "finish_reason": "stop",
+				"message": map[string]any{"role": "assistant", "content": strings.Join(words, "")},
+			}},
+			"usage": map[string]any{
+				"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+				"prompt_tokens_details": map[string]any{"cached_tokens": 4},
+			},
+		})
+	case "/v1/embeddings":
+		writeJSON(w, map[string]any{
+			"object": "list", "model": model,
+			"data":  []any{map[string]any{"object": "embedding", "index": 0, "embedding": []float64{0.1, 0.2}}},
+			"usage": map[string]any{"prompt_tokens": 3, "total_tokens": 3},
+		})
+	case "/v1/responses":
+		f.serveResponses(w, r, model, body, step, words)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *Fake) serveModels(w http.ResponseWriter) {
+	f.mu.Lock()
+	models, status := f.models, f.modelsStatus
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		return
+	}
+	data := make([]any, 0, len(models))
+	for _, m := range models {
+		data = append(data, map[string]any{"id": m, "object": "model", "created": 1700000000, "owned_by": "library"})
+	}
+	writeJSON(w, map[string]any{"object": "list", "data": data})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Request-Id", "fake-req-1")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// drop closes the connection under the response without answering.
+func drop(w http.ResponseWriter) {
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		return
+	}
+	conn, _, err := hj.Hijack()
+	if err == nil {
+		_ = conn.Close()
+	}
+}
+
+// streamer writes SSE events, stalling or breaking where the step says.
+type streamer struct {
+	w     http.ResponseWriter
+	r     *http.Request
+	step  Step
+	count int
+}
+
+// send writes one event; it returns false when the stream should stop.
+func (s *streamer) send(event, data string) bool {
+	if s.step.BreakAfter > 0 && s.count >= s.step.BreakAfter {
+		drop(s.w)
+		return false
+	}
+	if s.step.StallAfter > 0 && s.count == s.step.StallAfter {
+		select {
+		case <-time.After(s.step.StallFor):
+		case <-s.r.Context().Done():
+			return false
+		}
+	}
+	if event != "" {
+		fmt.Fprintf(s.w, "event: %s\n", event)
+	}
+	fmt.Fprintf(s.w, "data: %s\n\n", data)
+	s.w.(http.Flusher).Flush()
+	s.count++
+	return true
+}
+
+func (f *Fake) streamChat(w http.ResponseWriter, r *http.Request, model string, body map[string]any, step Step, words []string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Request-Id", "fake-req-1")
+	w.WriteHeader(http.StatusOK)
+	includeUsage := false
+	if so, ok := body["stream_options"].(map[string]any); ok {
+		includeUsage, _ = so["include_usage"].(bool)
+	}
+	includeUsage = includeUsage && !step.NoUsage
+	s := &streamer{w: w, r: r, step: step}
+	usageField := ""
+	if includeUsage {
+		usageField = `,"usage":null`
+	}
+	chunk := func(delta, finish string) string {
+		f := "null"
+		if finish != "" {
+			f = `"` + finish + `"`
+		}
+		return fmt.Sprintf(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":%q,"choices":[{"index":0,"delta":%s,"finish_reason":%s}]%s}`,
+			model, delta, f, usageField)
+	}
+	if !s.send("", chunk(`{"role":"assistant","content":""}`, "")) {
+		return
+	}
+	for _, word := range words {
+		d, _ := json.Marshal(map[string]string{"content": word})
+		if !s.send("", chunk(string(d), "")) {
+			return
+		}
+	}
+	if !s.send("", chunk(`{}`, "stop")) {
+		return
+	}
+	if includeUsage {
+		u := fmt.Sprintf(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":%q,"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":%d,"total_tokens":%d}}`,
+			model, len(words), 10+len(words))
+		if !s.send("", u) {
+			return
+		}
+	}
+	s.send("", "[DONE]")
+}
+
+func (f *Fake) serveResponses(w http.ResponseWriter, r *http.Request, model string, body map[string]any, step Step, words []string) {
+	text := strings.Join(words, "")
+	resp := func(status string, withUsage bool) map[string]any {
+		m := map[string]any{"id": "resp_1", "object": "response", "model": model, "status": status, "output": []any{}}
+		if status == "completed" {
+			m["output"] = []any{map[string]any{
+				"type": "message", "role": "assistant",
+				"content": []any{map[string]any{"type": "output_text", "text": text}},
+			}}
+		}
+		if withUsage {
+			m["usage"] = map[string]any{
+				"input_tokens": 8, "output_tokens": len(words), "total_tokens": 8 + len(words),
+				"output_tokens_details": map[string]any{"reasoning_tokens": 1},
+			}
+		}
+		return m
+	}
+	if stream, _ := body["stream"].(bool); !stream {
+		writeJSON(w, resp("completed", true))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	s := &streamer{w: w, r: r, step: step}
+	enc := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	if !s.send("response.created", enc(map[string]any{"type": "response.created", "response": resp("in_progress", false)})) {
+		return
+	}
+	for _, word := range words {
+		if !s.send("response.output_text.delta", enc(map[string]any{"type": "response.output_text.delta", "delta": word})) {
+			return
+		}
+	}
+	s.send("response.completed", enc(map[string]any{"type": "response.completed", "response": resp("completed", !step.NoUsage)}))
+}

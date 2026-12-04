@@ -383,3 +383,6 @@ func (b *countingBody) Read(p []byte) (int, error) {
 	b.n += int64(n)
 	return n, err
 }
+
+// Handler is the API listener's handler, middleware and all, for tests that serve it themselves.
+func (s *Server) Handler() http.Handler { return s.api.Handler }

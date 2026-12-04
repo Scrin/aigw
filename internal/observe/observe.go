@@ -211,7 +211,7 @@ var (
 	// AttemptOutcomes are how one attempt at a backend call ends.
 	AttemptOutcomes = []string{"ok", "connect_error", "connection_lost", "timeout", "status_429", "status_4xx", "status_500", "status_502", "status_503", "status_504", "status_5xx", "cancelled"}
 	// RetryReasons are what failed before a retry.
-	RetryReasons = []string{"connect", "connection_lost", "status_429", "status_502", "status_503", "status_504"}
+	RetryReasons = []string{"connect", "connection_lost", "status_429", "status_502", "status_503", "status_504", "status_other"}
 	// PollOutcomes are how a discovery poll ends.
 	PollOutcomes = []string{"ok", "connect_error", "timeout", "bad_status", "bad_body"}
 	// Signals are the telemetry signals.

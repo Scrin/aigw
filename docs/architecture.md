@@ -1,0 +1,112 @@
+# How aigw is built
+
+aigw separates *what is being asked* (an inference call: who, which model, streaming or not, how many tokens it used)
+from *how it's spelled on the wire* (an API: OpenAI's today, others such as Anthropic's later). An API-neutral core
+handles every request; API modules know the wire formats.
+
+```
+                       ┌──────────────────────────────── aigw ────────────────────────────────┐
+ OpenAI clients ──────►│ inbound API ─► gateway core (API-neutral) ──► outbound API           │──► OpenAI-compatible backends
+ (agents, SDKs, curl)  │  openai          auth → route → access → path      openai            │    (Ollama, vLLM, …)
+ [other APIs' clients]►│  [others]                                           [others]         │──► [backends of other APIs]
+                       │                                                                      │
+                       │ path: straight through when the backend speaks the client's API,     │
+                       │       otherwise through a translator                                 │
+                       │ observe: spans, GenAI events, GenAI + gateway metrics, log line      │
+                       │ discovery loop → model registry      /metrics  /healthz  /readyz     │
+                       └─────────────────┬────────────────────────────────────────────────────┘
+                                         └── OTLP (http/protobuf | grpc) ──► Tempo, Loki, a collector
+```
+
+## The packages
+
+| Package | Role |
+|---|---|
+| `cmd/aigw` | The CLI, and the only place API modules are wired in. |
+| `internal/server` | Listeners, routes under the base path, per-request middleware (SERVER span, trace headers, HTTP metrics, client address), probes, `/metrics`, graceful shutdown. |
+| `internal/gateway` | The core: authentication, routing, access, path choice, the call with retries, relay, and every metric, span and log line of a call. |
+| `internal/api` | The API-neutral types (`Request`, `Usage`, `Observation`, `Content`, typed errors) and the interfaces a module implements. |
+| `internal/api/openai` | The OpenAI module. |
+| `internal/sse` | Server-sent events, shared by every streaming API. |
+| `internal/auth` | Credential checks; the API decides where credentials are, `auth` checks them. |
+| `internal/router` | Model ID → backend and backend model, with the client's restriction. |
+| `internal/backend` | The outbound client per backend, secrets, discovery and the model registry. |
+| `internal/observe` | The observer interfaces the core reports through, and the fixed label value sets. |
+| `internal/metrics` | The Prometheus implementation of the observers. |
+| `internal/telemetry` | Settings, the tracer, sampler, propagation, OTLP export with its own batching, GenAI events. |
+
+A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module and no Prometheus.
+
+## A request's way through
+
+For `POST /v1/chat/completions`:
+
+1. The server's middleware starts the SERVER span (continuing a client's `traceparent`; the operator's sampler
+   decides whether it's recorded), sets the trace headers, and records the HTTP metrics when the request ends.
+2. The inbound side finds the credential (OpenAI: the `Authorization` header) and `auth` checks it.
+3. The inbound side parses the body into an `api.Request`: the model as the client named it, streaming, whether
+   the client asked for usage, the parameters for the span, and the module's own representation, opaque to the core.
+4. The router splits the model on its first `/` (a default backend takes names without one) and checks, in order:
+   the backend exists and the client may use it (one 404 for both), its first discovery succeeded (else 503), and
+   it serves the model (else 404, unless it forwards unknown models).
+5. The path: straight through when the backend speaks the client's API; else through a translator from the
+   client's API to one the backend speaks; else a clear error.
+6. The outbound side prepares the upstream body: the backend's model name, and for OpenAI streams
+   `stream_options.include_usage`.
+7. The core starts the GenAI CLIENT span for the logical call, then makes attempts, each with its own HTTP CLIENT
+   span and the backend's credentials and trace context. Failures that may be retried are, with backoff, while
+   nothing has reached the client.
+8. The outbound side's observer reads the backend's response, in the backend's API: usage, finish reasons, IDs,
+   and the output when capturing content. A translator, if any, converts what the backend sent into the client's
+   API; then the inbound side's presenter shapes it for the client (the model's name, usage the client didn't ask
+   for held back). Streams go event by event, flushed after each.
+9. The core ends the spans, records the GenAI and request metrics through the observers, captures content if the
+   call's mode says so, and writes the request's log line.
+
+Observation reads the backend's side, before anything is translated, so a translated call is measured exactly as a
+direct one, in the backend's terms.
+
+## An API module
+
+A module implements `api.Module`: its name, an `Inbound` and an `Outbound`.
+
+- **Inbound**, how clients speak the API to aigw: the endpoints it serves (inference, model list, one model, or
+  unsupported), where credentials are, parsing a request, rendering aigw's own errors and the model list, and a
+  presenter per call.
+- **Outbound**, how aigw speaks it to a backend: the provider name for telemetry, the upstream paths, the model
+  list's path and parser (for discovery), preparing the upstream body, converting a request's content into the GenAI
+  conventions' structure, an observer per call, and the API's own span attributes.
+
+Each module converts usage into the conventions' meaning, input including cached tokens and output including
+reasoning tokens, so the core and the metrics never see an API's own counting.
+
+## Translators
+
+A translator converts between two APIs: it reads the client's raw body and writes a request body in the backend's
+API, naming the backend API's endpoint, which that API's module then parses as its own; it converts whole response
+bodies and stream events back. Modules' representations stay private to them. The registry holds translators by
+pair; the core picks one only when the backend doesn't speak the client's API.
+
+The test suite has a made-up second API and a translator from it to OpenAI's, run through the core, so the core
+can't quietly become OpenAI-shaped.
+
+## Adding an API
+
+To add, say, Anthropic's Messages API:
+
+1. A module `internal/api/anthropic`: inbound (`POST /v1/messages`, the model list in Anthropic's shape,
+   credentials from `x-api-key` or `Authorization: Bearer`, errors in Anthropic's shape) and outbound (`/v1/messages`
+   upstream, usage normalised: input = `input_tokens` + cache reads + cache writes, provider `anthropic`).
+2. Its name in `config.KnownAPIs`, so backends can list it under `apis:`; an auth kind for `x-api-key` backends.
+3. Translators in `internal/translate` for the pairs wanted, e.g. Anthropic Messages to OpenAI Chat Completions.
+4. Wire them in `cmd/aigw`.
+
+The core, the metrics, the spans and the logs need no change.
+
+## Discovery and readiness
+
+Each backend's model list is polled on its interval, through the first API it speaks that aigw has a module for, and
+filtered by its include and exclude patterns. The registry publishes each backend's state as an immutable snapshot,
+so requests read it without locks. A failed poll keeps the last good list routing and marks the backend down. A
+backend with a static model list is ready from the start. Readiness (`/readyz`, `aigw_ready`) follows
+`server.readiness`.

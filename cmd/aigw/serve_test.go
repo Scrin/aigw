@@ -34,7 +34,7 @@ func (s *syncBuffer) String() string {
 }
 
 // startServer runs aigw serve with the config yaml, and returns its addresses and a stop function.
-func startServer(t *testing.T, yaml string, env map[string]string) (apiAddr, metricsAddr string, logs *syncBuffer, stop func() error) {
+func startServer(t *testing.T, yaml string) (apiAddr, metricsAddr string, logs *syncBuffer, stop func() error) {
 	t.Helper()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "aigw.yaml")
@@ -45,7 +45,7 @@ func startServer(t *testing.T, yaml string, env map[string]string) (apiAddr, met
 	logs = &syncBuffer{}
 	addrs := make(chan [2]string, 1)
 	done := make(chan error, 1)
-	e := config.Env{Getenv: func(k string) string { return env[k] }, ReadFile: os.ReadFile}
+	e := config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}
 	go func() {
 		done <- runServer(ctx, file, e, logs, func(a, m string) { addrs <- [2]string{a, m} })
 	}()
@@ -97,7 +97,7 @@ logging: { level: debug }
 }
 
 func TestServeProbesAndMetrics(t *testing.T) {
-	api, _, logs, stop := startServer(t, testConfig(auth.HashToken("aigw_metrics")), nil)
+	api, _, logs, stop := startServer(t, testConfig(auth.HashToken("aigw_metrics")))
 	base := "http://" + api
 	if code, h, body := get(t, base+"/healthz", ""); code != 200 || body != "ok\n" || h.Get("X-Trace-Id") != "" {
 		t.Errorf("healthz: %d %q, trace id %q (probes aren't traced by default)", code, body, h.Get("X-Trace-Id"))
@@ -138,7 +138,7 @@ func TestServeProbesAndMetrics(t *testing.T) {
 
 func TestServeSeparateMetricsListener(t *testing.T) {
 	cfg := strings.Replace(testConfig(auth.HashToken("aigw_metrics")), "metrics: { auth:", `metrics: { listen: "127.0.0.1:0", auth:`, 1)
-	api, metricsAddr, _, stop := startServer(t, cfg, nil)
+	api, metricsAddr, _, stop := startServer(t, cfg)
 	defer func() { _ = stop() }()
 	if code, _, _ := get(t, "http://"+api+"/metrics", "Bearer aigw_metrics"); code != 404 {
 		t.Errorf("/metrics on the API listener: %d", code)
@@ -150,7 +150,7 @@ func TestServeSeparateMetricsListener(t *testing.T) {
 
 func TestServeOpenMetricsWarns(t *testing.T) {
 	cfg := strings.Replace(testConfig(""), `metrics: { auth: { bearer_token_hashes: [""] } }`, "metrics: { auth: none }", 1)
-	api, _, logs, stop := startServer(t, cfg, nil)
+	api, _, logs, stop := startServer(t, cfg)
 	if code, _, body := get(t, "http://"+api+"/metrics", ""); code != 200 || !strings.Contains(body, `aigw_config_relaxed_security{aigw_backend="",setting="metrics_auth_none"} 1`) {
 		t.Errorf("open metrics: %d", code)
 	}
