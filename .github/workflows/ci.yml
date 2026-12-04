@@ -100,6 +100,8 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: mode=max
           sbom: true
+      # Each platform is pulled, checked and removed in turn: the runner's classic image store keeps one image per
+      # digest reference, so pulling the next platform under the same reference would fail ("cannot overwrite digest").
       - name: Check the image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -116,4 +118,5 @@ jobs:
             test "$user" = "65532:65532"
             test "$size" -le $((IMAGE_MAX_MB * 1024 * 1024))
             docker run --rm --platform "$platform" "$ref" version
+            docker image rm "$ref" >/dev/null
           done
