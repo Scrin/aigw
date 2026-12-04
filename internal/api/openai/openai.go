@@ -44,6 +44,13 @@ type outbound struct{}
 func (inbound) Endpoints() []api.Endpoint {
 	return []api.Endpoint{
 		{Name: "openai_chat_completions", Method: http.MethodPost, Path: "/v1/chat/completions", Kind: api.KindInference, Operation: api.OpChat, Op: opChat},
+		{Name: "openai_responses", Method: http.MethodPost, Path: "/v1/responses", Kind: api.KindInference, Operation: api.OpChat, Op: opResponses},
+		{
+			Name: "openai_responses", Path: "/v1/responses/{rest...}", Kind: api.KindUnsupported,
+			Explanation: "aigw doesn't serve stored responses yet: retrieving, deleting, cancelling and listing a response's input " +
+				"items need to know which backend made it. previous_response_id works, as the model picks the same backend.",
+		},
+		{Name: "openai_embeddings", Method: http.MethodPost, Path: "/v1/embeddings", Kind: api.KindInference, Operation: api.OpEmbeddings, Op: opEmbeddings},
 		{Name: "openai_models", Method: http.MethodGet, Path: "/v1/models", Kind: api.KindModels},
 		{Name: "openai_models", Method: http.MethodGet, Path: "/v1/models/{id...}", Kind: api.KindModel},
 	}

@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	lognoop "go.opentelemetry.io/otel/log/noop"
 	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -68,6 +70,49 @@ type harness struct {
 	registry *backend.Registry
 	disc     *backend.Discoverer
 	backends []*backend.Backend
+	events   *logRecorder
+}
+
+// logRecorder records the log records the gateway emits: its GenAI events.
+type logRecorder struct {
+	mu   sync.Mutex
+	recs []sdklog.Record
+}
+
+func (r *logRecorder) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
+func (r *logRecorder) OnEmit(_ context.Context, rec *sdklog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.recs = append(r.recs, rec.Clone())
+	return nil
+}
+func (r *logRecorder) Shutdown(context.Context) error   { return nil }
+func (r *logRecorder) ForceFlush(context.Context) error { return nil }
+
+// named returns the recorded events with a name.
+func (r *logRecorder) named(name string) []sdklog.Record {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []sdklog.Record
+	for _, rec := range r.recs {
+		if rec.EventName() == name {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func recordAttr(rec sdklog.Record, key string) (attribute.Value, bool) {
+	var v attribute.Value
+	found := false
+	rec.WalkAttributes(func(kv attribute.KeyValue) bool {
+		if string(kv.Key) == key {
+			v, found = kv.Value, true
+			return false
+		}
+		return true
+	})
+	return v, found
 }
 
 type harnessOptions struct {
@@ -83,6 +128,8 @@ type harnessOptions struct {
 	translators []api.Translator
 	env         map[string]string
 	capture     config.CaptureMode
+	// logs turns log export on, recording the GenAI events.
+	logs bool
 }
 
 func newHarness(t *testing.T, o harnessOptions, fakes map[string]*testutil.Fake) *harness {
@@ -131,9 +178,13 @@ backends:
 		capture = config.NoContent
 	}
 	provider := &telemetry.Provider{
-		Settings: &telemetry.Settings{CaptureContent: capture}, Tracer: tp.Tracer("test"),
+		Settings: &telemetry.Settings{CaptureContent: capture, LogsEnabled: o.logs}, Tracer: tp.Tracer("test"),
 		Propagator: propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}),
 		Events:     lognoop.NewLoggerProvider().Logger(""),
+	}
+	h.events = &logRecorder{}
+	if o.logs {
+		provider.Events = sdklog.NewLoggerProvider(sdklog.WithProcessor(h.events)).Logger("test")
 	}
 	for i := range cfg.Backends {
 		be, err := backend.New(cfg, &cfg.Backends[i], secrets[cfg.Backends[i].Name], h.metrics)
