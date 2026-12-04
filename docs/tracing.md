@@ -127,6 +127,10 @@ trace and span ID:
 - `gen_ai.client.inference.exception`, severity WARN: a failed inference, with `exception.type` and
   `exception.message`, whenever log export is on.
 
+Each event's name is in OTLP's event name field, as the conventions ask, and in an `event.name` attribute too:
+some log stores, Loki behind the OpenTelemetry Collector among them, drop the field. In Loki the attribute arrives as
+`event_name`, e.g. `{service_name="aigw"} | event_name="gen_ai.client.inference.exception"`.
+
 `telemetry.logs.app_logs: true` sends aigw's own log lines over the same exporter too; they still go to stdout.
 
 ## Environment variables

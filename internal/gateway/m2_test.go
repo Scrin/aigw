@@ -186,6 +186,9 @@ func TestCapturePrecedence(t *testing.T) {
 				if v, _ := recordAttr(details[0], "gen_ai.request.model"); v.AsString() != "m1" {
 					t.Errorf("event model %v", v.AsString())
 				}
+				if v, _ := recordAttr(details[0], "event.name"); v.AsString() != eventDetails {
+					t.Errorf("event.name attribute %q", v.AsString())
+				}
 				if details[0].TraceID() != h.spansNamed("chat m1")[0].SpanContext().TraceID() {
 					t.Error("the event isn't correlated with the GenAI span")
 				}
@@ -236,6 +239,9 @@ func TestDetailsAlwaysAndExceptions(t *testing.T) {
 	exc := h.events.named(eventException)
 	if len(exc) != 1 {
 		t.Fatalf("%d exception events", len(exc))
+	}
+	if v, _ := recordAttr(exc[0], "event.name"); v.AsString() != eventException || exc[0].EventName() != eventException {
+		t.Errorf("exception event name: field %q, attribute %q", exc[0].EventName(), v.AsString())
 	}
 	if v, _ := recordAttr(exc[0], "exception.type"); v.AsString() != "500" {
 		t.Errorf("exception.type %v", v.AsString())

@@ -18,6 +18,14 @@ const (
 	eventException = "gen_ai.client.inference.exception"
 )
 
+// nameEvent names a GenAI event in OTLP's event name field, as the conventions ask, and in an event.name attribute
+// too: some log stores, Loki behind the OpenTelemetry Collector among them, drop the field, and the attribute is what
+// they can filter on.
+func nameEvent(rec *otellog.Record, name string) {
+	rec.SetEventName(name)
+	rec.AddAttributes(attribute.String("event.name", name))
+}
+
 // contentAttr is one content attribute before it's recorded.
 type contentAttr struct {
 	key   string
@@ -69,7 +77,7 @@ func (c *call) recordContent(res api.Observation) {
 	details := c.g.cfg.Telemetry.Logs.DetailsEvents == config.DetailsAlways || (mode.Events() && len(attrs) > 0)
 	if details {
 		var rec otellog.Record
-		rec.SetEventName(eventDetails)
+		nameEvent(&rec, eventDetails)
 		rec.SetSeverity(otellog.SeverityDebug)
 		rec.SetSeverityText("DEBUG")
 		rec.SetTimestamp(time.Now())
@@ -95,7 +103,7 @@ func (c *call) recordContent(res api.Observation) {
 	}
 	if c.outcome != "ok" {
 		var rec otellog.Record
-		rec.SetEventName(eventException)
+		nameEvent(&rec, eventException)
 		rec.SetSeverity(otellog.SeverityWarn)
 		rec.SetSeverityText("WARN")
 		rec.SetTimestamp(time.Now())
