@@ -1,9 +1,13 @@
 package metrics
 
 import (
+	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/observe"
@@ -49,4 +53,66 @@ func TestMetricsDocumented(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestShippedRulesAndDashboardUseDocumentedMetrics fails when the shipped alert rules or Grafana dashboard use a metric
+// docs/metrics.md doesn't describe, and checks that each alert names a severity and a summary.
+func TestShippedRulesAndDashboardUseDocumentedMetrics(t *testing.T) {
+	known, labels := map[string]bool{}, map[string]bool{}
+	for _, d := range New(config.Default()).Defs() {
+		known[d.Name] = true
+		for _, l := range d.Labels {
+			labels[l] = true
+		}
+	}
+	metricRE := regexp.MustCompile(`\b(aigw_[a-z_]+|gen_ai_[a-z_]+|http_(?:server|client)_[a-z_]+)\b`)
+	check := func(file, text string) {
+		for _, m := range metricRE.FindAllString(text, -1) {
+			base := m
+			for _, suffix := range []string{"_bucket", "_sum", "_count"} {
+				base = strings.TrimSuffix(base, suffix)
+			}
+			if !known[base] && !labels[m] {
+				t.Errorf("%s uses %s, which docs/metrics.md doesn't describe", file, m)
+			}
+		}
+	}
+	rules, err := os.ReadFile("../../deploy/prometheus/aigw-rules.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Groups []struct {
+			Rules []struct {
+				Alert       string            `yaml:"alert"`
+				Expr        string            `yaml:"expr"`
+				Labels      map[string]string `yaml:"labels"`
+				Annotations map[string]string `yaml:"annotations"`
+			} `yaml:"rules"`
+		} `yaml:"groups"`
+	}
+	if err := yaml.Unmarshal(rules, &parsed); err != nil {
+		t.Fatalf("the alert rules aren't YAML: %v", err)
+	}
+	n := 0
+	for _, g := range parsed.Groups {
+		for _, r := range g.Rules {
+			n++
+			check("aigw-rules.yaml", r.Expr)
+			if r.Alert == "" || r.Labels["severity"] == "" || r.Annotations["summary"] == "" {
+				t.Errorf("rule %q lacks an alert name, severity or summary", r.Alert)
+			}
+		}
+	}
+	if n == 0 {
+		t.Error("no alert rules")
+	}
+	dash, err := os.ReadFile("../../deploy/grafana/aigw.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(dash) {
+		t.Fatal("the dashboard isn't JSON")
+	}
+	check("aigw.json", string(dash))
 }

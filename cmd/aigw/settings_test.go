@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Scrin/aigw/internal/auth"
+	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/metrics"
+	"github.com/Scrin/aigw/internal/testutil"
+)
+
+// settingsConfig is a config with one client (token aigw_client), open /metrics and the fake as backend "fake".
+// extra may replace the server and metrics blocks.
+func settingsConfig(fake *testutil.Fake, extra, backendExtra string) string {
+	head := ""
+	if !strings.Contains(extra, "server:") {
+		head += "server: { listen: \"127.0.0.1:0\" }\n"
+	}
+	if !strings.Contains(extra, "metrics:") {
+		head += "metrics: { auth: none }\n"
+	}
+	return head + `
+clients: [{ name: c, bearer_token_hashes: ["` + auth.HashToken("aigw_client") + `"] }]
+backends:
+  - name: fake
+    apis: { openai: { base_url: "` + fake.BaseURL() + `" } }
+` + backendExtra + extra
+}
+
+func waitReady(t *testing.T, base, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if code, _, _ := get(t, base+path, ""); code == 200 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("never ready")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func post(t *testing.T, url, body string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer aigw_client")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func TestSettingBasePathAndPaths(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	api, _, _, stop := startServer(t, settingsConfig(fake, `server: { listen: "127.0.0.1:0", base_path: /gw, paths: { healthz: /live, readyz: /ready } }`+"\n", ""))
+	defer func() { _ = stop() }()
+	base := "http://" + api
+	waitReady(t, base, "/gw/ready")
+	if code, _, _ := get(t, base+"/gw/live", ""); code != 200 {
+		t.Errorf("/gw/live: %d", code)
+	}
+	if code, _, _ := get(t, base+"/healthz", ""); code != 404 {
+		t.Errorf("/healthz outside the base path: %d", code)
+	}
+	if code, _, _ := get(t, base+"/gw/v1/models", "Bearer aigw_client"); code != 200 {
+		t.Errorf("/gw/v1/models: %d", code)
+	}
+	if code, _, _ := get(t, base+"/gw/metrics", ""); code != 200 {
+		t.Errorf("/gw/metrics: %d", code)
+	}
+}
+
+func TestSettingTraceHeadersRealmAndProbeTracing(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	api, _, _, stop := startServer(t, settingsConfig(fake, `
+server: { listen: "127.0.0.1:0", trace_headers: { traceresponse: false, x_trace_id: true } }
+auth: { realm: gateway }
+telemetry: { traces: { probes: true } }
+`, ""))
+	defer func() { _ = stop() }()
+	base := "http://" + api
+	code, h, _ := get(t, base+"/healthz", "")
+	if code != 200 || len(h.Get("X-Trace-Id")) != 32 || h.Get("Traceresponse") != "" {
+		t.Errorf("probe headers with probes traced and traceresponse off: %v", h)
+	}
+	_, h, _ = get(t, base+"/v1/models", "")
+	if !strings.Contains(h.Get("WWW-Authenticate"), `realm="gateway"`) {
+		t.Errorf("realm: %q", h.Get("WWW-Authenticate"))
+	}
+}
+
+func TestSettingReadinessAlways(t *testing.T) {
+	cfg := `
+server: { listen: "127.0.0.1:0", readiness: always }
+clients: [{ name: c, bearer_token_hashes: ["` + auth.HashToken("aigw_client") + `"] }]
+metrics: { auth: none }
+backends: [{ name: gone, apis: { openai: { base_url: "http://` + closedPort(t) + `/v1" } } }]
+`
+	api, _, _, stop := startServer(t, cfg)
+	defer func() { _ = stop() }()
+	if code, _, _ := get(t, "http://"+api+"/readyz", ""); code != 200 {
+		t.Errorf("readiness always, with no backend discovered: %d", code)
+	}
+}
+
+func TestSettingLabelsAndNativeHistograms(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "aigw.yaml")
+	_ = os.WriteFile(file, []byte(settingsConfig(fake, "server: { listen: \"127.0.0.1:0\" }\nmetrics: { auth: none, native_histograms: true, labels: { client: false } }\n", "")), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	addrs, mch, done := make(chan string, 1), make(chan *metrics.Metrics, 1), make(chan error, 1)
+	go func() {
+		done <- runServer(ctx, file, config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}, io.Discard, hooks{
+			listening: func(a, _ string) { addrs <- a }, metrics: func(m *metrics.Metrics) { mch <- m },
+		})
+	}()
+	var m *metrics.Metrics
+	var base string
+	for m == nil || base == "" {
+		select {
+		case m = <-mch:
+		case a := <-addrs:
+			base = "http://" + a
+		case err := <-done:
+			t.Fatalf("server stopped: %v", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("server didn't start")
+		}
+	}
+	defer cancel()
+	waitReady(t, base, "/readyz")
+	if code, _ := post(t, base+"/v1/chat/completions", `{"model":"fake/m1","messages":[]}`); code != 200 {
+		t.Fatalf("chat: %d", code)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if v := testutil.MetricValue(m.Registry(), "aigw_requests_total", map[string]string{"aigw_client": "", "outcome": "ok"}); v != 1 {
+		t.Errorf("with labels.client off the client label should be empty: %v", v)
+	}
+	families, _ := m.Registry().Gather()
+	native := false
+	for _, f := range families {
+		if f.GetName() == "gen_ai_client_inference_duration_seconds" {
+			for _, s := range f.GetMetric() {
+				if s.GetHistogram().Schema != nil {
+					native = true
+				}
+			}
+		}
+	}
+	if !native {
+		t.Error("native_histograms didn't make native histograms")
+	}
+}
+
+func TestSettingProxyURL(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	var hits atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		out, _ := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), r.Body)
+		out.Header = r.Header.Clone()
+		resp, err := http.DefaultTransport.RoundTrip(out)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxy.Close()
+	api, _, _, stop := startServer(t, settingsConfig(fake, "", "    proxy_url: \""+proxy.URL+"\"\n"))
+	defer func() { _ = stop() }()
+	base := "http://" + api
+	waitReady(t, base, "/readyz")
+	if code, _ := post(t, base+"/v1/chat/completions", `{"model":"fake/m1","messages":[]}`); code != 200 {
+		t.Fatalf("chat through the proxy: %d", code)
+	}
+	if hits.Load() < 2 {
+		t.Errorf("the proxy saw %d requests; discovery and the call should both go through it", hits.Load())
+	}
+}
+
+func TestSettingForwardUsageAndLogging(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	api, _, logs, stop := startServer(t, settingsConfig(fake, `
+streaming: { forward_usage: always }
+logging: { format: text, request_line: false }
+`, ""))
+	base := "http://" + api
+	waitReady(t, base, "/readyz")
+	_, body := post(t, base+"/v1/chat/completions", `{"model":"fake/m1","stream":true,"messages":[]}`)
+	if !strings.Contains(body, `"usage":{`) {
+		t.Errorf("forward_usage always didn't pass the usage chunk:\n%s", body)
+	}
+	_ = stop()
+	out := logs.String()
+	if strings.Contains(out, "msg=request") || strings.Contains(out, `"msg":"request"`) {
+		t.Error("a request line was written with request_line off")
+	}
+	if !strings.Contains(out, "level=NOTICE msg=starting") {
+		t.Errorf("not the text format:\n%s", out)
+	}
+}

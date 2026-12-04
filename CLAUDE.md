@@ -40,6 +40,8 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI.
 - `internal/logging`: levels (TRACE to CRITICAL, with NOTICE), component loggers.
 - `internal/clock`: real and manual clocks.
 - `internal/notices`, `internal/tools/notices`: the third-party notices the binary embeds and the tool that writes them.
+- `internal/testutil`: a scriptable fake OpenAI-compatible backend (HTTP or TLS) and metric readers for tests.
+- `tools/`: a separate module for actionlint, whose yaml/v4 conflicts with the OTLP gRPC exporters' dependencies.
 - `deploy/`: the full example config, the Grafana dashboard and Prometheus alert rules.
 - `docs/`: configuration, metrics, tracing, operations, architecture.
 
@@ -67,5 +69,7 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI.
   on from; ERROR a function stopped working; CRITICAL aigw can't run. A message is a short, stable event name; details
   go in attributes. Never log secrets.
 - Tests run without network or Docker: `httptest` with the `internal/testutil` fakes.
+- `cmd/aigw/exercise_test.go` runs aigw through a scenario suite and fails if a documented metric, or a value of a
+  fixed label set, was never touched: a new metric or outcome needs a scenario there.
 - Error and report text says what failed and what to change, in plain words. British spelling in comments and
   user-facing text.

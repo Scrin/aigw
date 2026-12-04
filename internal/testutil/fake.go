@@ -4,6 +4,7 @@ package testutil
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,6 +47,8 @@ type Fake struct {
 	mu           sync.Mutex
 	models       []string
 	modelsStatus int
+	modelsBody   string
+	modelsStall  time.Duration
 	script       []Step
 	received     []Received
 	// Words are the content a successful completion streams, one chunk each.
@@ -76,6 +79,20 @@ func (f *Fake) FailModels(status int) {
 	f.modelsStatus = status
 }
 
+// BreakModels makes the model list answer with a body that isn't a model list ("" to answer again).
+func (f *Fake) BreakModels(body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modelsBody = body
+}
+
+// StallModels makes the model list wait before answering (0 to answer at once).
+func (f *Fake) StallModels(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modelsStall = d
+}
+
 // Script queues how the next inference requests are answered, one step each.
 func (f *Fake) Script(steps ...Step) {
 	f.mu.Lock()
@@ -101,7 +118,7 @@ func (f *Fake) Last() Received {
 
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
-		f.serveModels(w)
+		f.serveModels(w, r)
 		return
 	}
 	raw, _ := io.ReadAll(r.Body)
@@ -171,10 +188,22 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *Fake) serveModels(w http.ResponseWriter) {
+func (f *Fake) serveModels(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	models, status := f.models, f.modelsStatus
+	models, status, body, stall := f.models, f.modelsStatus, f.modelsBody, f.modelsStall
 	f.mu.Unlock()
+	if stall > 0 {
+		select {
+		case <-time.After(stall):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if body != "" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+		return
+	}
 	if status != 0 {
 		w.WriteHeader(status)
 		return
@@ -313,4 +342,16 @@ func (f *Fake) serveResponses(w http.ResponseWriter, r *http.Request, model stri
 		}
 	}
 	s.send("response.completed", enc(map[string]any{"type": "response.completed", "response": resp("completed", !step.NoUsage)}))
+}
+
+// NewTLSFake starts a fake that serves HTTPS with httptest's certificate, valid for example.com and 127.0.0.1.
+func NewTLSFake(models ...string) *Fake {
+	f := &Fake{models: models, Words: []string{"Hel", "lo", "!"}}
+	f.Server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
+	return f
+}
+
+// CAPEM is the certificate a TLS fake serves, in PEM, for a client's CA file.
+func (f *Fake) CAPEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.Certificate().Raw})
 }

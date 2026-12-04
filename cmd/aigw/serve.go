@@ -35,12 +35,21 @@ func serve(args []string, stderr io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runServer(ctx, config.ResolvePath(*path, os.Getenv), config.OSEnv(), os.Stdout, nil)
+	return runServer(ctx, config.ResolvePath(*path, os.Getenv), config.OSEnv(), os.Stdout, hooks{})
 }
 
-// runServer is serve's body, with the environment and output as parameters for tests. ready, when set, is told the
-// listeners' addresses once they're up.
-func runServer(ctx context.Context, file string, env config.Env, out io.Writer, listening func(apiAddr, metricsAddr string)) error {
+// hooks let tests watch and extend a server run.
+type hooks struct {
+	// listening is told the listeners' addresses once they're up.
+	listening func(apiAddr, metricsAddr string)
+	// metrics is given the metrics once they exist, to read after the run.
+	metrics func(*metrics.Metrics)
+	// modules are API modules wired in besides the shipped ones.
+	modules []api.Module
+}
+
+// runServer is serve's body, with the environment and output as parameters for tests.
+func runServer(ctx context.Context, file string, env config.Env, out io.Writer, h hooks) error {
 	cfg, _, err := loadConfig(file)
 	if err != nil {
 		return err
@@ -71,9 +80,12 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	}
 
 	// The API modules: the only place they're wired in.
-	modules := api.NewRegistry([]api.Module{openai.New()}, nil)
+	modules := api.NewRegistry(append([]api.Module{openai.New()}, h.modules...), nil)
 
 	m := metrics.New(cfg)
+	if h.metrics != nil {
+		h.metrics(m)
+	}
 	root.CountLines(m.LogLine)
 	m.Init(bounds(cfg, gateway.APIs(modules)))
 
@@ -150,7 +162,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	discCtx, stopDiscovery := context.WithCancel(ctx)
 	discDone := make(chan struct{})
 	go func() { disc.Run(discCtx); close(discDone) }()
-	err = srv.Run(ctx, listening)
+	err = srv.Run(ctx, h.listening)
 	stopDiscovery()
 	<-discDone
 	log.Log(context.Background(), logging.LevelNotice, "stopped")

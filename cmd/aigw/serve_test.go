@@ -47,7 +47,7 @@ func startServer(t *testing.T, yaml string) (apiAddr, metricsAddr string, logs *
 	done := make(chan error, 1)
 	e := config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}
 	go func() {
-		done <- runServer(ctx, file, e, logs, func(a, m string) { addrs <- [2]string{a, m} })
+		done <- runServer(ctx, file, e, logs, hooks{listening: func(a, m string) { addrs <- [2]string{a, m} }})
 	}()
 	select {
 	case a := <-addrs:
@@ -166,7 +166,7 @@ func TestServeRefusesBadSecrets(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "aigw.yaml")
 	_ = os.WriteFile(file, []byte(cfg), 0o600)
-	err := runServer(context.Background(), file, config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}, io.Discard, nil)
+	err := runServer(context.Background(), file, config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}, io.Discard, hooks{})
 	if err == nil || !strings.Contains(err.Error(), "MISSING_TOKEN") {
 		t.Errorf("%v", err)
 	}

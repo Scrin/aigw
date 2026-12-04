@@ -16,6 +16,40 @@ docker run -d --name aigw -p 8080:8080 \
 Check a config before deploying it: `docker run --rm -v …:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:edge check-config`.
 The licence and third-party notices are in `/usr/share/doc/aigw/`; `aigw version --notices` prints the notices.
 
+## Backends
+
+aigw speaks to any server with an OpenAI-compatible API under a base URL, such as Ollama
+(`http://ollama.example.com:11434/v1`) or vLLM (`http://vllm.example.com:8000/v1`). It uses:
+
+| Path, under the base URL | For | When a backend lacks it |
+|---|---|---|
+| `GET /models` | Discovery of the backend's models | Turn discovery off and list them (`discovery.enabled: false`, `models`), or pass any name through (`unknown_models: forward`). |
+| `POST /chat/completions` | Chat, streamed or not | |
+| `POST /responses` | The Responses API | Clients get the backend's own error. |
+| `POST /embeddings` | Embeddings | Clients get the backend's own error. |
+
+What to look for with a new backend:
+
+- **Usage in streams.** aigw asks for it with `stream_options.include_usage`. A backend that ignores the field shows
+  up in `aigw_stream_usage_missing_total`, and its streams have no token counts; one that rejects it needs
+  `inject_stream_usage: false` on it.
+- **Credentials.** A backend without authentication of its own (Ollama, for one) needs no `auth` block; put it where
+  only aigw reaches it. Backends that take a bearer token (vLLM's `--api-key`, for one) get `auth.bearer`.
+- **Tracing.** aigw sends `traceparent` on every request. A backend that traces and accepts it nests its spans under
+  aigw's attempt span; others ignore it.
+
+## Dashboard and alerts
+
+[`deploy/grafana/aigw.json`](../deploy/grafana/aigw.json) is a Grafana dashboard: requests by outcome and refusal
+reason, latency and time to first chunk, tokens by client and model, attempts, retries, backends and discovery,
+connections, authentication, and aigw's own telemetry. Import it and pick the Prometheus data source.
+
+[`deploy/prometheus/aigw-rules.yaml`](../deploy/prometheus/aigw-rules.yaml) holds alert rules: aigw or a backend not
+ready, a backend failing its polls or its model list going stale, a high error share, retries exhausted, a burst of
+failed credential checks, password checks queuing, streams without usage, telemetry exports failing or dropping,
+errors logged, and security relaxations in force. Thresholds are starting points. Both use only metrics the
+[metrics reference](metrics.md) describes, which a test checks.
+
 ## TLS and the network
 
 aigw listens on plain HTTP. Bearer tokens and Basic-auth passwords travel in every request, so put a reverse proxy

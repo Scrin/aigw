@@ -1,0 +1,105 @@
+# Prometheus alert rules for aigw. Every metric they use is described in docs/metrics.md, which a test checks.
+# Thresholds are starting points: tune them to your traffic.
+groups:
+  - name: aigw
+    rules:
+      - alert: AigwNotReady
+        expr: aigw_ready == 0 and aigw_shutting_down == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "aigw isn't ready"
+          description: "{{ $labels.instance }} has answered /readyz with 503 for 5 minutes: no backend's models are known (see aigw_backend_ready)."
+
+      - alert: AigwBackendNotReady
+        expr: aigw_backend_ready == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Backend {{ $labels.aigw_backend }} isn't ready"
+          description: "The backend's first discovery poll hasn't succeeded in 10 minutes, so requests for its models get 503. aigw_discovery_polls_total shows why."
+
+      - alert: AigwBackendDown
+        expr: aigw_backend_up == 0 and aigw_backend_ready == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Backend {{ $labels.aigw_backend }} fails its discovery polls"
+          description: "aigw keeps routing by the backend's last good model list, but its polls have failed for 5 minutes."
+
+      - alert: AigwDiscoveryStale
+        expr: (time() - aigw_discovery_last_success_timestamp_seconds) > 900 and on (instance, aigw_backend) aigw_backend_ready == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Backend {{ $labels.aigw_backend }}'s model list is stale"
+          description: "No discovery poll has succeeded for 15 minutes; models added or removed since aren't known."
+
+      - alert: AigwHighErrorRate
+        expr: |
+          sum by (instance, aigw_backend) (rate(aigw_requests_total{outcome!~"ok|cancelled"}[5m]))
+            / sum by (instance, aigw_backend) (rate(aigw_requests_total[5m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 5% of requests to {{ $labels.aigw_backend }} fail"
+          description: "aigw_requests_total by outcome shows how they fail: backend errors, timeouts, an unreachable backend, retries exhausted."
+
+      - alert: AigwRetriesExhausted
+        expr: sum by (instance, aigw_backend) (increase(aigw_upstream_retries_exhausted_total[15m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "Calls to {{ $labels.aigw_backend }} fail even after retries"
+          description: "More than 5 calls in 15 minutes still failed after the last retry; aigw_upstream_attempts_total shows what failed."
+
+      - alert: AigwAuthFailureSpike
+        expr: sum by (instance, realm) (rate(aigw_auth_attempts_total{result=~"unknown|wrong_secret|malformed|unsupported_scheme"}[5m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Many failed credential checks ({{ $labels.realm }})"
+          description: "More than one failed check a second for 10 minutes: a misconfigured client, or someone guessing credentials."
+
+      - alert: AigwPasswordChecksQueued
+        expr: aigw_password_checks_waiting > 0
+        for: 5m
+        labels: { severity: info }
+        annotations:
+          summary: "argon2id checks are queuing"
+          description: "Basic-auth checks have waited behind auth.password_check_concurrency for 5 minutes. Raise it, or auth.cache.ttl, or use bearer tokens."
+
+      - alert: AigwStreamsWithoutUsage
+        expr: sum by (instance, aigw_backend) (increase(aigw_stream_usage_missing_total[1h])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "Streams from {{ $labels.aigw_backend }} end without usage"
+          description: "The backend ignores stream_options.include_usage, so its streams have no token counts."
+
+      - alert: AigwTelemetryExportFailing
+        expr: sum by (instance, signal) (rate(aigw_telemetry_exports_total{outcome="error"}[10m])) > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "aigw can't export {{ $labels.signal }}"
+          description: "OTLP exports have failed for 15 minutes; check the endpoint and its credentials. aigw logs the failures at WARN."
+
+      - alert: AigwTelemetryDropping
+        expr: sum by (instance, signal) (increase(aigw_telemetry_dropped_items_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "aigw drops {{ $labels.signal }} before export"
+          description: "The export queue overflows: the endpoint is slow or down, or the batch settings are too small."
+
+      - alert: AigwErrorsLogged
+        expr: sum by (instance, component) (increase(aigw_log_messages_total{level=~"ERROR|CRITICAL"}[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "aigw logged errors ({{ $labels.component }})"
+          description: "Look at aigw's log for the component's ERROR and CRITICAL lines."
+
+      - alert: AigwSecurityRelaxed
+        expr: aigw_config_relaxed_security == 1
+        labels: { severity: info }
+        annotations:
+          summary: "A security relaxation is in force: {{ $labels.setting }}"
+          description: "aigw runs with {{ $labels.setting }}{{ if $labels.aigw_backend }} for {{ $labels.aigw_backend }}{{ end }}. See docs/operations.md."

@@ -8,4 +8,4 @@
 - [How aigw is built](architecture.md): the API-neutral core, API modules and translators, a request's way through,
   and how to add an API.
 
-The repository's [`deploy/`](../deploy) has the full example config.
+The repository's [`deploy/`](../deploy) has the full example config, a Grafana dashboard and Prometheus alert rules.

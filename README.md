@@ -54,6 +54,13 @@ curl -H "Authorization: Bearer aigw_…" http://localhost:8080/v1/models
 Then point a client at `http://localhost:8080/v1` with the token, and pick a model such as `ollama/gemma4:e2b`. Put a
 TLS-terminating reverse proxy in front before exposing it ([operations](docs/operations.md)).
 
+## Observability
+
+`/metrics` has a metric for everything aigw does, under its own credential; [`deploy/`](deploy) has a Grafana
+dashboard and Prometheus alert rules built on them. Set an OTLP endpoint (`telemetry.otlp.endpoint` or
+`OTEL_EXPORTER_OTLP_ENDPOINT`) and every request is traced: a SERVER span, the GenAI call, and one span per attempt
+at the backend. The [metrics](docs/metrics.md) and [tracing](docs/tracing.md) references describe them.
+
 ## Documentation
 
 [`docs/`](docs/README.md) has the configuration reference, the metrics reference, tracing and content capture,

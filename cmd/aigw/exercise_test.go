@@ -1,0 +1,512 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Scrin/aigw/internal/api"
+	"github.com/Scrin/aigw/internal/auth"
+	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/metrics"
+	"github.com/Scrin/aigw/internal/observe"
+	"github.com/Scrin/aigw/internal/testutil"
+)
+
+// TestEveryMetricIsExercised runs aigw serve through a scenario suite and fails if a documented metric, or a value
+// of a fixed label set, was never touched. It catches a metric that's documented but not wired, and an outcome that
+// can't happen; a new metric or outcome needs a scenario here.
+func TestEveryMetricIsExercised(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the whole scenario suite")
+	}
+	x := newExercise(t)
+	defer x.close()
+
+	x.authentication()
+	x.rejections()
+	x.successes()
+	x.content()
+	x.attempts()
+	x.discovery()
+	x.sampling()
+	x.scrapes()
+	x.shutdown()
+
+	x.check()
+}
+
+// exempt are metrics no scenario can touch, and why.
+var exempt = map[string]string{
+	"gen_ai_client_inference_usage_cache_write_input_tokens_total": "OpenAI-compatible backends don't report cache writes; an Anthropic module will",
+}
+
+type exercise struct {
+	t        *testing.T
+	main     *testutil.Fake
+	slow     *testutil.Fake
+	flaky    *testutil.Fake
+	otlp     *httptest.Server
+	m        *metrics.Metrics
+	base     string
+	stop     func() error
+	logs     *syncBuffer
+	cleanups []func()
+}
+
+// closedPort is a local address nothing listens on.
+func closedPort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
+
+func newExercise(t *testing.T) *exercise {
+	t.Helper()
+	x := &exercise{t: t, main: testutil.NewTLSFake("m1", "e1"), slow: testutil.NewFake("m1"), flaky: testutil.NewFake("f1")}
+	x.cleanups = append(x.cleanups, x.main.Close, x.slow.Close, x.flaky.Close)
+	// The OTLP collector is slow and fails every other export, so exports fail and queues overflow.
+	var n atomic.Int64
+	x.otlp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(20 * time.Millisecond)
+		if n.Add(1)%2 == 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	x.cleanups = append(x.cleanups, x.otlp.Close)
+
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(ca, x.main.CAPEM(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pwAlice, _ := auth.HashPassword("pw-alice")
+	pwBob, _ := auth.HashPassword("pw-bob")
+	mainURL := strings.Replace(x.main.BaseURL(), "127.0.0.1", "localhost", 1)
+	cfg := fmt.Sprintf(`
+server: { listen: "127.0.0.1:0", shutdown_grace: 300ms }
+auth:
+  cache: { ttl: 300ms, max_entries: 1 }
+  anonymous: { client: guest }
+clients:
+  - { name: agent, bearer_token_hashes: [%q] }
+  - { name: restricted, bearer_token_hashes: [%q], backends: [main] }
+  - { name: alice, basic: { username: alice, password_hash: %q } }
+  - { name: bob, basic: { username: bob, password_hash: %q } }
+  - { name: loud, bearer_token_hashes: [%q], capture_content: SPAN_AND_EVENT }
+  - { name: tiny, bearer_token_hashes: [%q], max_request_body: 64 }
+  - { name: guest, backends: [main] }
+metrics: { auth: { bearer_token_hashes: [%q] } }
+retries: { max: 1, initial_backoff: 1ms, max_backoff: 5ms, on_status: [429, 500, 502, 503, 504] }
+discovery: { interval: 40ms, timeout: 150ms }
+telemetry:
+  otlp: { endpoint: %q }
+  traces:
+    sampler: { type: parentbased_traceidratio, ratio: 1 }
+    probes: true
+    metrics_scrapes: true
+    batch: { max_queue_size: 1, max_export_batch_size: 1, schedule_delay: 5ms, export_timeout: 1s }
+  logs:
+    enabled: true
+    app_logs: true
+    details_events: always
+    batch: { max_queue_size: 1, max_export_batch_size: 1, schedule_delay: 5ms, export_timeout: 1s }
+  capture_content_max_bytes: 200
+logging: { level: debug }
+backends:
+  - name: main
+    apis: { openai: { base_url: %q } }
+    tls: { ca_file: %q, server_name: example.com }
+  - name: slow
+    apis: { openai: { base_url: %q } }
+    timeouts: { request: 400ms, stream_idle: 100ms }
+    retries: { max: 0 }
+  - name: flaky
+    apis: { openai: { base_url: %q } }
+  - name: down
+    apis: { openai: { base_url: "http://%s/v1" } }
+    discovery: { enabled: false, models: [m1] }
+  - name: ghost
+    apis: { openai: { base_url: "http://%s/v1" } }
+`, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
+		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
+		closedPort(t), closedPort(t))
+	file := filepath.Join(dir, "aigw.yaml")
+	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	x.logs = &syncBuffer{}
+	addrs := make(chan string, 1)
+	mch := make(chan *metrics.Metrics, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- runServer(ctx, file, config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}, x.logs, hooks{
+			listening: func(a, _ string) { addrs <- a },
+			metrics:   func(m *metrics.Metrics) { mch <- m },
+			modules:   []api.Module{echoModule{}},
+		})
+	}()
+	x.m = <-mch
+	select {
+	case a := <-addrs:
+		x.base = "http://" + a
+	case err := <-done:
+		t.Fatalf("server stopped: %v\n%s", err, x.logs)
+	case <-time.After(10 * time.Second):
+		t.Fatal("server didn't start")
+	}
+	x.stop = func() error {
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(15 * time.Second):
+			return fmt.Errorf("server didn't stop")
+		}
+	}
+	x.waitMetric("the backends to be discovered", "aigw_backend_ready", map[string]string{"aigw_backend": "flaky"})
+	x.waitMetric("main", "aigw_backend_ready", map[string]string{"aigw_backend": "main"})
+	x.waitMetric("slow", "aigw_backend_ready", map[string]string{"aigw_backend": "slow"})
+	return x
+}
+
+func (x *exercise) close() {
+	for _, c := range x.cleanups {
+		c()
+	}
+}
+
+func (x *exercise) metric(name string, labels map[string]string) float64 {
+	return testutil.MetricValue(x.m.Registry(), name, labels)
+}
+
+func (x *exercise) waitMetric(what, name string, labels map[string]string) {
+	x.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for x.metric(name, labels) < 1 {
+		if time.Now().After(deadline) {
+			x.t.Fatalf("timed out waiting for %s (%s %v)\n%s", what, name, labels, x.logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// do sends a request; authz is the whole Authorization value.
+func (x *exercise) do(method, path, authz, body string, headers map[string]string) (int, string) {
+	x.t.Helper()
+	req, _ := http.NewRequest(method, x.base+path, strings.NewReader(body))
+	if authz != "" {
+		req.Header.Set("Authorization", authz)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func (x *exercise) chat(authz, model, extra string) (int, string) {
+	return x.do("POST", "/v1/chat/completions", authz, `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]`+extra+`}`, nil)
+}
+
+func bearer(t string) string { return "Bearer " + t }
+
+func basic(u, p string) string { return "Basic " + base64.StdEncoding.EncodeToString([]byte(u+":"+p)) }
+
+func (x *exercise) expect(what string, got, want int) {
+	x.t.Helper()
+	if got != want {
+		x.t.Errorf("%s: status %d, want %d", what, got, want)
+	}
+}
+
+func (x *exercise) authentication() {
+	agent := bearer("aigw_agent")
+	c, _ := x.chat(agent, "main/m1", "")
+	x.expect("chat", c, 200)
+	c, _ = x.do("GET", "/v1/models", "", "", nil)
+	x.expect("anonymous", c, 200)
+	c, _ = x.do("GET", "/v1/models", "Bearer", "", nil)
+	x.expect("malformed", c, 401)
+	c, _ = x.do("GET", "/v1/models", "Digest x", "", nil)
+	x.expect("unsupported", c, 401)
+	c, _ = x.do("GET", "/v1/models", bearer("aigw_wrong"), "", nil)
+	x.expect("unknown", c, 401)
+	c, _ = x.do("GET", "/v1/models", basic("alice", "pw-alice"), "", nil)
+	x.expect("alice", c, 200)
+	c, _ = x.do("GET", "/v1/models", basic("alice", "pw-alice"), "", nil)
+	x.expect("alice cached", c, 200)
+	c, _ = x.do("GET", "/v1/models", basic("bob", "pw-bob"), "", nil) // pushes alice out: the cache holds one
+	x.expect("bob", c, 200)
+	c, _ = x.do("GET", "/v1/models", basic("alice", "wrong"), "", nil)
+	x.expect("wrong password", c, 401)
+	time.Sleep(350 * time.Millisecond)
+	c, _ = x.do("GET", "/v1/models", basic("bob", "pw-bob"), "", nil) // bob's entry has expired
+	x.expect("bob again", c, 200)
+}
+
+func (x *exercise) rejections() {
+	agent := bearer("aigw_agent")
+	for _, r := range []struct {
+		what, authz, path, body string
+		status                  int
+	}{
+		{"bad_request", agent, "/v1/chat/completions", "not json", 400},
+		{"body_too_large", bearer("aigw_tiny"), "/v1/chat/completions", `{"model":"main/m1","pad":"` + strings.Repeat("x", 100) + `"}`, 413},
+		{"bad_model", agent, "/v1/chat/completions", `{"model":"m1"}`, 400},
+		{"unknown_backend", agent, "/v1/chat/completions", `{"model":"zeta/m1"}`, 404},
+		{"backend_not_allowed", bearer("aigw_restricted"), "/v1/chat/completions", `{"model":"slow/m1"}`, 404},
+		{"backend_unavailable", agent, "/v1/chat/completions", `{"model":"ghost/m1"}`, 503},
+		{"unknown_model", agent, "/v1/chat/completions", `{"model":"main/nope"}`, 404},
+	} {
+		c, _ := x.do("POST", r.path, r.authz, r.body, nil)
+		x.expect(r.what, c, r.status)
+	}
+	c, _ := x.do("GET", "/v1/responses/resp_1", agent, "", nil)
+	x.expect("unsupported_endpoint", c, 404)
+	c, _ = x.do("POST", "/echo/v1/say", "", `{"model":"main/m1"}`, map[string]string{"X-Echo-Key": "aigw_agent"})
+	x.expect("no_translator", c, 400)
+}
+
+func (x *exercise) successes() {
+	agent := bearer("aigw_agent")
+	c, _ := x.chat(agent, "main/m1", `,"stream":true`)
+	x.expect("stream", c, 200)
+	x.main.Script(testutil.Step{NoUsage: true})
+	c, _ = x.chat(agent, "main/m1", `,"stream":true`)
+	x.expect("stream without usage", c, 200)
+	c, _ = x.do("POST", "/v1/responses", agent, `{"model":"main/m1","input":"hi"}`, nil)
+	x.expect("responses", c, 200)
+	c, _ = x.do("POST", "/v1/embeddings", agent, `{"model":"main/e1","input":"hi"}`, nil)
+	x.expect("embeddings", c, 200)
+	c, _ = x.do("GET", "/v1/models/main/m1", agent, "", nil)
+	x.expect("one model", c, 200)
+}
+
+func (x *exercise) content() {
+	long := strings.Repeat("abcdefghij", 60)
+	c, _ := x.chat(bearer("aigw_loud"), "main/m1", `,"messages":[{"role":"user","content":"`+long+`"}]`)
+	x.expect("captured", c, 200)
+}
+
+func (x *exercise) attempts() {
+	agent := bearer("aigw_agent")
+	for _, s := range []struct {
+		what   string
+		steps  []testutil.Step
+		status int
+	}{
+		{"429 then ok", []testutil.Step{{Status: 429, RetryAfter: "0"}}, 200},
+		{"502 then ok", []testutil.Step{{Status: 502}}, 200},
+		{"504 then ok", []testutil.Step{{Status: 504}}, 200},
+		{"500 then ok", []testutil.Step{{Status: 500}}, 200},
+		{"503 twice", []testutil.Step{{Status: 503}, {Status: 503}}, 503},
+		{"400", []testutil.Step{{Status: 400}}, 400},
+		{"501", []testutil.Step{{Status: 501}}, 501},
+		{"dropped then ok", []testutil.Step{{Drop: true}}, 200},
+	} {
+		x.main.Script(s.steps...)
+		c, _ := x.chat(agent, "main/m1", "")
+		x.expect(s.what, c, s.status)
+	}
+	c, _ := x.chat(agent, "down/m1", "")
+	x.expect("connect error", c, 502)
+	x.main.Script(testutil.Step{BreakAfter: 2})
+	c, _ = x.chat(agent, "main/m1", `,"stream":true`)
+	x.expect("broken stream", c, 200)
+	x.slow.Script(testutil.Step{Stall: 2 * time.Second})
+	c, _ = x.chat(agent, "slow/m1", "")
+	x.expect("request timeout", c, 504)
+	x.slow.Script(testutil.Step{StallAfter: 2, StallFor: 2 * time.Second})
+	c, _ = x.chat(agent, "slow/m1", `,"stream":true`)
+	x.expect("stream idle", c, 200)
+	// A client that gives up while the backend thinks.
+	x.slow.Script(testutil.Step{Stall: 2 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", x.base+"/v1/chat/completions", strings.NewReader(`{"model":"slow/m1","messages":[]}`))
+	req.Header.Set("Authorization", agent)
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		resp.Body.Close()
+	}
+	x.waitMetric("the cancelled call", "aigw_requests_total", map[string]string{"outcome": "cancelled"})
+}
+
+func (x *exercise) discovery() {
+	wait := func(outcome string) {
+		x.waitMetric("a "+outcome+" poll", "aigw_discovery_polls_total", map[string]string{"aigw_backend": "flaky", "outcome": outcome})
+	}
+	x.flaky.SetModels("f1", "f2")
+	x.waitMetric("a model added", "aigw_discovery_model_changes_total", map[string]string{"aigw_backend": "flaky", "change": "added"})
+	x.flaky.SetModels("f2")
+	x.waitMetric("a model removed", "aigw_discovery_model_changes_total", map[string]string{"aigw_backend": "flaky", "change": "removed"})
+	x.flaky.FailModels(500)
+	wait("bad_status")
+	x.flaky.FailModels(0)
+	x.flaky.BreakModels("not a model list")
+	wait("bad_body")
+	x.flaky.BreakModels("")
+	x.flaky.StallModels(time.Second)
+	wait("timeout")
+	x.flaky.StallModels(0)
+	x.waitMetric("ghost's connect errors", "aigw_discovery_polls_total", map[string]string{"aigw_backend": "ghost", "outcome": "connect_error"})
+}
+
+func (x *exercise) sampling() {
+	agent := bearer("aigw_agent")
+	for _, tp := range []string{
+		"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+		"00-0af7651916cd43dd8448eb211c80319d-b7ad6b7169203331-00",
+	} {
+		c, _ := x.do("GET", "/v1/models", agent, "", map[string]string{"traceparent": tp})
+		x.expect("traceparent", c, 200)
+	}
+}
+
+func (x *exercise) scrapes() {
+	c, _ := x.do("GET", "/metrics", bearer("aigw_metrics"), "", nil)
+	x.expect("metrics", c, 200)
+	c, _ = x.do("GET", "/metrics", "", "", nil)
+	x.expect("metrics without a credential", c, 401)
+	c, _ = x.do("GET", "/healthz", "", "", nil)
+	x.expect("healthz", c, 200)
+	c, _ = x.do("GET", "/readyz", "", "", nil)
+	x.expect("readyz", c, 200)
+	c, _ = x.do("GET", "/nowhere", "", "", nil)
+	x.expect("unmatched", c, 404)
+	// Let the telemetry queues overflow and the exports run.
+	x.waitMetric("dropped spans", "aigw_telemetry_dropped_items_total", map[string]string{"signal": "traces"})
+	x.waitMetric("dropped log records", "aigw_telemetry_dropped_items_total", map[string]string{"signal": "logs"})
+	x.waitMetric("a failed trace export", "aigw_telemetry_exports_total", map[string]string{"signal": "traces", "outcome": "error"})
+	x.waitMetric("a failed log export", "aigw_telemetry_exports_total", map[string]string{"signal": "logs", "outcome": "error"})
+}
+
+func (x *exercise) shutdown() {
+	x.main.Script(testutil.Step{StallAfter: 1, StallFor: 10 * time.Second})
+	req, _ := http.NewRequest("POST", x.base+"/v1/chat/completions", strings.NewReader(`{"model":"main/m1","stream":true,"messages":[]}`))
+	req.Header.Set("Authorization", bearer("aigw_agent"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	buf := make([]byte, 64)
+	_, _ = resp.Body.Read(buf)
+	if err := x.stop(); err != nil {
+		x.t.Fatal(err)
+	}
+}
+
+// labelSets are the fixed label value sets every value of which must have been seen, by metric and label.
+func labelSets() map[string]map[string][]string {
+	return map[string]map[string][]string{
+		"aigw_requests_total":                    {"outcome": observe.RequestOutcomes},
+		"aigw_request_rejections_total":          {"reason": observe.RejectionReasons},
+		"aigw_upstream_attempts_total":           {"outcome": observe.AttemptOutcomes},
+		"aigw_upstream_retries_total":            {"reason": observe.RetryReasons},
+		"aigw_discovery_polls_total":             {"outcome": observe.PollOutcomes},
+		"aigw_telemetry_exports_total":           {"signal": observe.Signals, "outcome": {"ok", "error"}},
+		"aigw_telemetry_dropped_items_total":     {"signal": observe.Signals},
+		"aigw_content_captured_total":            {"signal": observe.ContentSignals},
+		"aigw_content_truncated_total":           {"signal": observe.ContentSignals},
+		"aigw_genai_events_total":                {"event": observe.GenAIEvents},
+		"aigw_trace_sampling_decisions_total":    {"decision": {"record", "drop"}, "parent": {"none", "sampled", "not_sampled"}},
+		"aigw_auth_attempts_total":               {"result": auth.Results, "scheme": auth.Schemes, "realm": {auth.RealmAPI, auth.RealmMetrics}},
+		"aigw_auth_cache_lookups_total":          {"result": {"hit", "miss"}},
+		"aigw_auth_cache_evictions_total":        {"reason": {"expired", "capacity"}},
+		"aigw_upstream_connections_total":        {"reused": {"true", "false"}},
+		"aigw_upstream_connect_duration_seconds": {"phase": {"dns", "connect", "tls"}},
+		"aigw_discovery_model_changes_total":     {"change": {"added", "removed"}},
+	}
+}
+
+func (x *exercise) check() {
+	t := x.t
+	reg := x.m.Registry()
+	for _, d := range x.m.Defs() {
+		if why, ok := exempt[d.Name]; ok {
+			t.Logf("exempt: %s (%s)", d.Name, why)
+			continue
+		}
+		v := testutil.MetricValue(reg, d.Name, nil)
+		switch {
+		case v < 0:
+			t.Errorf("%s has no series", d.Name)
+		case d.Type != "gauge" && v == 0:
+			t.Errorf("%s was never touched", d.Name)
+		}
+	}
+	for name, labels := range labelSets() {
+		for label, values := range labels {
+			for _, value := range values {
+				if v := testutil.MetricValue(reg, name, map[string]string{label: value}); v <= 0 {
+					t.Errorf("%s{%s=%q} was never touched", name, label, value)
+				}
+			}
+		}
+	}
+	if t.Failed() {
+		t.Logf("logs:\n%s", tail(x.logs.String(), 4000))
+	}
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
+}
+
+// echoModule is a test-only API with one endpoint and no backend that speaks it, for the no_translator refusal.
+type echoModule struct{}
+
+func (echoModule) Name() string           { return "echo" }
+func (e echoModule) Inbound() api.Inbound { return e }
+func (echoModule) Outbound() api.Outbound { return nil }
+func (echoModule) Endpoints() []api.Endpoint {
+	return []api.Endpoint{{Name: "echo_say", Method: http.MethodPost, Path: "/echo/v1/say", Kind: api.KindInference, Operation: api.OpChat, Op: "say"}}
+}
+
+func (echoModule) Credential(r *http.Request) auth.Credential {
+	return auth.Credential{Scheme: auth.SchemeBearer, Token: r.Header.Get("X-Echo-Key")}
+}
+
+func (echoModule) Parse(ep api.Endpoint, b []byte) (*api.Request, *api.Error) {
+	var e struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(b, &e)
+	return &api.Request{API: "echo", Endpoint: ep, Model: e.Model}, nil
+}
+
+func (echoModule) WriteError(w http.ResponseWriter, e *api.Error, _ string) { w.WriteHeader(e.Status) }
+func (echoModule) WriteModels(http.ResponseWriter, []api.ListedModel)       {}
+func (echoModule) WriteModel(http.ResponseWriter, api.ListedModel)          {}
+func (echoModule) NewPresenter(*api.Request, api.PresentOptions) api.Presenter {
+	return nil
+}

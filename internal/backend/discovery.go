@@ -45,6 +45,8 @@ type Discoverer struct {
 	Log        *slog.Logger
 	// OnChange is called after a poll changes a backend's readiness.
 	OnChange func()
+
+	once sync.Once
 }
 
 // Run polls every discovered backend until ctx is done: one poll at once, then one each interval.
@@ -69,7 +71,10 @@ func (d *Discoverer) Run(ctx context.Context) {
 	wg.Wait()
 }
 
-func (d *Discoverer) defaults() {
+// defaults fills what the caller left unset, once: Run's goroutines and direct Poll calls all get here.
+func (d *Discoverer) defaults() { d.once.Do(d.setDefaults) }
+
+func (d *Discoverer) setDefaults() {
 	if d.Tracer == nil {
 		d.Tracer = noop.NewTracerProvider().Tracer("")
 	}
