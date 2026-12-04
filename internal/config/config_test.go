@@ -1,0 +1,264 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+const minimal = `
+clients:
+  - name: laptop
+    bearer_token_hashes: ["sha256:` + "3b1f0000000000000000000000000000000000000000000000000000000000aa" + `"]
+metrics:
+  auth:
+    bearer_token_hashes: ["sha256:` + "9c0e0000000000000000000000000000000000000000000000000000000000bb" + `"]
+backends:
+  - name: ollama
+    apis:
+      openai: { base_url: http://ollama.example.com:11434/v1 }
+`
+
+func mustParse(t *testing.T, s string) *Config {
+	t.Helper()
+	cfg, err := Parse([]byte(s))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return cfg
+}
+
+func parseErr(t *testing.T, s string) string {
+	t.Helper()
+	_, err := Parse([]byte(s))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	return err.Error()
+}
+
+func TestMinimalTakesDefaults(t *testing.T) {
+	cfg := mustParse(t, minimal)
+	if cfg.Server.Listen != ":8080" || cfg.Server.MaxRequestBody != 32<<20 || !cfg.Server.TraceHeaders.XTraceID {
+		t.Errorf("server defaults lost: %+v", cfg.Server)
+	}
+	s := cfg.Settings(&cfg.Backends[0])
+	if s.RequestTimeout != 10*time.Minute || s.RetryMax != 3 || !s.DiscoveryEnabled || s.DiscoveryInterval != time.Minute {
+		t.Errorf("backend settings: %+v", s)
+	}
+	if !cfg.Routing.RewriteResponseModel || cfg.Logging.Level != "info" || !cfg.Logging.RequestLine {
+		t.Error("defaults lost")
+	}
+}
+
+func TestPartialBlockKeepsOtherDefaults(t *testing.T) {
+	cfg := mustParse(t, minimal+`
+timeouts: { request: 20m }
+server: { listen: ":9000" }
+`)
+	if cfg.Timeouts.Request.D() != 20*time.Minute || cfg.Timeouts.Connect.D() != 10*time.Second {
+		t.Errorf("timeouts: %+v %+v", cfg.Timeouts.Request, cfg.Timeouts.Connect)
+	}
+	if cfg.Server.Listen != ":9000" || cfg.Server.ShutdownGrace.D() != 30*time.Second {
+		t.Errorf("server: %+v", cfg.Server)
+	}
+}
+
+func TestBackendOverridesInherit(t *testing.T) {
+	cfg := mustParse(t, strings.Replace(minimal, "    apis:", "    timeouts: { request: 20m }\n    retries: { max: 1 }\n    apis:", 1))
+	s := cfg.Settings(&cfg.Backends[0])
+	if s.RequestTimeout != 20*time.Minute || s.ConnectTimeout != 10*time.Second || s.RetryMax != 1 || s.RetryInitial != 500*time.Millisecond {
+		t.Errorf("merged: %+v", s)
+	}
+}
+
+func TestUnknownKeysRejected(t *testing.T) {
+	for _, extra := range []string{
+		"nonsense: 1\n",
+		"server: { lisen: ':80' }\n",
+		"metrics:\n  auth:\n    bearer_token_hash: x\n",
+		"telemetry:\n  traces:\n    sampler: { kind: always_on }\n",
+	} {
+		_, err := Parse([]byte(minimal + extra))
+		if err == nil {
+			t.Errorf("accepted %q", extra)
+		}
+	}
+	msg := parseErr(t, strings.Replace(minimal, "    apis:", "    bogus: true\n    apis:", 1))
+	if !strings.Contains(msg, "bogus") {
+		t.Errorf("error doesn't name the key: %s", msg)
+	}
+}
+
+func TestMetricsAuthNone(t *testing.T) {
+	s := strings.Replace(minimal, "metrics:\n  auth:\n    bearer_token_hashes: [\"sha256:9c0e0000000000000000000000000000000000000000000000000000000000bb\"]", "metrics:\n  auth: none", 1)
+	cfg := mustParse(t, s)
+	if !cfg.Metrics.Auth.None {
+		t.Error("auth: none not read")
+	}
+	msg := parseErr(t, strings.Replace(s, "auth: none", "auth: open", 1))
+	if !strings.Contains(msg, "none") {
+		t.Error(msg)
+	}
+	noAuth := strings.Replace(s, "metrics:\n  auth: none\n", "", 1)
+	if msg := parseErr(t, noAuth); !strings.Contains(msg, "metrics.auth") {
+		t.Error(msg)
+	}
+}
+
+func TestEmptyBackendListIsAnError(t *testing.T) {
+	s := strings.Replace(minimal, "  - name: laptop\n", "  - name: laptop\n    backends: []\n", 1)
+	if msg := parseErr(t, s); !strings.Contains(msg, "clients[laptop].backends") {
+		t.Error(msg)
+	}
+	s = strings.Replace(minimal, "  - name: laptop\n", "  - name: laptop\n    backends: [nope]\n", 1)
+	if msg := parseErr(t, s); !strings.Contains(msg, `no backend is named "nope"`) {
+		t.Error(msg)
+	}
+}
+
+func TestAnonymousClientMayHaveNoCredentials(t *testing.T) {
+	s := strings.Replace(minimal, "metrics:", "  - name: guest\n    backends: [ollama]\nmetrics:", 1) + "auth:\n  anonymous: { client: guest }\n"
+	cfg := mustParse(t, s)
+	if cfg.AnonymousClient() != "guest" {
+		t.Error("anonymous client not read")
+	}
+	without := strings.Replace(s, "auth:\n  anonymous: { client: guest }\n", "", 1)
+	if msg := parseErr(t, without); !strings.Contains(msg, "clients[guest]: has no credential") {
+		t.Error(msg)
+	}
+}
+
+func TestValidationErrors(t *testing.T) {
+	cases := map[string]string{
+		"server:\n  base_path: aigw/\n":                                                         "server.base_path",
+		"server:\n  trusted_proxies: [nonsense]\n":                                              "server.trusted_proxies[0]",
+		"server:\n  readiness: sometimes\n":                                                     "server.readiness",
+		"retries:\n  max: -1\n":                                                                 "retries.max",
+		"retries:\n  initial_backoff: 20s\n":                                                    "initial_backoff (20s) is more than max_backoff",
+		"retries:\n  on_status: [200]\n":                                                        "retries.on_status[0]",
+		"headers:\n  forward_to_backend: [Authorization]\n":                                     "managed by aigw",
+		"routing:\n  default_backend: nope\n":                                                   "routing.default_backend",
+		"streaming:\n  forward_usage: sometimes\n":                                              "streaming.forward_usage",
+		"metrics:\n  buckets: { duration: [1, 0.5] }\n":                                         "increasing",
+		"metrics:\n  listen: \":8080\"\n":                                                       "metrics.listen",
+		"telemetry:\n  capture_content: everything\n":                                           "telemetry.capture_content",
+		"telemetry:\n  traces:\n    sampler: { ratio: 2 }\n":                                    "sampler.ratio",
+		"telemetry:\n  otlp: { protocol: thrift }\n":                                            "telemetry.otlp.protocol",
+		"telemetry:\n  logs: { details_events: some }\n":                                        "details_events",
+		"logging:\n  level: loud\n":                                                             "logging",
+		"logging:\n  levels: { nowhere: debug }\n":                                              "unknown component",
+		"logging:\n  format: xml\n":                                                             "logging.format",
+		"auth:\n  anonymous: { client: nobody }\n":                                              "auth.anonymous.client",
+		"auth:\n  realm: 'a\"b'\n":                                                              "auth.realm",
+		"telemetry:\n  traces:\n    batch: { max_queue_size: 10, max_export_batch_size: 20 }\n": "max_export_batch_size",
+	}
+	for extra, want := range cases {
+		doc := minimal + extra
+		if rest, ok := strings.CutPrefix(extra, "metrics:\n"); ok {
+			doc = strings.Replace(minimal, "metrics:\n", "metrics:\n"+rest, 1)
+		}
+		msg := parseErr(t, doc)
+		if !strings.Contains(msg, want) {
+			t.Errorf("%q: error %q doesn't mention %q", extra, msg, want)
+		}
+	}
+}
+
+func TestBackendValidation(t *testing.T) {
+	base := strings.Replace(minimal, "backends:\n  - name: ollama\n    apis:\n      openai: { base_url: http://ollama.example.com:11434/v1 }\n", "", 1)
+	cases := map[string]string{
+		"  - name: Bad\n    apis: { openai: { base_url: http://x.example.com } }\n": "lowercase",
+		"  - name: b\n    apis: { gemini: { base_url: http://x.example.com } }\n":   "unknown API",
+		"  - name: b\n    apis: { openai: { base_url: ftp://x.example.com } }\n":    "http or https URL",
+		"  - name: b\n    apis: {}\n": "name at least one API",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    auth: {}\n":                                                          "exactly one of bearer or basic",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    auth: { bearer: {} }\n":                                              "token_file or token_env",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    discovery: { enabled: false }\n":                                     "list the backend's models",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    discovery: { models: [m] }\n":                                        "needs enabled: false",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    discovery: { include: ['['] }\n":                                     "valid glob",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    headers: { set: { Host: { value_env: X } } }\n":                      "managed by aigw",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    headers: { set: { X-A: {} } }\n":                                     "value_file or value_env",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n    tls: { cert_file: c }\n":                                             "go together",
+		"  - name: b\n    apis: { openai: { base_url: http://x.example.com } }\n  - name: b\n    apis: { openai: { base_url: http://y.example.com } }\n": "two backends",
+	}
+	for b, want := range cases {
+		msg := parseErr(t, base+"backends:\n"+b)
+		if !strings.Contains(msg, want) {
+			t.Errorf("%q: error %q doesn't mention %q", b, msg, want)
+		}
+	}
+}
+
+func TestClientValidation(t *testing.T) {
+	dup := strings.Replace(minimal, "metrics:", "  - name: laptop\n    bearer_token_hashes: [\"sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa\"]\nmetrics:", 1)
+	msg := parseErr(t, dup)
+	if !strings.Contains(msg, "two clients") || !strings.Contains(msg, "same token hash") {
+		t.Error(msg)
+	}
+	bad := strings.Replace(minimal, `"sha256:3b1f`, `"md5:3b1f`, 1)
+	if msg := parseErr(t, bad); !strings.Contains(msg, "aigw token") {
+		t.Error(msg)
+	}
+	basic := strings.Replace(minimal, "    bearer_token_hashes: [\"sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa\"]\n", "    basic: { username: u, password_hash: plain }\n", 1)
+	if msg := parseErr(t, basic); !strings.Contains(msg, "argon2id") {
+		t.Error(msg)
+	}
+}
+
+func TestByteSize(t *testing.T) {
+	for in, want := range map[string]ByteSize{"32MiB": 32 << 20, "64KiB": 64 << 10, "1GB": 1e9, "1024": 1024, "2M": 2 << 20} {
+		got, err := ParseByteSize(in)
+		if err != nil || got != want {
+			t.Errorf("%s: %d, %v", in, got, err)
+		}
+	}
+	if _, err := ParseByteSize("lots"); err == nil {
+		t.Error("accepted lots")
+	}
+	if ByteSize(64<<10).String() != "64KiB" || ByteSize(1000).String() != "1000" {
+		t.Error("String")
+	}
+}
+
+func TestResolvePath(t *testing.T) {
+	env := func(v string) func(string) string { return func(string) string { return v } }
+	if ResolvePath("a.yaml", env("b.yaml")) != "a.yaml" || ResolvePath("", env("b.yaml")) != "b.yaml" || ResolvePath("", env("")) != DefaultPath {
+		t.Error("precedence")
+	}
+}
+
+func TestSecret(t *testing.T) {
+	e := Env{
+		Getenv: func(k string) string { return map[string]string{"TOKEN": "t0k"}[k] },
+		ReadFile: func(p string) ([]byte, error) {
+			if p == "/secret" {
+				return []byte("s3cret\n"), nil
+			}
+			return nil, os.ErrNotExist
+		},
+	}
+	if v, err := e.Secret("/secret", ""); err != nil || v != "s3cret" {
+		t.Errorf("file: %q %v", v, err)
+	}
+	if v, err := e.Secret("", "TOKEN"); err != nil || v != "t0k" {
+		t.Errorf("env: %q %v", v, err)
+	}
+	if _, err := e.Secret("", "MISSING"); err == nil {
+		t.Error("missing env accepted")
+	}
+	if _, err := e.Secret("/nope", ""); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing file: %v", err)
+	}
+}
+
+func TestHeadersMerge(t *testing.T) {
+	cfg := mustParse(t, minimal+"headers: { forward_to_backend: [x-tenant] }\n")
+	cfg.Backends[0].Headers.ForwardToBackend = []string{"X-Tenant", "x-other"}
+	s := cfg.Settings(&cfg.Backends[0])
+	if strings.Join(s.ForwardToBackend, ",") != "X-Tenant,X-Other" {
+		t.Error(s.ForwardToBackend)
+	}
+}

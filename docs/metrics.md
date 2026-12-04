@@ -1,0 +1,203 @@
+# Metrics reference
+
+Everything that happens in aigw has a metric at `/metrics`: every unit of work (HTTP requests on every route, routed
+calls, upstream attempts, discovery polls, password checks, telemetry exports, config loading), every decision
+(authentication, routing, restriction, retries, sampling, content capture, truncation, usage chunks), every failure by
+a reason from a fixed set, and the level of every bounded resource. Metrics are the complete record; traces and logs
+add detail to it ([tracing](tracing.md)).
+
+- **Every series starts at zero.** Series whose labels the config bounds (clients, backends, APIs and the fixed sets
+  of outcomes and reasons below) exist from startup, so `rate()` and `increase()` see their first event, and a
+  missing series means something is broken.
+- **Bounded labels.** Every label value is bounded by the config (clients, backends), by discovery (models), or by
+  the code (APIs, outcomes, reasons). `metrics.labels.client` and `metrics.labels.model` can leave the two largest
+  labels empty ([configuration](configuration.md#metrics)).
+- **Names.** GenAI metrics follow OpenTelemetry's GenAI semantic conventions (v0.1.0) in their Prometheus form, HTTP
+  metrics the HTTP conventions; aigw's own are `aigw_*`.
+- **Always on, and authenticated.** `/metrics` needs its own credential unless `metrics.auth: none`
+  ([configuration](configuration.md#metrics)).
+
+## GenAI
+
+Recorded for the call as the backend saw it. `gen_ai_request_model` is the backend's model name; with
+`aigw_backend` it identifies the prefixed model, and names forwarded without being in the backend's list share the
+value `other`. `aigw_api` is the inbound API and endpoint (`openai_chat_completions`, `openai_responses`,
+`openai_embeddings`); `gen_ai_provider_name` is the API used for the backend call (`openai`), unless the backend's
+`provider` overrides it. Durations and time to first chunk include failed attempts and retry waits.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `gen_ai_client_inference_duration_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `error_type` | GenAI client inference operation duration, from the start of the logical call to its last byte, failed attempts and backoff included (semconv gen_ai.client.inference.duration). |
+| `gen_ai_client_inference_time_to_first_chunk_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Time from the start of a logical inference operation to the first content-bearing chunk of its streaming response (semconv gen_ai.client.inference.time_to_first_chunk). |
+| `gen_ai_client_inference_time_per_output_chunk_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Time per output chunk after the first, from the end of the previous chunk to the end of this one (semconv gen_ai.client.inference.time_per_output_chunk). |
+| `gen_ai_client_inference_usage_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens used, cached ones included (semconv gen_ai.client.inference.usage.input_tokens). |
+| `gen_ai_client_inference_usage_output_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Output tokens used, reasoning ones included (semconv gen_ai.client.inference.usage.output_tokens). |
+| `gen_ai_client_inference_usage_cache_read_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens served from a provider-managed cache (semconv gen_ai.client.inference.usage.cache_read.input_tokens). |
+| `gen_ai_client_inference_usage_cache_write_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens written to a provider-managed cache (semconv gen_ai.client.inference.usage.cache_write.input_tokens). |
+| `gen_ai_client_inference_usage_reasoning_output_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Output tokens used for reasoning (semconv gen_ai.client.inference.usage.reasoning.output_tokens). |
+| `gen_ai_client_inference_operation_input_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens per inference operation (semconv gen_ai.client.inference.operation.input_tokens). |
+| `gen_ai_client_inference_operation_output_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Output tokens per inference operation (semconv gen_ai.client.inference.operation.output_tokens). |
+| `gen_ai_client_embeddings_duration_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `error_type` | GenAI client embeddings operation duration (semconv gen_ai.client.embeddings.duration). |
+| `gen_ai_client_embeddings_operation_input_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens per embeddings operation (semconv gen_ai.client.embeddings.operation.input_tokens). |
+
+Token usage comes from the backend's own report. Input counts include cached tokens and output counts include
+reasoning tokens, so the cache and reasoning counters are parts of them, not additions. A stream without a usage
+report adds nothing here and counts in `aigw_stream_usage_missing_total`.
+
+What a change means: a rising `…_duration_seconds` or `…_time_to_first_chunk_seconds` with steady token counts points
+at the backend (load, a cold model); rising token counts per operation point at clients sending more context.
+
+## HTTP
+
+Every request aigw serves, on every route: the API, probes, `/metrics`, and unmatched paths (`http_route="unmatched"`).
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `http_server_request_duration_seconds` | histogram | `http_request_method`, `http_route`, `http_response_status_code` | Duration of every HTTP request aigw serves, on every route (semconv http.server.request.duration). |
+| `http_server_active_requests` | gauge | `http_route` | HTTP requests being served (semconv http.server.active_requests). |
+| `http_server_request_body_size_bytes` | histogram | `http_route` | Request body sizes (semconv http.server.request.body.size). |
+| `http_server_response_body_size_bytes` | histogram | `http_route` | Response body sizes (semconv http.server.response.body.size). |
+
+## Authentication
+
+`realm` is `api` or `metrics`; `scheme` is `bearer`, `basic` or `none`; `result` is `ok`, `missing`, `malformed`,
+`unknown` (no such token or user), `wrong_secret`, `unsupported_scheme` or `anonymous` (a request without
+credentials served as the anonymous client).
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_auth_attempts_total` | counter | `realm`, `scheme`, `result` | Every credential check, by realm (api, metrics), scheme and result. |
+| `aigw_auth_cache_lookups_total` | counter | `result` | Lookups in the Basic-auth verification cache, by result (hit, miss). |
+| `aigw_auth_cache_entries` | gauge |  | Entries in the Basic-auth verification cache. |
+| `aigw_auth_cache_evictions_total` | counter | `reason` | Entries dropped from the Basic-auth verification cache, by reason (expired, capacity). |
+| `aigw_password_check_duration_seconds` | histogram | `result` | argon2id password checks, by result. |
+| `aigw_password_checks_waiting` | gauge |  | Password checks queued behind the concurrency bound. |
+| `aigw_password_check_wait_seconds` | histogram |  | Time password checks spent queued behind the concurrency bound. |
+
+What a change means: a burst of `unknown` or `wrong_secret` results is someone guessing credentials (the shipped
+alert watches it); `aigw_password_checks_waiting` above zero for long means argon2id checks are the bottleneck:
+raise `auth.password_check_concurrency` or `auth.cache.ttl`.
+
+## Requests and routing
+
+`outcome` is how a routed request ended: `ok`, `backend_error` (the backend answered with an error status),
+`upstream_unreachable`, `timeout` (the total request timeout), `stream_idle_timeout`, `retries_exhausted`,
+`cancelled` (the client went away) or `shutdown` (cut when the shutdown grace ran out).
+
+`reason` is why a request was refused before reaching a backend: `bad_request` (unreadable body, no model),
+`body_too_large`, `bad_model` (no prefix and no default backend), `unknown_backend`, `backend_not_allowed` (the client
+may not use it; the client gets the same 404 as for an unknown backend), `backend_unavailable` (its first discovery
+hasn't succeeded), `unknown_model`, `unsupported_endpoint` (e.g. stored responses) or `no_translator`.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_requests_total` | counter | `aigw_client`, `aigw_backend`, `aigw_api`, `outcome` | Every routed request, by client, backend, API and outcome. |
+| `aigw_request_rejections_total` | counter | `aigw_client`, `aigw_api`, `reason` | Requests refused before reaching a backend, by client, API and reason. |
+| `aigw_inflight_requests` | gauge | `aigw_client`, `aigw_backend` | Routed requests being served, by client and backend. |
+
+## Upstream
+
+Every request to a backend: inference attempts and discovery polls. Attempt `outcome` is `ok`, `connect_error`,
+`connection_lost`, `timeout`, `status_429`, `status_4xx`, `status_500`, `status_502`, `status_503`, `status_504`,
+`status_5xx` or `cancelled`. Retry `reason` is `connect`, `connection_lost`, `status_429`, `status_502`,
+`status_503` or `status_504`. Connection `phase` is `dns`, `connect` or `tls`; `reused` is `true` or `false`.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `http_client_request_duration_seconds` | histogram | `aigw_backend`, `server_address`, `http_response_status_code`, `error_type` | Every HTTP request to a backend, inference attempts and discovery polls (semconv http.client.request.duration). |
+| `aigw_upstream_attempts_total` | counter | `aigw_backend`, `outcome` | Every attempt at a backend call, by backend and outcome. |
+| `aigw_upstream_retries_total` | counter | `aigw_backend`, `reason` | Retries of backend calls, by backend and what failed. |
+| `aigw_upstream_retries_exhausted_total` | counter | `aigw_backend` | Backend calls that still failed after the last retry. |
+| `aigw_upstream_retry_backoff_seconds` | histogram | `aigw_backend` | Waits between attempts at a backend call, Retry-After included. |
+| `aigw_upstream_connections_total` | counter | `aigw_backend`, `reused` | Connections attempts used, new (reused=false) or from the pool (reused=true). |
+| `aigw_upstream_connect_duration_seconds` | histogram | `aigw_backend`, `phase` | Setting up new connections to a backend, by phase (dns, connect, tls). |
+
+What a change means: many `reused="false"` connections mean the pool is too small (`pool.max_idle_conns`) or the
+backend closes connections; retries without exhausted calls are transient trouble the retries hid.
+
+## Streams
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_streams_active` | gauge | `aigw_backend` | Streams being relayed, by backend. |
+| `aigw_stream_events_total` | counter | `aigw_backend`, `aigw_api` | SSE events relayed to clients, by backend and API. |
+| `aigw_stream_usage_injected_total` | counter | `aigw_backend` | Streams where aigw asked the backend to report usage (include_usage). |
+| `aigw_stream_usage_dropped_total` | counter | `aigw_backend` | Usage chunks held back from clients that didn't ask for them. |
+| `aigw_stream_usage_missing_total` | counter | `aigw_backend` | Streams that ended without usage. |
+
+A backend that ignores `stream_options.include_usage` shows up in `aigw_stream_usage_missing_total`; one that rejects
+it needs `inject_stream_usage: false`.
+
+## Content capture and events
+
+`signal` is `span` or `event`; `event` is `operation_details` or `exception`.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_content_captured_total` | counter | `signal` | Calls whose content was recorded, by signal (span, event). |
+| `aigw_content_bytes_total` | counter | `signal` | Bytes of content recorded, by signal: what capture costs in storage. |
+| `aigw_content_truncated_total` | counter | `signal` | Content attributes cut at the size cap, by signal. |
+| `aigw_genai_events_total` | counter | `event` | GenAI events emitted, by event (operation_details, exception). |
+
+## Discovery and backends
+
+Poll `outcome` is `ok`, `connect_error`, `timeout`, `bad_status` or `bad_body`; `change` is `added` or `removed`.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_discovery_polls_total` | counter | `aigw_backend`, `outcome` | Every discovery poll, by backend and outcome. |
+| `aigw_discovery_duration_seconds` | histogram | `aigw_backend` | Discovery poll latency, by backend. |
+| `aigw_discovery_model_changes_total` | counter | `aigw_backend`, `change` | Models appearing in (added) or leaving (removed) a backend's list. |
+| `aigw_discovery_last_success_timestamp_seconds` | gauge | `aigw_backend` | When a backend's last discovery poll succeeded, as a Unix time. |
+| `aigw_backend_ready` | gauge | `aigw_backend` | 1 once a backend's first discovery poll succeeded (or it has a static model list); until then its models get 503. |
+| `aigw_backend_up` | gauge | `aigw_backend` | 1 if a backend's last discovery poll succeeded. |
+| `aigw_backend_models` | gauge | `aigw_backend` | Models in a backend's filtered list. |
+
+What a change means: `aigw_backend_up` 0 with `aigw_backend_ready` 1 is a backend whose polls fail while aigw keeps
+routing by its last good list; `aigw_backend_ready` 0 means its models get 503.
+
+## Telemetry pipeline
+
+`signal` is `traces` or `logs`. Sampler `decision` is `record` or `drop`; `parent` is `none` (a new trace),
+`sampled` or `not_sampled` (a client's trace context and its flag).
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_trace_sampling_decisions_total` | counter | `decision`, `parent` | Sampler decisions on spans that start or join a trace, by decision (record, drop) and parent (none, sampled, not_sampled). |
+| `aigw_telemetry_exports_total` | counter | `signal`, `outcome` | OTLP export calls, by signal (traces, logs) and outcome (ok, error). |
+| `aigw_telemetry_exported_items_total` | counter | `signal` | Spans and log records handed to the exporter, by signal. |
+| `aigw_telemetry_export_duration_seconds` | histogram | `signal` | OTLP export latency, by signal. |
+| `aigw_telemetry_dropped_items_total` | counter | `signal` | Spans and log records dropped before export because the queue was full, by signal. |
+| `aigw_telemetry_queue_items` | gauge | `signal` | Spans and log records waiting for export, by signal. |
+
+What a change means: dropped items mean the export can't keep up or the endpoint is down (`aigw_telemetry_exports_total`
+with `outcome="error"`); `parent="not_sampled"` with `decision="record"` counts clients that asked not to be traced
+and were, because the sampler is the operator's.
+
+## Logs
+
+`level` is `TRACE`, `DEBUG`, `INFO`, `NOTICE`, `WARN`, `ERROR` or `CRITICAL`; `component` is one of the logging
+components.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_log_messages_total` | counter | `level`, `component` | Log lines written, by level and component. |
+
+## Config, build and lifecycle
+
+`setting` is `metrics_auth_none`, `anonymous_access`, `insecure_skip_verify` (with its backend), `content_capture`
+or `trace_logging`.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_build_info` | gauge | `version`, `revision`, `goversion` | Build metadata; always 1. |
+| `aigw_config_info` | gauge | `hash` | The config in force, as a hash of the effective config without secrets; always 1. |
+| `aigw_config_load_timestamp_seconds` | gauge |  | When the config was loaded, as a Unix time. |
+| `aigw_config_clients` | gauge |  | Clients configured. |
+| `aigw_config_backends` | gauge |  | Backends configured. |
+| `aigw_config_relaxed_security` | gauge | `setting`, `aigw_backend` | 1 for each security relaxation in force, by setting (and backend, for insecure_skip_verify). |
+| `aigw_ready` | gauge |  | What /readyz answers: 1 ready, 0 not. |
+| `aigw_shutting_down` | gauge |  | 1 while aigw drains requests at shutdown. |
+| `aigw_shutdown_cut_requests_total` | counter |  | Requests still running when the shutdown grace ran out. |
+
+Plus the Go runtime's `go_*`, the process's `process_*`, and the handler's own `promhttp_*` metrics.

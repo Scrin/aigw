@@ -1,0 +1,209 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Scrin/aigw/internal/auth"
+	"github.com/Scrin/aigw/internal/backend"
+	"github.com/Scrin/aigw/internal/clock"
+	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/logging"
+	"github.com/Scrin/aigw/internal/metrics"
+	"github.com/Scrin/aigw/internal/server"
+	"github.com/Scrin/aigw/internal/telemetry"
+	"github.com/Scrin/aigw/internal/version"
+)
+
+func serve(args []string, stderr io.Writer) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	path := fs.String("config", "", "the config file (default $AIGW_CONFIG, else "+config.DefaultPath+")")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runServer(ctx, config.ResolvePath(*path, os.Getenv), config.OSEnv(), os.Stdout, nil)
+}
+
+// runServer is serve's body, with the environment and output as parameters for tests. ready, when set, is told the
+// listeners' addresses once they're up.
+func runServer(ctx context.Context, file string, env config.Env, out io.Writer, ready func(apiAddr, metricsAddr string)) error {
+	cfg, _, err := loadConfig(file)
+	if err != nil {
+		return err
+	}
+	levels, err := logging.ParseLevels(cfg.Logging.Level, cfg.Logging.Levels)
+	if err != nil {
+		return err
+	}
+	root, err := logging.New(logging.Options{Writer: out, Format: cfg.Logging.Format, Levels: levels})
+	if err != nil {
+		return err
+	}
+	log := root.Component(logging.Main)
+
+	tel, err := telemetry.Resolve(cfg, env)
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	secrets, err := resolveSecrets(cfg, env)
+	if err != nil {
+		return err
+	}
+	withCredentials := 0
+	for _, s := range secrets {
+		if s.Authorization != "" {
+			withCredentials++
+		}
+	}
+
+	m := metrics.New(cfg)
+	root.CountLines(m.LogLine)
+	m.Init(bounds(cfg))
+
+	provider, err := telemetry.Setup(ctx, tel, m, root.Component(logging.Telemetry))
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := provider.Shutdown(sctx); err != nil {
+			log.Warn("telemetry shutdown", "err", err)
+		}
+	}()
+	if provider.AppLogs != nil {
+		root.AlsoTo(provider.AppLogs)
+	}
+
+	clk := clock.Real{}
+	apiAuth, err := auth.ForAPI(cfg, m, clk)
+	if err != nil {
+		return err
+	}
+	_ = apiAuth
+	metricsAuth, err := auth.ForMetrics(cfg, m, clk)
+	if err != nil {
+		return err
+	}
+
+	relaxed := relaxations(cfg, tel, levels)
+	m.ConfigLoaded(cfg, relaxed, time.Now())
+	log.Log(ctx, logging.LevelNotice, "starting", "version", version.String(), "config", file,
+		"clients", len(cfg.Clients), "backends", len(cfg.Backends), "backends_with_credentials", withCredentials,
+		"traces", tel.TracesEnabled, "logs_export", tel.LogsEnabled)
+	warnRelaxations(ctx, log, relaxed)
+	if tel.CaptureContentInvalid != "" {
+		log.Warn("OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT isn't a capture mode; content capture stays off",
+			"value", tel.CaptureContentInvalid)
+	}
+
+	srv, err := server.New(server.Options{
+		Config: cfg, Telemetry: provider, Observer: m, Metrics: m.Handler(), MetricsAuth: metricsAuth,
+		Ready: func() bool { return cfg.Server.Readiness == config.ReadyAlways },
+		Log:   root.Component(logging.Server),
+	})
+	if err != nil {
+		return err
+	}
+	err = srv.Run(ctx, ready)
+	log.Log(context.Background(), logging.LevelNotice, "stopped")
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
+}
+
+func resolveSecrets(cfg *config.Config, env config.Env) (map[string]backend.Secrets, error) {
+	s, err := backend.ResolveSecrets(cfg, env)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: %w", err)
+	}
+	return s, nil
+}
+
+// bounds are the label values metrics create every series for at startup.
+func bounds(cfg *config.Config) metrics.Bounds {
+	b := metrics.Bounds{
+		Clients: map[string][]string{}, Realms: []string{auth.RealmAPI, auth.RealmMetrics},
+		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components,
+	}
+	for _, n := range logging.Names {
+		l, _ := logging.ParseLevel(n)
+		b.LogLevels = append(b.LogLevels, logging.Name(l))
+	}
+	for _, be := range cfg.Backends {
+		b.Backends = append(b.Backends, be.Name)
+	}
+	for _, c := range cfg.Clients {
+		allowed := c.Backends
+		if allowed == nil {
+			allowed = b.Backends
+		}
+		b.Clients[c.Name] = allowed
+	}
+	return b
+}
+
+// relaxations are the security relaxations in force, by setting; insecure_skip_verify lists its backends.
+func relaxations(cfg *config.Config, tel *telemetry.Settings, levels logging.Levels) map[string][]string {
+	out := map[string][]string{}
+	if cfg.Metrics.Auth.None {
+		out["metrics_auth_none"] = nil
+	}
+	if cfg.AnonymousClient() != "" {
+		out["anonymous_access"] = nil
+	}
+	for _, b := range cfg.Backends {
+		if b.TLS != nil && b.TLS.InsecureSkipVerify {
+			out["insecure_skip_verify"] = append(out["insecure_skip_verify"], b.Name)
+		}
+	}
+	capture := tel.CaptureContent.Any()
+	for _, b := range cfg.Backends {
+		if m, err := config.ParseCaptureMode(b.CaptureContent); err == nil && m.Any() {
+			capture = true
+		}
+	}
+	for _, c := range cfg.Clients {
+		if m, err := config.ParseCaptureMode(c.CaptureContent); err == nil && m.Any() {
+			capture = true
+		}
+	}
+	if capture {
+		out["content_capture"] = nil
+	}
+	if levels.Lowest() <= logging.LevelTrace {
+		out["trace_logging"] = nil
+	}
+	return out
+}
+
+func warnRelaxations(ctx context.Context, log *slog.Logger, relaxed map[string][]string) {
+	msgs := map[string]string{
+		"metrics_auth_none":    "/metrics is open: metrics.auth is none",
+		"anonymous_access":     "anonymous access is on: requests without credentials are served",
+		"insecure_skip_verify": "TLS verification is off for some backends",
+		"content_capture":      "content capture is on: prompts and responses go to the telemetry backends",
+		"trace_logging":        "TRACE logging is on: request and response bodies go to the log",
+	}
+	for _, s := range []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "content_capture", "trace_logging"} {
+		backends, ok := relaxed[s]
+		switch {
+		case ok && len(backends) > 0:
+			log.WarnContext(ctx, "security relaxation", "setting", s, "what", msgs[s], "backends", backends)
+		case ok:
+			log.WarnContext(ctx, "security relaxation", "setting", s, "what", msgs[s])
+		}
+	}
+}

@@ -1,0 +1,466 @@
+// Package config is aigw's configuration: the YAML schema, its defaults and its validation. Decoding is strict, so a
+// key the schema doesn't know stops startup instead of being ignored.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// DefaultPath is where the config file is read from when neither --config nor AIGW_CONFIG names one.
+const DefaultPath = "/etc/aigw/aigw.yaml"
+
+// PathEnv is the environment variable that names the config file when --config doesn't.
+const PathEnv = "AIGW_CONFIG"
+
+// Config is the whole configuration file.
+type Config struct {
+	Server            Server           `yaml:"server"`
+	Auth              Auth             `yaml:"auth"`
+	Headers           Headers          `yaml:"headers"`
+	Timeouts          Timeouts         `yaml:"timeouts"`
+	Retries           Retries          `yaml:"retries"`
+	Discovery         DiscoveryDefault `yaml:"discovery"`
+	Pool              Pool             `yaml:"pool"`
+	InjectStreamUsage bool             `yaml:"inject_stream_usage"`
+	Routing           Routing          `yaml:"routing"`
+	Streaming         Streaming        `yaml:"streaming"`
+	Clients           []Client         `yaml:"clients"`
+	Metrics           Metrics          `yaml:"metrics"`
+	Backends          []Backend        `yaml:"backends"`
+	Telemetry         Telemetry        `yaml:"telemetry"`
+	Logging           Logging          `yaml:"logging"`
+}
+
+// Server is the HTTP listener and its limits.
+type Server struct {
+	Listen            string       `yaml:"listen"`
+	BasePath          string       `yaml:"base_path"`
+	MaxRequestBody    ByteSize     `yaml:"max_request_body"`
+	ReadHeaderTimeout Duration     `yaml:"read_header_timeout"`
+	IdleTimeout       Duration     `yaml:"idle_timeout"`
+	ShutdownGrace     Duration     `yaml:"shutdown_grace"`
+	TrustedProxies    []string     `yaml:"trusted_proxies"`
+	Paths             Paths        `yaml:"paths"`
+	Readiness         string       `yaml:"readiness"`
+	TraceHeaders      TraceHeaders `yaml:"trace_headers"`
+}
+
+// Paths are where the probes are served, under the base path.
+type Paths struct {
+	Healthz string `yaml:"healthz"`
+	Readyz  string `yaml:"readyz"`
+}
+
+// TraceHeaders switch the trace headers set on every response.
+type TraceHeaders struct {
+	TraceResponse bool `yaml:"traceresponse"`
+	XTraceID      bool `yaml:"x_trace_id"`
+}
+
+// The readiness rules.
+const (
+	ReadyAnyBackend  = "any_backend"
+	ReadyAllBackends = "all_backends"
+	ReadyAlways      = "always"
+)
+
+// Auth is client authentication, shared by every client.
+type Auth struct {
+	Realm                    string     `yaml:"realm"`
+	Cache                    AuthCache  `yaml:"cache"`
+	PasswordCheckConcurrency int        `yaml:"password_check_concurrency"`
+	Anonymous                *Anonymous `yaml:"anonymous"`
+}
+
+// AuthCache is the in-memory cache of successful Basic-auth checks.
+type AuthCache struct {
+	TTL        Duration `yaml:"ttl"`
+	MaxEntries int      `yaml:"max_entries"`
+}
+
+// Anonymous names the client that requests without credentials act as.
+type Anonymous struct {
+	Client string `yaml:"client"`
+}
+
+// Headers are the extra headers forwarded for every backend; a backend's own lists add to these.
+type Headers struct {
+	ForwardToBackend []string `yaml:"forward_to_backend"`
+	ForwardToClient  []string `yaml:"forward_to_client"`
+}
+
+// Timeouts bound calls to a backend. In a backend's settings an unset value inherits the global one.
+type Timeouts struct {
+	Connect    *Duration `yaml:"connect"`
+	Request    *Duration `yaml:"request"`
+	StreamIdle *Duration `yaml:"stream_idle"`
+}
+
+// Retries are how failed backend calls are retried. In a backend's settings an unset value inherits the global one.
+type Retries struct {
+	Max            *int      `yaml:"max"`
+	InitialBackoff *Duration `yaml:"initial_backoff"`
+	MaxBackoff     *Duration `yaml:"max_backoff"`
+	OnStatus       []int     `yaml:"on_status"`
+}
+
+// DiscoveryDefault is the discovery settings every backend inherits.
+type DiscoveryDefault struct {
+	Interval *Duration `yaml:"interval"`
+	Timeout  *Duration `yaml:"timeout"`
+}
+
+// Pool is the connection pool to a backend. In a backend's settings an unset value inherits the global one.
+type Pool struct {
+	MaxIdleConns    *int      `yaml:"max_idle_conns"`
+	MaxConns        *int      `yaml:"max_conns"`
+	IdleConnTimeout *Duration `yaml:"idle_conn_timeout"`
+}
+
+// Routing decides where requests go and how responses name models.
+type Routing struct {
+	DefaultBackend       string `yaml:"default_backend"`
+	RewriteResponseModel bool   `yaml:"rewrite_response_model"`
+	RewriteOwnedBy       bool   `yaml:"rewrite_owned_by"`
+}
+
+// Streaming is how streams are presented to clients.
+type Streaming struct {
+	ForwardUsage string `yaml:"forward_usage"`
+}
+
+// The forward_usage choices.
+const (
+	ForwardUsageWhenRequested = "when_requested"
+	ForwardUsageAlways        = "always"
+)
+
+// Client is one named client of the API.
+type Client struct {
+	Name              string           `yaml:"name"`
+	BearerTokenHashes []string         `yaml:"bearer_token_hashes"`
+	Basic             *Basic           `yaml:"basic"`
+	Backends          []string         `yaml:"backends"`
+	CaptureContent    string           `yaml:"capture_content"`
+	MaxRequestBody    *ByteSize        `yaml:"max_request_body"`
+	Streaming         *ClientStreaming `yaml:"streaming"`
+}
+
+// ClientStreaming overrides the streaming settings for one client.
+type ClientStreaming struct {
+	ForwardUsage string `yaml:"forward_usage"`
+}
+
+// Basic is a Basic-auth user: a username and an argon2id password hash.
+type Basic struct {
+	Username     string `yaml:"username"`
+	PasswordHash string `yaml:"password_hash"`
+}
+
+// Metrics is the /metrics endpoint and how metrics are shaped.
+type Metrics struct {
+	Auth             MetricsAuth  `yaml:"auth"`
+	Path             string       `yaml:"path"`
+	Listen           string       `yaml:"listen"`
+	NativeHistograms bool         `yaml:"native_histograms"`
+	Labels           MetricLabels `yaml:"labels"`
+	Buckets          Buckets      `yaml:"buckets"`
+}
+
+// MetricsAuth is the /metrics credential, or `none` for an explicit opt-out.
+type MetricsAuth struct {
+	BearerTokenHashes []string `yaml:"bearer_token_hashes"`
+	Basic             *Basic   `yaml:"basic"`
+	// None is set by `auth: none`.
+	None bool `yaml:"-"`
+}
+
+// UnmarshalYAML takes `none` or a credential block. It uses the function form, which keeps the decoder strict.
+func (m *MetricsAuth) UnmarshalYAML(unmarshal func(any) error) error {
+	var s string
+	if err := unmarshal(&s); err == nil {
+		if s != "none" {
+			return fmt.Errorf("metrics.auth is a credential block or `none`, not %q", s)
+		}
+		*m = MetricsAuth{None: true}
+		return nil
+	}
+	type plain MetricsAuth
+	var p plain
+	if err := unmarshal(&p); err != nil {
+		return err
+	}
+	*m = MetricsAuth(p)
+	return nil
+}
+
+// MarshalYAML writes `none` for the opt-out.
+func (m MetricsAuth) MarshalYAML() (any, error) {
+	if m.None {
+		return "none", nil
+	}
+	type plain MetricsAuth
+	return plain(m), nil
+}
+
+// MetricLabels switch the labels that drive cardinality. A label switched off is left empty, which Prometheus treats
+// as absent.
+type MetricLabels struct {
+	Client bool `yaml:"client"`
+	Model  bool `yaml:"model"`
+}
+
+// Buckets are the histogram buckets: durations in seconds and token counts.
+type Buckets struct {
+	Duration []float64 `yaml:"duration"`
+	Tokens   []float64 `yaml:"tokens"`
+}
+
+// Backend is one backend: a server that speaks one or more APIs.
+type Backend struct {
+	Name              string           `yaml:"name"`
+	APIs              map[string]API   `yaml:"apis"`
+	Auth              *BackendAuth     `yaml:"auth"`
+	TLS               *TLS             `yaml:"tls"`
+	Timeouts          Timeouts         `yaml:"timeouts"`
+	Retries           Retries          `yaml:"retries"`
+	Discovery         BackendDiscovery `yaml:"discovery"`
+	Headers           BackendHeaders   `yaml:"headers"`
+	CaptureContent    string           `yaml:"capture_content"`
+	InjectStreamUsage *bool            `yaml:"inject_stream_usage"`
+	Pool              Pool             `yaml:"pool"`
+	ProxyURL          string           `yaml:"proxy_url"`
+	Provider          string           `yaml:"provider"`
+}
+
+// API is how a backend is reached through one API.
+type API struct {
+	BaseURL string `yaml:"base_url"`
+}
+
+// BackendAuth is how aigw authenticates to a backend: a bearer token or Basic auth, secrets from a file or env var.
+type BackendAuth struct {
+	Bearer *BearerAuth   `yaml:"bearer"`
+	Basic  *BackendBasic `yaml:"basic"`
+}
+
+// BearerAuth is a bearer token read from a file or an environment variable.
+type BearerAuth struct {
+	TokenFile string `yaml:"token_file"`
+	TokenEnv  string `yaml:"token_env"`
+}
+
+// BackendBasic is a Basic-auth user whose password is read from a file or an environment variable.
+type BackendBasic struct {
+	Username     string `yaml:"username"`
+	PasswordFile string `yaml:"password_file"`
+	PasswordEnv  string `yaml:"password_env"`
+}
+
+// TLS is the client TLS for a connection to a backend or an OTLP endpoint.
+type TLS struct {
+	CAFile             string `yaml:"ca_file"`
+	CertFile           string `yaml:"cert_file"`
+	KeyFile            string `yaml:"key_file"`
+	ServerName         string `yaml:"server_name"`
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
+}
+
+// BackendDiscovery is how a backend's models are found.
+type BackendDiscovery struct {
+	Enabled       *bool     `yaml:"enabled"`
+	Interval      *Duration `yaml:"interval"`
+	Timeout       *Duration `yaml:"timeout"`
+	Include       []string  `yaml:"include"`
+	Exclude       []string  `yaml:"exclude"`
+	Models        []string  `yaml:"models"`
+	UnknownModels string    `yaml:"unknown_models"`
+}
+
+// The unknown_models choices.
+const (
+	UnknownReject  = "reject"
+	UnknownForward = "forward"
+)
+
+// BackendHeaders are a backend's extra headers.
+type BackendHeaders struct {
+	ForwardToBackend []string             `yaml:"forward_to_backend"`
+	ForwardToClient  []string             `yaml:"forward_to_client"`
+	Set              map[string]SecretRef `yaml:"set"`
+}
+
+// SecretRef is a value read from a file or an environment variable, never written inline.
+type SecretRef struct {
+	ValueFile string `yaml:"value_file"`
+	ValueEnv  string `yaml:"value_env"`
+}
+
+// Telemetry is the OTLP export of traces and logs, and content capture.
+type Telemetry struct {
+	Resource               map[string]string `yaml:"resource"`
+	OTLP                   OTLP              `yaml:"otlp"`
+	Traces                 Traces            `yaml:"traces"`
+	Logs                   Logs              `yaml:"logs"`
+	CaptureContent         string            `yaml:"capture_content"`
+	CaptureContentMaxBytes ByteSize          `yaml:"capture_content_max_bytes"`
+}
+
+// OTLP is a connection to an OTLP endpoint. Unset values are filled from the OTEL_EXPORTER_OTLP_* variables.
+type OTLP struct {
+	Endpoint    string    `yaml:"endpoint"`
+	Protocol    string    `yaml:"protocol"`
+	HeadersFile string    `yaml:"headers_file"`
+	HeadersEnv  string    `yaml:"headers_env"`
+	TLS         *TLS      `yaml:"tls"`
+	Timeout     *Duration `yaml:"timeout"`
+	Compression string    `yaml:"compression"`
+}
+
+// The OTLP protocols.
+const (
+	ProtocolHTTP = "http/protobuf"
+	ProtocolGRPC = "grpc"
+)
+
+// Traces is the trace export.
+type Traces struct {
+	Enabled        *bool   `yaml:"enabled"`
+	Sampler        Sampler `yaml:"sampler"`
+	Discovery      bool    `yaml:"discovery"`
+	Probes         bool    `yaml:"probes"`
+	MetricsScrapes bool    `yaml:"metrics_scrapes"`
+	Batch          Batch   `yaml:"batch"`
+	OTLP           *OTLP   `yaml:"otlp"`
+}
+
+// Sampler decides which traces are recorded. Its types mirror OTEL_TRACES_SAMPLER.
+type Sampler struct {
+	Type  string   `yaml:"type"`
+	Ratio *float64 `yaml:"ratio"`
+}
+
+// The sampler types.
+var SamplerTypes = []string{
+	"always_on", "always_off", "traceidratio", "parentbased_always_on", "parentbased_always_off", "parentbased_traceidratio",
+}
+
+// Batch is a batch processor's settings, for spans or log records. Unset values (0) are filled from the OTEL_BSP_* or
+// OTEL_BLRP_* variables, else OpenTelemetry's defaults.
+type Batch struct {
+	MaxQueueSize       int      `yaml:"max_queue_size"`
+	MaxExportBatchSize int      `yaml:"max_export_batch_size"`
+	ScheduleDelay      Duration `yaml:"schedule_delay"`
+	ExportTimeout      Duration `yaml:"export_timeout"`
+}
+
+// Logs is the OTLP log export: GenAI events and, optionally, aigw's own log lines.
+type Logs struct {
+	Enabled       *bool  `yaml:"enabled"`
+	AppLogs       bool   `yaml:"app_logs"`
+	DetailsEvents string `yaml:"details_events"`
+	Batch         Batch  `yaml:"batch"`
+	OTLP          *OTLP  `yaml:"otlp"`
+}
+
+// The details_events choices.
+const (
+	DetailsContentOnly = "content_only"
+	DetailsAlways      = "always"
+)
+
+// Logging is aigw's own log lines.
+type Logging struct {
+	Level       string            `yaml:"level"`
+	Format      string            `yaml:"format"`
+	Levels      map[string]string `yaml:"levels"`
+	RequestLine bool              `yaml:"request_line"`
+}
+
+// Default returns the configuration with every default filled in. Decoding a file into it overrides what the file sets.
+func Default() *Config {
+	return &Config{
+		Server: Server{
+			Listen:            ":8080",
+			MaxRequestBody:    32 << 20,
+			ReadHeaderTimeout: Duration(10 * time.Second),
+			IdleTimeout:       Duration(2 * time.Minute),
+			ShutdownGrace:     Duration(30 * time.Second),
+			Paths:             Paths{Healthz: "/healthz", Readyz: "/readyz"},
+			Readiness:         ReadyAnyBackend,
+			TraceHeaders:      TraceHeaders{TraceResponse: true, XTraceID: true},
+		},
+		Auth: Auth{Realm: "aigw", Cache: AuthCache{TTL: Duration(5 * time.Minute), MaxEntries: 10000}},
+		Timeouts: Timeouts{
+			Connect: Dur(10 * time.Second), Request: Dur(10 * time.Minute), StreamIdle: Dur(2 * time.Minute),
+		},
+		Retries: Retries{
+			Max: ptr(3), InitialBackoff: Dur(500 * time.Millisecond), MaxBackoff: Dur(10 * time.Second),
+			OnStatus: []int{429, 502, 503, 504},
+		},
+		Discovery:         DiscoveryDefault{Interval: Dur(60 * time.Second), Timeout: Dur(10 * time.Second)},
+		Pool:              Pool{MaxIdleConns: ptr(32), MaxConns: ptr(0), IdleConnTimeout: Dur(90 * time.Second)},
+		InjectStreamUsage: true,
+		Routing:           Routing{RewriteResponseModel: true, RewriteOwnedBy: true},
+		Streaming:         Streaming{ForwardUsage: ForwardUsageWhenRequested},
+		Metrics: Metrics{
+			Path:   "/metrics",
+			Labels: MetricLabels{Client: true, Model: true},
+			Buckets: Buckets{
+				Duration: []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600},
+				Tokens:   []float64{16, 64, 256, 1024, 4096, 16384, 65536, 262144},
+			},
+		},
+		Telemetry: Telemetry{
+			Traces:                 Traces{Discovery: true},
+			Logs:                   Logs{DetailsEvents: DetailsContentOnly},
+			CaptureContentMaxBytes: 64 << 10,
+		},
+		Logging: Logging{Level: "info", Format: "json", RequestLine: true},
+	}
+}
+
+// Load reads and validates the config file at path.
+func Load(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading the config file: %w", err)
+	}
+	cfg, err := Parse(b)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// Parse decodes a config file over the defaults and validates it.
+func Parse(b []byte) (*Config, error) {
+	cfg := Default()
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("decoding: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// ResolvePath returns the config file to read: the flag's value, else AIGW_CONFIG, else the default path.
+func ResolvePath(flag string, getenv func(string) string) string {
+	if flag != "" {
+		return flag
+	}
+	if p := getenv(PathEnv); p != "" {
+		return p
+	}
+	return DefaultPath
+}

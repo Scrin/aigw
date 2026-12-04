@@ -1,0 +1,145 @@
+# aigw: a full example configuration. Every key is shown, most at its default; docs/configuration.md describes each.
+# Hosts are examples (example.com). Secrets are never written here: tokens and passwords appear only as hashes made
+# with `aigw token` and `aigw hash`, and backend credentials are read from files or environment variables.
+#
+# The smallest working config needs only a client, a /metrics credential and a backend; see docs/configuration.md.
+
+server:
+  listen: ":8080"
+  base_path: ""                    # e.g. /aigw to serve everything under a prefix
+  max_request_body: 32MiB
+  read_header_timeout: 10s
+  idle_timeout: 2m
+  shutdown_grace: 30s
+  trusted_proxies: [10.0.0.0/8]    # not a default: whose X-Forwarded-For sets the client's address
+  paths: { healthz: /healthz, readyz: /readyz }
+  readiness: any_backend           # any_backend | all_backends | always
+  trace_headers: { traceresponse: true, x_trace_id: true }
+
+auth:
+  realm: aigw
+  cache: { ttl: 5m, max_entries: 10000 }
+  password_check_concurrency: 0    # 0 = the number of CPUs
+  # anonymous: { client: guest }   # requests without credentials act as client "guest", an entry in clients
+
+headers:                           # extra headers for every backend; a backend's own lists add to these
+  forward_to_backend: [X-Tenant]
+  forward_to_client: []
+
+timeouts: { connect: 10s, request: 10m, stream_idle: 2m }   # defaults for every backend
+
+retries:                           # defaults for every backend
+  max: 3                           # retries after the first attempt; 0 turns them off
+  initial_backoff: 500ms
+  max_backoff: 10s                 # also caps a backend's Retry-After
+  on_status: [429, 502, 503, 504]
+
+discovery: { interval: 60s, timeout: 10s }   # defaults for every backend
+pool: { max_idle_conns: 32, max_conns: 0, idle_conn_timeout: 90s }   # defaults for every backend
+inject_stream_usage: true          # default for every backend
+
+routing:
+  # default_backend: ollama        # where model names without a prefix go
+  rewrite_response_model: true
+  rewrite_owned_by: true
+
+streaming:
+  forward_usage: when_requested    # when_requested | always
+
+clients:
+  - name: laptop-agent             # no backends list: may use every backend
+    bearer_token_hashes: ["sha256:3b1f8c0e6a2d4f5b7c9e1a3d5f7b9c1e3a5d7f9b1c3e5a7d9f1b3c5e7a9d1f3b"]
+  - name: chat-ui
+    basic:
+      username: chat-ui
+      password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmE"
+    backends: [ollama]             # may use only these; an empty list is an error
+    capture_content: SPAN_AND_EVENT   # wins over the backend's and the global setting
+    max_request_body: 64MiB        # this client sends images
+    streaming: { forward_usage: always }
+
+metrics:
+  auth:
+    bearer_token_hashes: ["sha256:9c0e2a4b6d8f0a2c4e6b8d0f2a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c"]
+  # auth: none                     # an explicit opt-out; without a credential or this, startup fails
+  path: /metrics
+  # listen: ":9090"                # a separate listener for /metrics
+  native_histograms: false
+  labels: { client: true, model: true }   # false leaves the label empty, to cut cardinality
+  buckets:
+    duration: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600]
+    tokens: [16, 64, 256, 1024, 4096, 16384, 65536, 262144]
+
+backends:
+  - name: ollama                   # no auth: Ollama has none of its own
+    apis:
+      openai: { base_url: "http://ollama.example.com:11434/v1" }
+    discovery:
+      interval: 60s
+      timeout: 10s
+      include: ["gemma4:*", "qwen3*"]
+  - name: vllm
+    apis:
+      openai: { base_url: "https://vllm.example.com/v1" }
+    auth:
+      basic: { username: aigw, password_env: AIGW_VLLM_PASSWORD }
+    tls: { ca_file: /etc/aigw/ca.pem }
+    timeouts: { request: 20m }     # overrides the global default
+    retries: { max: 1 }
+    headers:
+      forward_to_client: [X-Backend-Node]
+      set:
+        X-Deployment: { value_file: /run/secrets/vllm_deployment }
+    capture_content: SPAN_ONLY     # for calls to this backend, unless the client's own setting says otherwise
+    inject_stream_usage: true      # false for a backend that rejects stream_options
+    pool: { max_idle_conns: 32, max_conns: 0, idle_conn_timeout: 90s }
+    # proxy_url: "http://proxy.example.com:3128"   # default: HTTPS_PROXY / NO_PROXY
+    # provider: vllm               # overrides gen_ai.provider.name (default from the API: openai)
+  - name: legacy
+    apis:
+      openai: { base_url: "http://legacy.example.com:8000/v1" }
+    auth:
+      bearer: { token_file: /run/secrets/legacy_token }
+    discovery:                     # a backend without /v1/models
+      enabled: false
+      models: [some-model]
+      # unknown_models: forward    # or pass any model name through
+
+telemetry:
+  resource: { deployment.environment.name: example }
+  otlp:                            # shared by traces and logs; OTEL_EXPORTER_OTLP_* fill what's unset
+    protocol: http/protobuf        # or grpc
+    endpoint: "https://otel.example.com:4318"
+    headers_file: /run/secrets/otlp_headers
+    timeout: 10s
+    compression: gzip              # not a default
+  traces:
+    enabled: true                  # default: on when an OTLP endpoint is set
+    sampler: { type: traceidratio, ratio: 1.0 }   # every request, whatever the client's sampled flag
+    discovery: true
+    probes: false
+    metrics_scrapes: false
+    batch: { max_queue_size: 2048, max_export_batch_size: 512, schedule_delay: 5s, export_timeout: 30s }
+  logs:                            # OTLP log export; needed for GenAI events
+    enabled: true                  # not a default
+    app_logs: false                # true also sends aigw's own log lines
+    details_events: content_only   # content_only | always
+    otlp: { endpoint: "https://loki.example.com/otlp" }   # overrides the shared block for logs
+  capture_content: NO_CONTENT      # NO_CONTENT | SPAN_ONLY | EVENT_ONLY | SPAN_AND_EVENT
+  capture_content_max_bytes: 64KiB
+
+  # To trace everything (docs/tracing.md):
+  # traces:
+  #   enabled: true
+  #   sampler: { type: always_on }
+  #   discovery: true
+  #   probes: true
+  #   metrics_scrapes: true
+  # and, for content too: capture_content: SPAN_AND_EVENT with logs.enabled: true, and no backend or client
+  # setting lowering it.
+
+logging:
+  level: info
+  format: json                     # json | text
+  levels: { discovery: debug }     # per component; not a default
+  request_line: true

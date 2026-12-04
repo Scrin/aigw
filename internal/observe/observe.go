@@ -1,0 +1,225 @@
+// Package observe is how aigw's core reports what happens: one interface per area, implemented by the Prometheus
+// metrics and by recorders in tests. The core packages never import Prometheus.
+package observe
+
+import "time"
+
+// All is every interface in this package, as the metrics implement them.
+type All interface {
+	Auth
+	Telemetry
+	HTTP
+	Requests
+	GenAI
+	Upstream
+	Streams
+	Content
+	Discovery
+	Lifecycle
+}
+
+// Auth is told about credential checks.
+type Auth interface {
+	// AuthAttempt is one credential check: realm api or metrics, scheme bearer, basic or none, and its result.
+	AuthAttempt(realm, scheme, result string)
+	// AuthCacheLookup is one lookup in the Basic-auth verification cache.
+	AuthCacheLookup(hit bool)
+	// AuthCacheEntries is the number of entries in the cache now.
+	AuthCacheEntries(n int)
+	// AuthCacheEviction is an entry dropped from the cache: expired or capacity.
+	AuthCacheEviction(reason string)
+	// PasswordCheck is one argon2id check and how long it took.
+	PasswordCheck(d time.Duration, result string)
+	// PasswordChecksWaiting changes the number of checks queued behind the concurrency bound.
+	PasswordChecksWaiting(delta int)
+	// PasswordCheckWait is how long one check waited in that queue.
+	PasswordCheckWait(d time.Duration)
+}
+
+// Telemetry is told about aigw's own telemetry pipeline.
+type Telemetry interface {
+	// TraceSampled is a sampler decision on a span that starts or joins a trace (no parent, or a remote one): decision
+	// record or drop, parent none, sampled or not_sampled.
+	TraceSampled(decision, parent string)
+	// TelemetryExport is one OTLP export call: signal traces or logs, outcome ok or error.
+	TelemetryExport(signal, outcome string, items int, d time.Duration)
+	// TelemetryDropped is items dropped before export because the queue was full.
+	TelemetryDropped(signal string, n int)
+	// TelemetryQueue is the number of items waiting for export now.
+	TelemetryQueue(signal string, n int)
+}
+
+// HTTP is told about every HTTP request aigw serves.
+type HTTP interface {
+	// HTTPRequest is one finished request: its method, route pattern, status, duration and body sizes.
+	HTTPRequest(method, route string, status int, d time.Duration, requestBytes, responseBytes int64)
+	// HTTPActive changes the number of requests being served on a route.
+	HTTPActive(route string, delta int)
+}
+
+// Requests is told about routed requests and refusals.
+type Requests interface {
+	// RequestRejected is a request refused before reaching a backend.
+	RequestRejected(client, api, reason string)
+	// RequestStarted is a routed request on its way to a backend.
+	RequestStarted(client, backend string)
+	// RequestFinished is a routed request done, by outcome.
+	RequestFinished(client, backend, api, outcome string)
+}
+
+// GenAILabels are the labels the GenAI metrics carry.
+type GenAILabels struct {
+	Operation, Provider, Model, ServerAddress, Client, Backend, API string
+}
+
+// Usage is a call's token usage, normalised to the GenAI conventions: input includes cached tokens, output includes
+// reasoning tokens.
+type Usage struct {
+	Input, Output, CacheRead, CacheWrite, Reasoning int64
+}
+
+// Inference is one finished GenAI call.
+type Inference struct {
+	Labels    GenAILabels
+	ErrorType string
+	Duration  time.Duration
+	// TimeToFirstChunk is set for streams that produced content.
+	TimeToFirstChunk time.Duration
+	// Usage is nil when the backend reported none.
+	Usage *Usage
+}
+
+// GenAI is told about GenAI calls.
+type GenAI interface {
+	// Inference is a finished chat or responses call; Embeddings is a finished embeddings call.
+	Inference(i Inference)
+	Embeddings(i Inference)
+	// OutputChunkGap is the time from one output chunk to the next.
+	OutputChunkGap(l GenAILabels, d time.Duration)
+}
+
+// Upstream is told about calls to backends.
+type Upstream interface {
+	// HTTPClientRequest is one HTTP request to a backend: an inference attempt or a discovery poll.
+	HTTPClientRequest(backend, serverAddress string, status int, errorType string, d time.Duration)
+	// UpstreamAttempt is one attempt at a backend call, by outcome.
+	UpstreamAttempt(backend, outcome string)
+	// UpstreamRetry is a retry about to happen: what failed, and the wait before it.
+	UpstreamRetry(backend, reason string, wait time.Duration)
+	// UpstreamRetriesExhausted is a call that still failed after the last retry.
+	UpstreamRetriesExhausted(backend string)
+	// UpstreamConnection is a connection an attempt used, new or from the pool.
+	UpstreamConnection(backend string, reused bool)
+	// UpstreamConnectPhase is one phase of setting up a new connection: dns, connect or tls.
+	UpstreamConnectPhase(backend, phase string, d time.Duration)
+}
+
+// Streams is told about streamed responses.
+type Streams interface {
+	StreamActive(backend string, delta int)
+	StreamEvent(backend, api string)
+	StreamUsageInjected(backend string)
+	StreamUsageDropped(backend string)
+	StreamUsageMissing(backend string)
+}
+
+// Content is told about content capture and GenAI events.
+type Content interface {
+	// ContentCaptured is a call's content recorded on a signal (span or event), and its size.
+	ContentCaptured(signal string, bytes int)
+	// ContentTruncated is a content attribute cut at the size cap.
+	ContentTruncated(signal string)
+	// GenAIEvent is a GenAI event emitted: operation_details or exception.
+	GenAIEvent(event string)
+}
+
+// Discovery is told about discovery polls and the backends' state.
+type Discovery interface {
+	DiscoveryPoll(backend, outcome string, d time.Duration)
+	DiscoveryModelChange(backend, change string, n int)
+	// BackendState is a backend's state after a poll, or at startup for a static list.
+	BackendState(backend string, ready, up bool, models int, lastSuccess time.Time)
+}
+
+// Lifecycle is told about readiness and shutdown.
+type Lifecycle interface {
+	Ready(ready bool)
+	ShuttingDown(on bool)
+	ShutdownCut(n int)
+}
+
+// Nop implements every interface in this package and records nothing.
+type Nop struct{}
+
+func (Nop) AuthAttempt(string, string, string)  {}
+func (Nop) AuthCacheLookup(bool)                {}
+func (Nop) AuthCacheEntries(int)                {}
+func (Nop) AuthCacheEviction(string)            {}
+func (Nop) PasswordCheck(time.Duration, string) {}
+func (Nop) PasswordChecksWaiting(int)           {}
+func (Nop) PasswordCheckWait(time.Duration)     {}
+
+func (Nop) TraceSampled(string, string)                        {}
+func (Nop) TelemetryExport(string, string, int, time.Duration) {}
+func (Nop) TelemetryDropped(string, int)                       {}
+func (Nop) TelemetryQueue(string, int)                         {}
+
+func (Nop) HTTPRequest(string, string, int, time.Duration, int64, int64) {}
+func (Nop) HTTPActive(string, int)                                       {}
+
+func (Nop) RequestRejected(string, string, string)         {}
+func (Nop) RequestStarted(string, string)                  {}
+func (Nop) RequestFinished(string, string, string, string) {}
+
+func (Nop) Inference(Inference)                       {}
+func (Nop) Embeddings(Inference)                      {}
+func (Nop) OutputChunkGap(GenAILabels, time.Duration) {}
+
+func (Nop) HTTPClientRequest(string, string, int, string, time.Duration) {}
+func (Nop) UpstreamAttempt(string, string)                               {}
+func (Nop) UpstreamRetry(string, string, time.Duration)                  {}
+func (Nop) UpstreamRetriesExhausted(string)                              {}
+func (Nop) UpstreamConnection(string, bool)                              {}
+func (Nop) UpstreamConnectPhase(string, string, time.Duration)           {}
+
+func (Nop) StreamActive(string, int)   {}
+func (Nop) StreamEvent(string, string) {}
+func (Nop) StreamUsageInjected(string) {}
+func (Nop) StreamUsageDropped(string)  {}
+func (Nop) StreamUsageMissing(string)  {}
+
+func (Nop) ContentCaptured(string, int) {}
+func (Nop) ContentTruncated(string)     {}
+func (Nop) GenAIEvent(string)           {}
+
+func (Nop) DiscoveryPoll(string, string, time.Duration)     {}
+func (Nop) DiscoveryModelChange(string, string, int)        {}
+func (Nop) BackendState(string, bool, bool, int, time.Time) {}
+
+func (Nop) Ready(bool)        {}
+func (Nop) ShuttingDown(bool) {}
+func (Nop) ShutdownCut(int)   {}
+
+var _ All = Nop{}
+
+// The fixed sets of label values. Metrics create every series from them at startup, and the docs list them.
+var (
+	// RequestOutcomes are how a routed request ends.
+	RequestOutcomes = []string{"ok", "backend_error", "upstream_unreachable", "timeout", "stream_idle_timeout", "retries_exhausted", "cancelled", "shutdown"}
+	// RejectionReasons are why a request was refused before reaching a backend.
+	RejectionReasons = []string{"bad_request", "body_too_large", "bad_model", "unknown_backend", "backend_not_allowed", "backend_unavailable", "unknown_model", "unsupported_endpoint", "no_translator"}
+	// AttemptOutcomes are how one attempt at a backend call ends.
+	AttemptOutcomes = []string{"ok", "connect_error", "connection_lost", "timeout", "status_429", "status_4xx", "status_500", "status_502", "status_503", "status_504", "status_5xx", "cancelled"}
+	// RetryReasons are what failed before a retry.
+	RetryReasons = []string{"connect", "connection_lost", "status_429", "status_502", "status_503", "status_504"}
+	// PollOutcomes are how a discovery poll ends.
+	PollOutcomes = []string{"ok", "connect_error", "timeout", "bad_status", "bad_body"}
+	// Signals are the telemetry signals.
+	Signals = []string{"traces", "logs"}
+	// ContentSignals are where captured content goes.
+	ContentSignals = []string{"span", "event"}
+	// GenAIEvents are the GenAI events aigw emits.
+	GenAIEvents = []string{"operation_details", "exception"}
+	// RelaxedSettings are the security relaxations aigw reports.
+	RelaxedSettings = []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "content_capture", "trace_logging"}
+)

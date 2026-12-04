@@ -1,0 +1,321 @@
+package metrics
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/observe"
+)
+
+var _ observe.All = (*Metrics)(nil)
+
+// Bounds are what the config and the code bound the labels by, for creating every series at zero at startup.
+type Bounds struct {
+	// Clients are the client names, and for each the backends it may use.
+	Clients map[string][]string
+	// Backends are the backend names.
+	Backends []string
+	// APIs are the inbound API endpoints, as aigw_api labels them.
+	APIs []string
+	// Realms, Schemes, AuthResults and LogLevels, Components come from the packages that use them.
+	Realms, Schemes, AuthResults []string
+	LogLevels, Components        []string
+}
+
+// Init creates every series whose labels the bounds fix, at zero.
+func (m *Metrics) Init(b Bounds) {
+	for _, realm := range b.Realms {
+		for _, scheme := range b.Schemes {
+			for _, result := range b.AuthResults {
+				m.authAttempts.WithLabelValues(realm, scheme, result)
+			}
+		}
+	}
+	for _, r := range []string{"hit", "miss"} {
+		m.authCacheLookups.WithLabelValues(r)
+	}
+	for _, r := range []string{"expired", "capacity"} {
+		m.authCacheEvict.WithLabelValues(r)
+	}
+	for client, backends := range b.Clients {
+		for _, api := range b.APIs {
+			for _, reason := range observe.RejectionReasons {
+				m.rejections.WithLabelValues(m.client(client), api, reason)
+			}
+		}
+		for _, backend := range backends {
+			m.inflight.WithLabelValues(m.client(client), backend)
+			for _, api := range b.APIs {
+				for _, outcome := range observe.RequestOutcomes {
+					m.requests.WithLabelValues(m.client(client), backend, api, outcome)
+				}
+			}
+		}
+	}
+	for _, backend := range b.Backends {
+		for _, o := range observe.AttemptOutcomes {
+			m.attempts.WithLabelValues(backend, o)
+		}
+		for _, r := range observe.RetryReasons {
+			m.retries.WithLabelValues(backend, r)
+		}
+		m.retriesExhausted.WithLabelValues(backend)
+		for _, reused := range []string{"true", "false"} {
+			m.connections.WithLabelValues(backend, reused)
+		}
+		m.streamsActive.WithLabelValues(backend)
+		for _, api := range b.APIs {
+			m.streamEvents.WithLabelValues(backend, api)
+		}
+		m.usageInjected.WithLabelValues(backend)
+		m.usageDropped.WithLabelValues(backend)
+		m.usageMissing.WithLabelValues(backend)
+		for _, o := range observe.PollOutcomes {
+			m.polls.WithLabelValues(backend, o)
+		}
+		for _, c := range []string{"added", "removed"} {
+			m.modelChanges.WithLabelValues(backend, c)
+		}
+		m.backendReady.WithLabelValues(backend)
+		m.backendUp.WithLabelValues(backend)
+		m.backendModels.WithLabelValues(backend)
+	}
+	for _, s := range observe.ContentSignals {
+		m.contentCaptured.WithLabelValues(s)
+		m.contentBytes.WithLabelValues(s)
+		m.contentTruncated.WithLabelValues(s)
+	}
+	for _, e := range observe.GenAIEvents {
+		m.genaiEvents.WithLabelValues(e)
+	}
+	for _, d := range []string{"record", "drop"} {
+		for _, p := range []string{"none", "sampled", "not_sampled"} {
+			m.sampling.WithLabelValues(d, p)
+		}
+	}
+	for _, s := range observe.Signals {
+		for _, o := range []string{"ok", "error"} {
+			m.exports.WithLabelValues(s, o)
+		}
+		m.exportedItems.WithLabelValues(s)
+		m.dropped.WithLabelValues(s)
+		m.queue.WithLabelValues(s)
+	}
+	for _, l := range b.LogLevels {
+		for _, c := range append([]string{""}, b.Components...) {
+			m.logLines.WithLabelValues(l, c)
+		}
+	}
+}
+
+// ConfigLoaded records the config in force: its hash, when it was loaded, its size, and its security relaxations.
+func (m *Metrics) ConfigLoaded(cfg *config.Config, relaxed map[string][]string, at time.Time) {
+	b, _ := yaml.Marshal(cfg)
+	sum := sha256.Sum256(b)
+	m.configInfo.Reset()
+	m.configInfo.WithLabelValues(hex.EncodeToString(sum[:])[:12]).Set(1)
+	m.configLoaded.Set(float64(at.Unix()))
+	m.configClients.Set(float64(len(cfg.Clients)))
+	m.configBackends.Set(float64(len(cfg.Backends)))
+	m.relaxed.Reset()
+	for _, s := range observe.RelaxedSettings {
+		backends, on := relaxed[s]
+		switch {
+		case s == "insecure_skip_verify":
+			for _, b := range backends {
+				m.relaxed.WithLabelValues(s, b).Set(1)
+			}
+			if len(backends) == 0 {
+				m.relaxed.WithLabelValues(s, "").Set(0)
+			}
+		case on:
+			m.relaxed.WithLabelValues(s, "").Set(1)
+		default:
+			m.relaxed.WithLabelValues(s, "").Set(0)
+		}
+	}
+}
+
+// LogLine counts a log line, for logging's line counter.
+func (m *Metrics) LogLine(level, component string) {
+	m.logLines.WithLabelValues(level, component).Inc()
+}
+
+func (m *Metrics) AuthAttempt(realm, scheme, result string) {
+	m.authAttempts.WithLabelValues(realm, scheme, result).Inc()
+}
+
+func (m *Metrics) AuthCacheLookup(hit bool) {
+	r := "miss"
+	if hit {
+		r = "hit"
+	}
+	m.authCacheLookups.WithLabelValues(r).Inc()
+}
+func (m *Metrics) AuthCacheEntries(n int)          { m.authCacheEntries.Set(float64(n)) }
+func (m *Metrics) AuthCacheEviction(reason string) { m.authCacheEvict.WithLabelValues(reason).Inc() }
+
+func (m *Metrics) PasswordCheck(d time.Duration, result string) {
+	m.pwDuration.WithLabelValues(result).Observe(d.Seconds())
+}
+func (m *Metrics) PasswordChecksWaiting(delta int)   { m.pwWaiting.Add(float64(delta)) }
+func (m *Metrics) PasswordCheckWait(d time.Duration) { m.pwWait.Observe(d.Seconds()) }
+
+func (m *Metrics) TraceSampled(decision, parent string) {
+	m.sampling.WithLabelValues(decision, parent).Inc()
+}
+
+func (m *Metrics) TelemetryExport(signal, outcome string, items int, d time.Duration) {
+	m.exports.WithLabelValues(signal, outcome).Inc()
+	m.exportedItems.WithLabelValues(signal).Add(float64(items))
+	m.exportDur.WithLabelValues(signal).Observe(d.Seconds())
+}
+
+func (m *Metrics) TelemetryDropped(signal string, n int) {
+	m.dropped.WithLabelValues(signal).Add(float64(n))
+}
+
+func (m *Metrics) TelemetryQueue(signal string, n int) {
+	m.queue.WithLabelValues(signal).Set(float64(n))
+}
+
+func (m *Metrics) HTTPRequest(method, route string, status int, d time.Duration, reqBytes, respBytes int64) {
+	m.httpDuration.WithLabelValues(method, route, strconv.Itoa(status)).Observe(d.Seconds())
+	m.httpReqSize.WithLabelValues(route).Observe(float64(reqBytes))
+	m.httpResp.WithLabelValues(route).Observe(float64(respBytes))
+}
+
+func (m *Metrics) HTTPActive(route string, delta int) {
+	m.httpActive.WithLabelValues(route).Add(float64(delta))
+}
+
+func (m *Metrics) RequestRejected(client, api, reason string) {
+	m.rejections.WithLabelValues(m.client(client), api, reason).Inc()
+}
+
+func (m *Metrics) RequestStarted(client, backend string) {
+	m.inflight.WithLabelValues(m.client(client), backend).Inc()
+}
+
+func (m *Metrics) RequestFinished(client, backend, api, outcome string) {
+	m.inflight.WithLabelValues(m.client(client), backend).Dec()
+	m.requests.WithLabelValues(m.client(client), backend, api, outcome).Inc()
+}
+
+func (m *Metrics) genaiValues(l observe.GenAILabels) []string {
+	return []string{l.Operation, l.Provider, m.model(l.Model), l.ServerAddress, m.client(l.Client), l.Backend, l.API}
+}
+
+func (m *Metrics) Inference(i observe.Inference) {
+	v := m.genaiValues(i.Labels)
+	m.inferenceDuration.WithLabelValues(append(v, i.ErrorType)...).Observe(i.Duration.Seconds())
+	if i.TimeToFirstChunk > 0 {
+		m.ttfc.WithLabelValues(v...).Observe(i.TimeToFirstChunk.Seconds())
+	}
+	if u := i.Usage; u != nil {
+		m.usageIn.WithLabelValues(v...).Add(float64(u.Input))
+		m.usageOut.WithLabelValues(v...).Add(float64(u.Output))
+		m.usageCacheRead.WithLabelValues(v...).Add(float64(u.CacheRead))
+		m.usageCacheWrite.WithLabelValues(v...).Add(float64(u.CacheWrite))
+		m.usageReasoning.WithLabelValues(v...).Add(float64(u.Reasoning))
+		m.opInTokens.WithLabelValues(v...).Observe(float64(u.Input))
+		m.opOutTokens.WithLabelValues(v...).Observe(float64(u.Output))
+	}
+}
+
+func (m *Metrics) Embeddings(i observe.Inference) {
+	v := m.genaiValues(i.Labels)
+	m.embeddingsDuration.WithLabelValues(append(v, i.ErrorType)...).Observe(i.Duration.Seconds())
+	if i.Usage != nil {
+		m.embeddingsInTok.WithLabelValues(v...).Observe(float64(i.Usage.Input))
+	}
+}
+
+func (m *Metrics) OutputChunkGap(l observe.GenAILabels, d time.Duration) {
+	m.tpoc.WithLabelValues(m.genaiValues(l)...).Observe(d.Seconds())
+}
+
+func (m *Metrics) HTTPClientRequest(backend, serverAddress string, status int, errorType string, d time.Duration) {
+	code := ""
+	if status > 0 {
+		code = strconv.Itoa(status)
+	}
+	m.httpClientDuration.WithLabelValues(backend, serverAddress, code, errorType).Observe(d.Seconds())
+}
+
+func (m *Metrics) UpstreamAttempt(backend, outcome string) {
+	m.attempts.WithLabelValues(backend, outcome).Inc()
+}
+
+func (m *Metrics) UpstreamRetry(backend, reason string, wait time.Duration) {
+	m.retries.WithLabelValues(backend, reason).Inc()
+	m.backoff.WithLabelValues(backend).Observe(wait.Seconds())
+}
+
+func (m *Metrics) UpstreamRetriesExhausted(backend string) {
+	m.retriesExhausted.WithLabelValues(backend).Inc()
+}
+
+func (m *Metrics) UpstreamConnection(backend string, reused bool) {
+	m.connections.WithLabelValues(backend, strconv.FormatBool(reused)).Inc()
+}
+
+func (m *Metrics) UpstreamConnectPhase(backend, phase string, d time.Duration) {
+	m.connectDuration.WithLabelValues(backend, phase).Observe(d.Seconds())
+}
+
+func (m *Metrics) StreamActive(backend string, delta int) {
+	m.streamsActive.WithLabelValues(backend).Add(float64(delta))
+}
+
+func (m *Metrics) StreamEvent(backend, api string) {
+	m.streamEvents.WithLabelValues(backend, api).Inc()
+}
+
+func (m *Metrics) StreamUsageInjected(backend string) { m.usageInjected.WithLabelValues(backend).Inc() }
+
+func (m *Metrics) StreamUsageDropped(backend string) { m.usageDropped.WithLabelValues(backend).Inc() }
+
+func (m *Metrics) StreamUsageMissing(backend string) { m.usageMissing.WithLabelValues(backend).Inc() }
+
+func (m *Metrics) ContentCaptured(signal string, bytes int) {
+	m.contentCaptured.WithLabelValues(signal).Inc()
+	m.contentBytes.WithLabelValues(signal).Add(float64(bytes))
+}
+
+func (m *Metrics) ContentTruncated(signal string) { m.contentTruncated.WithLabelValues(signal).Inc() }
+func (m *Metrics) GenAIEvent(event string)        { m.genaiEvents.WithLabelValues(event).Inc() }
+
+func (m *Metrics) DiscoveryPoll(backend, outcome string, d time.Duration) {
+	m.polls.WithLabelValues(backend, outcome).Inc()
+	m.pollDuration.WithLabelValues(backend).Observe(d.Seconds())
+}
+
+func (m *Metrics) DiscoveryModelChange(backend, change string, n int) {
+	m.modelChanges.WithLabelValues(backend, change).Add(float64(n))
+}
+
+func (m *Metrics) BackendState(backend string, ready, up bool, models int, lastSuccess time.Time) {
+	m.backendReady.WithLabelValues(backend).Set(b2f(ready))
+	m.backendUp.WithLabelValues(backend).Set(b2f(up))
+	m.backendModels.WithLabelValues(backend).Set(float64(models))
+	if !lastSuccess.IsZero() {
+		m.lastSuccess.WithLabelValues(backend).Set(float64(lastSuccess.Unix()))
+	}
+}
+
+func (m *Metrics) Ready(ready bool)     { m.ready.Set(b2f(ready)) }
+func (m *Metrics) ShuttingDown(on bool) { m.shuttingDown.Set(b2f(on)) }
+func (m *Metrics) ShutdownCut(n int)    { m.shutdownCut.Add(float64(n)) }
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
