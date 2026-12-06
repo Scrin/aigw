@@ -39,6 +39,11 @@ func (m *Metrics) Init(b Bounds) {
 	for _, r := range []string{"hit", "miss"} {
 		m.authCacheLookups.WithLabelValues(r)
 	}
+	for _, k := range []string{"preflight", "request"} {
+		for _, r := range []string{"allowed", "denied"} {
+			m.cors.WithLabelValues(k, r)
+		}
+	}
 	for _, r := range []string{"expired", "capacity"} {
 		m.authCacheEvict.WithLabelValues(r)
 	}
@@ -193,6 +198,8 @@ func (m *Metrics) HTTPRequest(method, route string, status int, d time.Duration,
 func (m *Metrics) HTTPActive(route string, delta int) {
 	m.httpActive.WithLabelValues(route).Add(float64(delta))
 }
+
+func (m *Metrics) CORS(kind, result string) { m.cors.WithLabelValues(kind, result).Inc() }
 
 func (m *Metrics) RequestRejected(client, api, reason string) {
 	m.rejections.WithLabelValues(m.client(client), api, reason).Inc()

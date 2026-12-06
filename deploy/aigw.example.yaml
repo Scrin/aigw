@@ -15,6 +15,7 @@ server:
   paths: { healthz: /healthz, readyz: /readyz }
   readiness: any_backend           # any_backend | all_backends | always
   trace_headers: { traceresponse: true, x_trace_id: true }
+  cors: { allowed_origins: ["*"], max_age: 10m }   # [] turns CORS off; allowed_headers defaults to the preflight's
 
 auth:
   realm: aigw

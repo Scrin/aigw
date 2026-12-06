@@ -117,6 +117,23 @@ func (c *Config) validateServer(e *errs) {
 	if !slices.Contains([]string{ReadyAnyBackend, ReadyAllBackends, ReadyAlways}, s.Readiness) {
 		e.add("server.readiness", "%q isn't one of any_backend, all_backends, always", s.Readiness)
 	}
+	for i, o := range s.CORS.AllowedOrigins {
+		if o == "*" {
+			continue
+		}
+		u, err := url.Parse(o)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+			e.add(fmt.Sprintf("server.cors.allowed_origins[%d]", i), "%q isn't an origin such as https://chat.example.com, or *", o)
+		}
+	}
+	for i, h := range s.CORS.AllowedHeaders {
+		if !headerNameRE.MatchString(h) {
+			e.add(fmt.Sprintf("server.cors.allowed_headers[%d]", i), "%q isn't a valid header name", h)
+		}
+	}
+	if s.CORS.MaxAge < 0 {
+		e.add("server.cors.max_age", "can't be negative")
+	}
 }
 
 func validateListen(e *errs, key, addr string) {

@@ -58,6 +58,13 @@ reaches. List the proxy in `server.trusted_proxies`, so logs and spans record cl
 `X-Forwarded-For`; a header from anyone else is ignored. Connections from aigw to backends and OTLP endpoints can use
 TLS (`tls` blocks).
 
+## Browsers and CORS
+
+By default any origin may call aigw from a browser (`server.cors.allowed_origins: ["*"]`), as OpenAI's own API allows:
+a page still needs a client's token, which it sends itself, and aigw never allows credentials. With anonymous access
+on, though, any page a person on your network visits could use the anonymous client through their browser; list the
+origins that need aigw instead (`allowed_origins: ["https://chat.example.com"]`), or turn CORS off with `[]`.
+
 ## Probes
 
 - `/healthz` answers 200 while the process serves.

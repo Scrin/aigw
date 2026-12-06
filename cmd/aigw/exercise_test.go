@@ -41,6 +41,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.attempts()
 	x.discovery()
 	x.sampling()
+	x.cors()
 	x.scrapes()
 	x.shutdown()
 
@@ -103,7 +104,7 @@ func newExercise(t *testing.T) *exercise {
 	pwBob, _ := auth.HashPassword("pw-bob")
 	mainURL := strings.Replace(x.main.BaseURL(), "127.0.0.1", "localhost", 1)
 	cfg := fmt.Sprintf(`
-server: { listen: "127.0.0.1:0", shutdown_grace: 300ms }
+server: { listen: "127.0.0.1:0", shutdown_grace: 300ms, cors: { allowed_origins: ["https://app.example.com"] } }
 auth:
   cache: { ttl: 300ms, max_entries: 1 }
   anonymous: { client: guest }
@@ -388,6 +389,20 @@ func (x *exercise) sampling() {
 	}
 }
 
+func (x *exercise) cors() {
+	pre := func(origin string) map[string]string {
+		return map[string]string{"Origin": origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization"}
+	}
+	c, _ := x.do("OPTIONS", "/v1/chat/completions", "", "", pre("https://app.example.com"))
+	x.expect("allowed preflight", c, 204)
+	c, _ = x.do("OPTIONS", "/v1/chat/completions", "", "", pre("https://elsewhere.example.com"))
+	x.expect("denied preflight", c, 403)
+	c, _ = x.do("GET", "/v1/models", bearer("aigw_agent"), "", map[string]string{"Origin": "https://app.example.com"})
+	x.expect("allowed cross-origin request", c, 200)
+	c, _ = x.do("GET", "/v1/models", bearer("aigw_agent"), "", map[string]string{"Origin": "https://elsewhere.example.com"})
+	x.expect("denied cross-origin request", c, 200)
+}
+
 func (x *exercise) scrapes() {
 	c, _ := x.do("GET", "/metrics", bearer("aigw_metrics"), "", nil)
 	x.expect("metrics", c, 200)
@@ -442,6 +457,7 @@ func labelSets() map[string]map[string][]string {
 		"aigw_upstream_connections_total":        {"reused": {"true", "false"}},
 		"aigw_upstream_connect_duration_seconds": {"phase": {"dns", "connect", "tls"}},
 		"aigw_discovery_model_changes_total":     {"change": {"added", "removed"}},
+		"aigw_cors_requests_total":               {"kind": {"preflight", "request"}, "result": {"allowed", "denied"}},
 	}
 }
 

@@ -50,6 +50,17 @@ type Server struct {
 	Paths             Paths        `yaml:"paths"`
 	Readiness         string       `yaml:"readiness"`
 	TraceHeaders      TraceHeaders `yaml:"trace_headers"`
+	CORS              CORS         `yaml:"cors"`
+}
+
+// CORS is how browsers on other origins may call the API.
+type CORS struct {
+	// AllowedOrigins are the origins allowed, or "*" for any; an empty list turns CORS off.
+	AllowedOrigins []string `yaml:"allowed_origins"`
+	// AllowedHeaders are the request headers allowed; without a list, the headers a preflight asks for are allowed.
+	AllowedHeaders []string `yaml:"allowed_headers"`
+	// MaxAge is how long browsers may cache a preflight's answer.
+	MaxAge Duration `yaml:"max_age"`
 }
 
 // Paths are where the probes are served, under the base path.
@@ -396,6 +407,7 @@ func Default() *Config {
 			Paths:             Paths{Healthz: "/healthz", Readyz: "/readyz"},
 			Readiness:         ReadyAnyBackend,
 			TraceHeaders:      TraceHeaders{TraceResponse: true, XTraceID: true},
+			CORS:              CORS{AllowedOrigins: []string{"*"}, MaxAge: Duration(10 * time.Minute)},
 		},
 		Auth: Auth{Realm: "aigw", Cache: AuthCache{TTL: Duration(5 * time.Minute), MaxEntries: 10000}},
 		Timeouts: Timeouts{

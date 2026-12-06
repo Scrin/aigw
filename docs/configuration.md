@@ -52,6 +52,9 @@ Tracing turns on once an OTLP endpoint is set, in the file or with `OTEL_EXPORTE
 | `server.readiness` | `any_backend` | When aigw is ready: `any_backend` (one backend's models are known), `all_backends`, or `always`. Never during shutdown. |
 | `server.trace_headers.traceresponse` | `true` | Return `traceresponse: 00-<trace-id>-<span-id>-<flags>` on every traced response. |
 | `server.trace_headers.x_trace_id` | `true` | Return `X-Trace-Id: <trace-id>` on every traced response. |
+| `server.cors.allowed_origins` | `["*"]` | The origins whose pages may call the API from a browser: `*` for any, or origins such as `https://chat.example.com`. An empty list turns CORS off. Preflights (`OPTIONS`) are answered without credentials; responses never allow credentials, as clients send their token themselves. |
+| `server.cors.allowed_headers` | the preflight's | The request headers browsers may send. Without a list, aigw allows the headers a preflight asks for (`Authorization` must be named, not wildcarded). |
+| `server.cors.max_age` | `10m` | How long browsers may cache a preflight's answer. |
 
 ## Clients and authentication
 

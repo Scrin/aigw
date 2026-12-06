@@ -43,6 +43,7 @@ type Metrics struct {
 	httpDuration          *prometheus.HistogramVec
 	httpActive            *prometheus.GaugeVec
 	httpReqSize, httpResp *prometheus.HistogramVec
+	cors                  *prometheus.CounterVec
 
 	// Authentication.
 	authAttempts     *prometheus.CounterVec
@@ -143,6 +144,7 @@ func New(cfg *config.Config) *Metrics {
 	m.httpActive = m.gauge("http_server_active_requests", "HTTP requests being served (semconv http.server.active_requests).", "http_route")
 	m.httpReqSize = m.histogram("http_server_request_body_size_bytes", "Request body sizes (semconv http.server.request.body.size).", sizeBuckets, "http_route")
 	m.httpResp = m.histogram("http_server_response_body_size_bytes", "Response body sizes (semconv http.server.response.body.size).", sizeBuckets, "http_route")
+	m.cors = m.counter("aigw_cors_requests_total", "Cross-origin decisions, by kind (preflight, request) and result (allowed, denied).", "kind", "result")
 
 	m.authAttempts = m.counter("aigw_auth_attempts_total", "Every credential check, by realm (api, metrics), scheme and result.", "realm", "scheme", "result")
 	m.authCacheLookups = m.counter("aigw_auth_cache_lookups_total", "Lookups in the Basic-auth verification cache, by result (hit, miss).", "result")

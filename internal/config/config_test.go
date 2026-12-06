@@ -262,3 +262,23 @@ func TestHeadersMerge(t *testing.T) {
 		t.Error(s.ForwardToBackend)
 	}
 }
+
+func TestCORSSettings(t *testing.T) {
+	cfg := mustParse(t, minimal)
+	if len(cfg.Server.CORS.AllowedOrigins) != 1 || cfg.Server.CORS.AllowedOrigins[0] != "*" || cfg.Server.CORS.MaxAge.D() != 10*time.Minute {
+		t.Errorf("defaults: %+v", cfg.Server.CORS)
+	}
+	off := mustParse(t, minimal+"server: { cors: { allowed_origins: [] } }\n")
+	if off.Server.CORS.AllowedOrigins == nil || len(off.Server.CORS.AllowedOrigins) != 0 {
+		t.Errorf("an empty list should turn CORS off: %#v", off.Server.CORS.AllowedOrigins)
+	}
+	for extra, want := range map[string]string{
+		"server: { cors: { allowed_origins: [chat.example.com] } }\n":               "server.cors.allowed_origins[0]",
+		"server: { cors: { allowed_origins: ['https://chat.example.com/app'] } }\n": "server.cors.allowed_origins[0]",
+		"server: { cors: { allowed_headers: ['bad header'] } }\n":                   "server.cors.allowed_headers[0]",
+	} {
+		if msg := parseErr(t, minimal+extra); !strings.Contains(msg, want) {
+			t.Errorf("%q: %s", extra, msg)
+		}
+	}
+}

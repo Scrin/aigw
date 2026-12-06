@@ -55,6 +55,8 @@ type HTTP interface {
 	HTTPRequest(method, route string, status int, d time.Duration, requestBytes, responseBytes int64)
 	// HTTPActive changes the number of requests being served on a route.
 	HTTPActive(route string, delta int)
+	// CORS is a cross-origin decision: kind preflight or request, result allowed or denied.
+	CORS(kind, result string)
 }
 
 // Requests is told about routed requests and refusals.
@@ -166,6 +168,7 @@ func (Nop) TelemetryQueue(string, int)                         {}
 
 func (Nop) HTTPRequest(string, string, int, time.Duration, int64, int64) {}
 func (Nop) HTTPActive(string, int)                                       {}
+func (Nop) CORS(string, string)                                          {}
 
 func (Nop) RequestRejected(string, string, string)         {}
 func (Nop) RequestStarted(string, string)                  {}

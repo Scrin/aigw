@@ -57,6 +57,7 @@ Every request aigw serves, on every route: the API, probes, `/metrics`, and unma
 | `http_server_active_requests` | gauge | `http_route` | HTTP requests being served (semconv http.server.active_requests). |
 | `http_server_request_body_size_bytes` | histogram | `http_route` | Request body sizes (semconv http.server.request.body.size). |
 | `http_server_response_body_size_bytes` | histogram | `http_route` | Response body sizes (semconv http.server.response.body.size). |
+| `aigw_cors_requests_total` | counter | `kind`, `result` | Cross-origin decisions: `kind` is `preflight` or `request`, `result` is `allowed` or `denied` (by `server.cors.allowed_origins`). |
 
 ## Authentication
 

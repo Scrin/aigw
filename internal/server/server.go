@@ -62,6 +62,9 @@ type Server struct {
 	inflight atomic.Int64
 	stopping atomic.Bool
 	handlers sync.WaitGroup
+	cors     *cors
+	// preflights are the paths that have an OPTIONS route already.
+	preflights map[string]bool
 }
 
 // Route names for metrics and spans that aren't API routes.
@@ -72,7 +75,8 @@ func New(o Options) (*Server, error) {
 	if o.Observer == nil {
 		o.Observer = observe.Nop{}
 	}
-	s := &Server{o: o, cfg: o.Config, log: logging.Or(o.Log)}
+	s := &Server{o: o, cfg: o.Config, log: logging.Or(o.Log), preflights: map[string]bool{}}
+	s.cors = newCORS(o.Config, o.Observer)
 	for _, p := range o.Config.Server.TrustedProxies {
 		pfx, err := netip.ParsePrefix(p)
 		if err != nil {
@@ -137,6 +141,11 @@ func (s *Server) handle(mux *http.ServeMux, method, path string, h http.Handler,
 		route = unmatchedRoute
 	}
 	mux.Handle(pattern, s.middleware(route, h, traced, counted))
+	// Browsers ask an API route's path whether they may call it before they do; preflights aren't traced.
+	if counted && !s.preflights[path] {
+		s.preflights[path] = true
+		mux.Handle(http.MethodOptions+" "+path, s.middleware(route, http.HandlerFunc(s.cors.preflight), false, false))
+	}
 }
 
 // Run serves until ctx is done, then shuts down gracefully: it stops accepting, lets requests finish for the shutdown
@@ -293,6 +302,7 @@ func (s *Server) middleware(route string, h http.Handler, traced, counted bool) 
 				s.handlers.Done()
 			}()
 		}
+		s.cors.request(w, r)
 		clientAddr := s.clientAddress(r)
 		ctx := api.WithClientAddress(r.Context(), clientAddr)
 		rw := &responseWriter{ResponseWriter: w}
