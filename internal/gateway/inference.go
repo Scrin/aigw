@@ -602,11 +602,13 @@ func (c *call) relay(ctx context.Context, a *attempt) {
 // endStream decides how a stream ended: by its end, or by the idle timeout, the request timeout, the client, a
 // shutdown, or the backend dropping it.
 func (c *call) endStream(ctx context.Context, a *attempt, err error) {
-	if errors.Is(err, io.EOF) {
+	// net/http's transport can report a body read its context cut short as a clean end of stream, so an end counts as
+	// complete only while the attempt's context is live; once it's done, its cause says how the stream ended.
+	attemptCause := context.Cause(a.resp.Request.Context())
+	if errors.Is(err, io.EOF) && attemptCause == nil {
 		c.outcome = "ok"
 		return
 	}
-	attemptCause := context.Cause(a.resp.Request.Context())
 	switch {
 	case errors.Is(attemptCause, errStreamIdle):
 		c.outcome, c.errType = "stream_idle_timeout", "stream_idle_timeout"
