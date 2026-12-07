@@ -17,6 +17,9 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
   backends. Backends get their own bearer or Basic credentials, TLS settings and extra headers.
 - **Everything measured.** Every request, decision, failure and background task has a Prometheus metric at
   `/metrics`, token counts included, under OpenTelemetry's GenAI metric names.
+- **Costs, as OpenRouter reports them.** Each call's cost, from prices you set per backend (in its own currency) or
+  from the backend's own report, goes into the response's `usage.cost` and onto the span, the log line and the
+  metrics, so clients that show OpenRouter's costs show aigw's.
 - **Traced end to end.** OTLP traces (HTTP or gRPC) to Tempo or any collector, following the GenAI conventions. A
   client's W3C trace context is continued and passed to the backend, and every response carries its trace ID.
   Prompts and responses can be captured, by the operator's decision only.

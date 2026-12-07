@@ -121,8 +121,9 @@ type harnessOptions struct {
 	extra string
 	// clients is YAML appended to the clients list.
 	clients string
-	// backendExtra is YAML added to every backend's block.
+	// backendExtra is YAML added to every backend's block, and backendYAML to one backend's, by name.
 	backendExtra string
+	backendYAML  map[string]string
 	// noDiscovery leaves backends unpolled.
 	noDiscovery bool
 	modules     []api.Module
@@ -153,6 +154,7 @@ backends:
 		if o.backendExtra != "" {
 			b.WriteString(o.backendExtra)
 		}
+		b.WriteString(o.backendYAML[name])
 	}
 	b.WriteString(o.extra)
 	cfg, err := config.Parse([]byte(b.String()))

@@ -58,6 +58,7 @@ clients:
     capture_content: SPAN_AND_EVENT   # wins over the backend's and the global setting
     max_request_body: 64MiB        # this client sends images
     streaming: { forward_usage: always }
+    costs: { responses: false }    # this client never sees costs or prices
 
 metrics:
   auth:
@@ -70,6 +71,7 @@ metrics:
   buckets:
     duration: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600]
     tokens: [16, 64, 256, 1024, 4096, 16384, 65536, 262144]
+    cost: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1, 10]   # per call, in the cost's currency
 
 backends:
   - name: ollama                   # no auth: Ollama has none of its own
@@ -79,6 +81,8 @@ backends:
       interval: 60s
       timeout: 10s
       include: ["gemma4:*", "qwen3*"]
+    costs:
+      prices: [{ model: "*", input: 0, output: 0 }]   # self-hosted: free, which is a known cost
   - name: vllm
     apis:
       openai: { base_url: "https://vllm.example.com/v1" }
@@ -96,6 +100,16 @@ backends:
     pool: { max_idle_conns: 32, max_conns: 0, idle_conn_timeout: 90s }
     # proxy_url: "http://proxy.example.com:3128"   # default: HTTPS_PROXY / NO_PROXY
     # provider: vllm               # overrides gen_ai.provider.name (default from the API: openai)
+    costs:
+      currency: EUR                # this backend's prices, and any cost it reports, are in euros
+      prices:                      # per million tokens (request: per call); the first entry that matches wins
+        - model: "Qwen/Qwen3-8B"
+          input: 0.05
+          output: 0.20
+          cache_read: 0.01         # default: input
+          cache_write: 0.06        # default: input
+          reasoning: 0.20          # default: output
+          request: 0               # default: 0
   - name: legacy
     apis:
       openai: { base_url: "http://legacy.example.com:8000/v1" }
@@ -111,6 +125,12 @@ aliases:                           # model names that resolve to a <backend>/<mo
     target: ollama/gemma4:e2b
   - name: gpt-4o-mini              # for a client that only offers OpenAI's model names
     target: vllm/Qwen/Qwen3-8B
+
+costs:
+  enabled: true                    # compute, record and report costs
+  responses: true                  # put costs in responses (usage.cost) and prices in /v1/models
+  currency: USD                    # every backend's currency unless it sets its own; a backend that reports its own
+                                   # cost, as OpenRouter does, needs no prices
 
 telemetry:
   resource: { deployment.environment.name: example }

@@ -39,6 +39,10 @@ type Metrics struct {
 	opInTokens, opOutTokens             *prometheus.HistogramVec
 	embeddingsDuration, embeddingsInTok *prometheus.HistogramVec
 
+	// Costs.
+	costTotal, costDecisions, costClamped *prometheus.CounterVec
+	opCost                                *prometheus.HistogramVec
+
 	// HTTP, client-facing.
 	httpDuration          *prometheus.HistogramVec
 	httpActive            *prometheus.GaugeVec
@@ -111,6 +115,7 @@ type Metrics struct {
 	configClients  prometheus.Gauge
 	configBackends prometheus.Gauge
 	configAliases  prometheus.Gauge
+	configPrices   prometheus.Gauge
 	relaxed        *prometheus.GaugeVec
 	ready          prometheus.Gauge
 	shuttingDown   prometheus.Gauge
@@ -121,6 +126,7 @@ type Metrics struct {
 var (
 	genaiLabels    = []string{"gen_ai_operation_name", "gen_ai_provider_name", "gen_ai_request_model", "server_address", "aigw_client", "aigw_backend", "aigw_api", "aigw_alias"}
 	genaiErrLabels = append(append([]string{}, genaiLabels...), "error_type")
+	costLabels     = append(append([]string{}, genaiLabels...), "currency", "source")
 )
 
 // New defines every metric, with the buckets and label switches the config sets.
@@ -142,6 +148,10 @@ func New(cfg *config.Config) *Metrics {
 	m.opInTokens = m.histogram("gen_ai_client_inference_operation_input_tokens", "Input tokens per inference operation (semconv gen_ai.client.inference.operation.input_tokens).", m.tokB, genaiLabels...)
 	m.opOutTokens = m.histogram("gen_ai_client_inference_operation_output_tokens", "Output tokens per inference operation (semconv gen_ai.client.inference.operation.output_tokens).", m.tokB, genaiLabels...)
 	m.embeddingsDuration = m.histogram("gen_ai_client_embeddings_duration_seconds", "GenAI client embeddings operation duration (semconv gen_ai.client.embeddings.duration).", m.durB, genaiErrLabels...)
+	m.costTotal = m.counter("aigw_cost_total", "Spend, in the currency its currency label names, by everything a GenAI call is labelled with and by where the cost came from (source: local, a configured price; provider, the backend's own).", costLabels...)
+	m.opCost = m.histogram("aigw_operation_cost", "Cost per call, in the currency its currency label names (aigw's counterpart of the proposed gen_ai.client.operation.cost).", cfg.Metrics.Buckets.Cost, costLabels...)
+	m.costDecisions = m.counter("aigw_cost_decisions_total", "How every call's cost was decided: local, local_over_provider, provider, no_price, no_usage, bad_provider_cost.", "aigw_backend", "gen_ai_request_model", "decision")
+	m.costClamped = m.counter("aigw_cost_clamped_total", "Priced calls whose token counts didn't add up, so a token class was priced at 0.", "aigw_backend")
 	m.embeddingsInTok = m.histogram("gen_ai_client_embeddings_operation_input_tokens", "Input tokens per embeddings operation (semconv gen_ai.client.embeddings.operation.input_tokens).", m.tokB, genaiLabels...)
 
 	m.httpDuration = m.histogram("http_server_request_duration_seconds", "Duration of every HTTP request aigw serves, on every route (semconv http.server.request.duration).", m.durB, "http_request_method", "http_route", "http_response_status_code")
@@ -207,6 +217,7 @@ func New(cfg *config.Config) *Metrics {
 	m.configClients = m.gauge1("aigw_config_clients", "Clients configured.")
 	m.configBackends = m.gauge1("aigw_config_backends", "Backends configured.")
 	m.configAliases = m.gauge1("aigw_config_aliases", "Aliases configured.")
+	m.configPrices = m.gauge1("aigw_config_prices", "Price entries configured, across backends.")
 	m.relaxed = m.gauge("aigw_config_relaxed_security", "1 for each security relaxation in force, by setting (and backend, for insecure_skip_verify).", "setting", "aigw_backend")
 	m.ready = m.gauge1("aigw_ready", "What /readyz answers: 1 ready, 0 not.")
 	m.shuttingDown = m.gauge1("aigw_shutting_down", "1 while aigw drains requests at shutdown.")

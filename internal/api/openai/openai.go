@@ -132,6 +132,12 @@ func modelEntry(m api.ListedModel) map[string]any {
 	} else if _, ok := entry["owned_by"]; !ok {
 		entry["owned_by"] = m.Backend
 	}
+	if m.HidePricing {
+		delete(entry, "pricing")
+	}
+	if m.Pricing != nil {
+		entry["pricing"] = pricing(m.Pricing)
+	}
 	return entry
 }
 

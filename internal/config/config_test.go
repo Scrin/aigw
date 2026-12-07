@@ -337,3 +337,73 @@ func TestAliases(t *testing.T) {
 		t.Errorf("turning the alias label off keeps the others: %+v", off.Metrics.Labels)
 	}
 }
+
+func TestCosts(t *testing.T) {
+	cfg := mustParse(t, minimal)
+	if !cfg.Costs.Enabled || !cfg.Costs.Responses || cfg.Costs.Currency != "USD" || len(cfg.Metrics.Buckets.Cost) == 0 {
+		t.Errorf("defaults: %+v, buckets %v", cfg.Costs, cfg.Metrics.Buckets.Cost)
+	}
+	if s := cfg.Settings(&cfg.Backends[0]); s.Currency != "USD" || s.Prices != nil {
+		t.Errorf("a backend without costs: %q %v", s.Currency, s.Prices)
+	}
+	if !cfg.ClientSettings(&cfg.Clients[0]).SeesCosts {
+		t.Error("clients see costs by default")
+	}
+	cfg = mustParse(t, `
+clients:
+  - name: laptop
+    bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa"]
+  - name: shown
+    bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000cc"]
+    costs: { responses: true }
+metrics: { auth: none }
+costs: { currency: GBP, responses: false }
+backends:
+  - name: ollama
+    apis: { openai: { base_url: "http://ollama.example.com/v1" } }
+    costs:
+      currency: EUR
+      prices:
+        - { model: "Qwen/*", input: 0.05, output: 0.2 }
+        - { model: "*", input: 0, output: 0 }
+  - name: billed
+    apis: { openai: { base_url: "http://billed.example.com/v1" } }
+`)
+	ollama, billed := cfg.Settings(&cfg.Backends[0]), cfg.Settings(&cfg.Backends[1])
+	if ollama.Currency != "EUR" || billed.Currency != "GBP" {
+		t.Errorf("currencies: own %q, inherited %q", ollama.Currency, billed.Currency)
+	}
+	for model, want := range map[string]string{"Qwen/Qwen3-8B": "Qwen/*", "gemma4:e2b": "*"} {
+		if p, ok := ollama.PriceFor(model); !ok || p.Model != want {
+			t.Errorf("%s: matched %q (%v), want %q", model, p.Model, ok, want)
+		}
+	}
+	if _, ok := billed.PriceFor("anything"); ok {
+		t.Error("a backend without prices has no price")
+	}
+	if cfg.ClientSettings(&cfg.Clients[0]).SeesCosts || !cfg.ClientSettings(&cfg.Clients[1]).SeesCosts {
+		t.Error("costs.responses off globally, on for one client")
+	}
+
+	priced := func(entries string) string { return minimal + "    costs:\n      prices:\n" + entries }
+	for extra, want := range map[string]string{
+		minimal + "costs: { currency: euro }\n":                                             `costs.currency: "euro" isn't an ISO 4217 code`,
+		minimal + "    costs: { currency: eur }\n":                                          `backends[ollama].costs.currency: "eur" isn't an ISO 4217 code`,
+		priced("        - { input: 1 }\n"):                                                  `backends[ollama].costs.prices[0].model: is empty`,
+		priced("        - { model: \"[x\", input: 1 }\n"):                                   `prices[0].model: "[x" isn't a valid glob`,
+		priced("        - { model: m, cache_read: 1 }\n"):                                   `backends[ollama].costs.prices[0]: set input or output (per million tokens, in USD)`,
+		priced("        - { model: m, input: -1 }\n"):                                       `prices[0].input: -1 is negative`,
+		priced("        - { model: m, input: .nan }\n"):                                     `prices[0].input: isn't a finite number`,
+		priced("        - { model: m, input: 1 }\n        - { model: m, output: 1 }\n"):     `prices[1]: unreachable: prices[0] has the same model "m"`,
+		priced("        - { model: \"*\", input: 1 }\n        - { model: m, output: 1 }\n"): `prices[1]: unreachable: "*" at prices[0] matches every model first`,
+		strings.Replace(minimal, "metrics:\n", "metrics:\n  buckets: { cost: [] }\n", 1):    `metrics.buckets.cost: needs at least one bucket`,
+	} {
+		if msg := parseErr(t, extra); !strings.Contains(msg, want) {
+			t.Errorf("%q:\n  got  %s\n  want %s", extra, msg, want)
+		}
+	}
+	// The message names the backend's own currency.
+	if msg := parseErr(t, minimal+"    costs: { currency: EUR, prices: [{ model: m }] }\n"); !strings.Contains(msg, "in EUR") {
+		t.Errorf("currency in the message: %s", msg)
+	}
+}

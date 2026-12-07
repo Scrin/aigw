@@ -29,7 +29,8 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI.
   module.
 - `internal/sse`: SSE event framing, shared by API modules.
 - `internal/auth`: credential checks (SHA-256 tokens, argon2id passwords), the verification cache, anonymous access.
-- `internal/router`: model ID → route, client backend restrictions.
+- `internal/router`: model ID or alias → route, client backend restrictions, the watch on aliases' targets.
+- `internal/cost`: a call's cost from its usage and the configured price, else the backend's own cost.
 - `internal/backend`: the outbound client per backend, secrets, discovery, the model registry.
 - `internal/observe`: the observer interfaces the core reports through, and the fixed label value sets.
 - `internal/metrics`: every metric, in one catalogue the docs are checked against.

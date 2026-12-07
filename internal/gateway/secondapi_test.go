@@ -73,6 +73,7 @@ func (echo) NewPresenter(*api.Request, api.PresentOptions) api.Presenter { retur
 type echoPresenter struct{}
 
 func (echoPresenter) Body(b []byte) []byte { return b }
+func (echoPresenter) SetCost(*api.Cost)    {}
 func (echoPresenter) Event(ev sse.Event) ([]sse.Event, api.PresentInfo) {
 	return []sse.Event{ev}, api.PresentInfo{}
 }

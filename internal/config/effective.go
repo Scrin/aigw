@@ -65,6 +65,7 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 		out = append(out,
 			Setting{Key: prefix + "effective.max_request_body", Value: ByteSize(s.MaxRequestBody).String(), Source: inherited(c.MaxRequestBody != nil, "server.max_request_body")},
 			Setting{Key: prefix + "effective.streaming.forward_usage", Value: s.ForwardUsage, Source: inherited(c.Streaming != nil && c.Streaming.ForwardUsage != "", "streaming.forward_usage")},
+			Setting{Key: prefix + "effective.costs.responses", Value: strconv.FormatBool(s.SeesCosts), Source: inherited(c.Costs != nil && c.Costs.Responses != nil, "costs.responses")},
 		)
 	}
 	for i := range cfg.Backends {
@@ -100,6 +101,10 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 		eff("pool.idle_conn_timeout", s.IdleConnTimeout.String(), b.Pool.IdleConnTimeout != nil, "pool.idle_conn_timeout")
 		eff("headers.forward_to_backend", strings.Join(s.ForwardToBackend, ","), len(b.Headers.ForwardToBackend) > 0, "headers.forward_to_backend")
 		eff("headers.forward_to_client", strings.Join(s.ToClient, ","), len(b.Headers.ForwardToClient) > 0, "headers.forward_to_client")
+		eff("costs.currency", s.Currency, b.Costs != nil && b.Costs.Currency != "", "costs.currency")
+		for _, p := range s.Prices {
+			out = append(out, Setting{Key: prefix + "effective.costs.prices[" + p.Model + "]", Value: priceLine(s.Currency, p), Source: FromConfig})
+		}
 	}
 	for _, a := range cfg.Aliases {
 		prefix := "aliases[" + a.Name + "]."
@@ -125,12 +130,29 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 		if usable == "" {
 			usable = "(none: no client may use backend " + bName + ")"
 		}
+		price := "(none: no price entry matches; a cost the backend reports is used)"
+		if b := cfg.backend(bName); b != nil {
+			s := cfg.Settings(b)
+			_, model, _ := a.Split()
+			if p, ok := s.PriceFor(model); ok {
+				price = priceLine(s.Currency, p) + " (prices[" + p.Model + "])"
+			}
+		}
 		out = append(out,
 			Setting{Key: prefix + "effective.target_listing", Value: listing, Source: FromDerived},
 			Setting{Key: prefix + "effective.clients", Value: usable, Source: FromDerived},
+			Setting{Key: prefix + "effective.price", Value: price, Source: FromDerived},
 		)
 	}
 	return out, nil
+}
+
+// priceLine writes a price entry with its defaults filled in, per million tokens, and the currency.
+func priceLine(currency string, p Price) string {
+	v := p.Values()
+	f := func(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
+	return fmt.Sprintf("%s per million tokens: input %s, output %s, cache_read %s, cache_write %s, reasoning %s; request %s per call",
+		currency, f(v.Input), f(v.Output), f(v.CacheRead), f(v.CacheWrite), f(v.Reasoning), f(v.Request))
 }
 
 func inherited(own bool, global string) string {

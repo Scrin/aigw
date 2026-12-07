@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -146,11 +147,12 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		disc.Tracer = provider.Tracer
 	}
 
+	prices, currencies := priceSummary(cfg)
 	relaxed := relaxations(cfg, tel, levels)
 	m.ConfigLoaded(cfg, relaxed, time.Now())
 	log.Log(ctx, logging.LevelNotice, "starting", "version", version.String(), "config", file,
 		"clients", len(cfg.Clients), "backends", len(cfg.Backends), "aliases", len(cfg.Aliases),
-		"backends_with_credentials", withCredentials,
+		"backends_with_credentials", withCredentials, "costs", cfg.Costs.Enabled, "prices", prices, "currencies", currencies,
 		"traces", tel.TracesEnabled, "logs_export", tel.LogsEnabled)
 	warnRelaxations(ctx, log, relaxed)
 	if tel.CaptureContentInvalid != "" {
@@ -212,6 +214,21 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 		b.Clients[c.Name] = allowed
 	}
 	return b
+}
+
+// priceSummary counts the price entries across backends and lists the currencies the backends' costs are in.
+func priceSummary(cfg *config.Config) (int, []string) {
+	n := 0
+	var currencies []string
+	for i := range cfg.Backends {
+		s := cfg.Settings(&cfg.Backends[i])
+		n += len(s.Prices)
+		if !slices.Contains(currencies, s.Currency) {
+			currencies = append(currencies, s.Currency)
+		}
+	}
+	slices.Sort(currencies)
+	return n, currencies
 }
 
 // relaxations are the security relaxations in force, by setting; insecure_skip_verify lists its backends.

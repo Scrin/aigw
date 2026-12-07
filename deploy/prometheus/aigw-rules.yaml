@@ -43,6 +43,16 @@ groups:
           summary: "Alias {{ $labels.aigw_alias }}'s target isn't on {{ $labels.aigw_backend }}"
           description: "The backend is ready but doesn't list the alias's target (see aigw_alias_info), so requests naming the alias get 404 (unknown_model). A mistyped target or a model removed from the backend; the WARN log line 'alias target missing' names it."
 
+      - alert: AigwCostWithoutUsage
+        expr: |
+          sum by (instance, aigw_backend) (increase(aigw_cost_decisions_total{decision="no_usage"}[1h]))
+            - sum by (instance, aigw_backend) (increase(aigw_requests_total{outcome!="ok"}[1h])) > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Calls to {{ $labels.aigw_backend }} have a price but no usage"
+          description: "More of its priced calls lacked usage in the last hour than its calls failed, so some succeeded without reporting usage and their cost went unrecorded (aigw_cost_decisions_total{decision=\"no_usage\"}). Streams without usage show in aigw_stream_usage_missing_total; check the backend's inject_stream_usage."
+
       - alert: AigwHighErrorRate
         expr: |
           sum by (instance, aigw_backend) (rate(aigw_requests_total{outcome!~"ok|cancelled"}[5m]))

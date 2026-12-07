@@ -28,6 +28,9 @@ type BackendSettings struct {
 	IdleConnTimeout            time.Duration
 	CaptureContent             CaptureMode // "" inherits the global mode
 	Provider                   string
+	// Currency is the currency of the backend's prices and reported costs; Prices are its price entries, in order.
+	Currency string
+	Prices   []Price
 }
 
 // Settings merges b's settings over the global ones.
@@ -66,6 +69,13 @@ func (c *Config) Settings(b *Backend) BackendSettings {
 		MaxConns:          pickInt(b.Pool.MaxConns, c.Pool.MaxConns),
 		IdleConnTimeout:   pick(b.Pool.IdleConnTimeout, c.Pool.IdleConnTimeout),
 		Provider:          b.Provider,
+		Currency:          c.Costs.Currency,
+	}
+	if b.Costs != nil {
+		if b.Costs.Currency != "" {
+			s.Currency = b.Costs.Currency
+		}
+		s.Prices = b.Costs.Prices
 	}
 	if b.Retries.OnStatus != nil {
 		s.RetryOnStatus = b.Retries.OnStatus
@@ -98,11 +108,19 @@ type ClientSettings struct {
 	CaptureContent CaptureMode // "" inherits
 	// Backends is nil when the client may use every backend.
 	Backends []string
+	// SeesCosts is whether costs go into this client's responses and prices into its model list.
+	SeesCosts bool
 }
 
 // ClientSettings merges cl's settings over the global ones.
 func (c *Config) ClientSettings(cl *Client) ClientSettings {
-	s := ClientSettings{MaxRequestBody: int64(c.Server.MaxRequestBody), ForwardUsage: c.Streaming.ForwardUsage, Backends: cl.Backends}
+	s := ClientSettings{
+		MaxRequestBody: int64(c.Server.MaxRequestBody), ForwardUsage: c.Streaming.ForwardUsage, Backends: cl.Backends,
+		SeesCosts: c.Costs.Responses,
+	}
+	if cl.Costs != nil && cl.Costs.Responses != nil {
+		s.SeesCosts = *cl.Costs.Responses
+	}
 	if cl.MaxRequestBody != nil {
 		s.MaxRequestBody = int64(*cl.MaxRequestBody)
 	}
@@ -157,6 +175,37 @@ func (e Env) Secret(file, env string) (string, error) {
 		return v, nil
 	}
 	return "", nil
+}
+
+// PriceValues are a price entry's prices with the defaults filled in, per million tokens (Request per call).
+type PriceValues struct {
+	Input, Output, CacheRead, CacheWrite, Reasoning, Request float64
+}
+
+// Values fills in a price entry's defaults: cache reads and writes cost what input does, reasoning what output does,
+// and there's no per-call fee. An unset input or output price is 0.
+func (p Price) Values() PriceValues {
+	or := func(v *float64, d float64) float64 {
+		if v != nil {
+			return *v
+		}
+		return d
+	}
+	v := PriceValues{Input: or(p.Input, 0), Output: or(p.Output, 0), Request: or(p.Request, 0)}
+	v.CacheRead = or(p.CacheRead, v.Input)
+	v.CacheWrite = or(p.CacheWrite, v.Input)
+	v.Reasoning = or(p.Reasoning, v.Output)
+	return v
+}
+
+// PriceFor returns the first of the backend's price entries that matches a model, as the backend knows it.
+func (s BackendSettings) PriceFor(model string) (Price, bool) {
+	for _, p := range s.Prices {
+		if matchAny([]string{p.Model}, model) {
+			return p, true
+		}
+	}
+	return Price{}, false
 }
 
 // Listed reports whether a backend's discovery filter keeps a model: it matches an include pattern (any model, when

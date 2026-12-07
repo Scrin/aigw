@@ -36,6 +36,7 @@ type Config struct {
 	Metrics           Metrics          `yaml:"metrics"`
 	Backends          []Backend        `yaml:"backends"`
 	Aliases           []Alias          `yaml:"aliases"`
+	Costs             Costs            `yaml:"costs"`
 	Telemetry         Telemetry        `yaml:"telemetry"`
 	Logging           Logging          `yaml:"logging"`
 }
@@ -164,6 +165,12 @@ type Client struct {
 	CaptureContent    string           `yaml:"capture_content"`
 	MaxRequestBody    *ByteSize        `yaml:"max_request_body"`
 	Streaming         *ClientStreaming `yaml:"streaming"`
+	Costs             *ClientCosts     `yaml:"costs"`
+}
+
+// ClientCosts overrides the cost settings for one client.
+type ClientCosts struct {
+	Responses *bool `yaml:"responses"`
 }
 
 // ClientStreaming overrides the streaming settings for one client.
@@ -235,6 +242,7 @@ type MetricLabels struct {
 type Buckets struct {
 	Duration []float64 `yaml:"duration"`
 	Tokens   []float64 `yaml:"tokens"`
+	Cost     []float64 `yaml:"cost"`
 }
 
 // Backend is one backend: a server that speaks one or more APIs.
@@ -252,6 +260,32 @@ type Backend struct {
 	Pool              Pool             `yaml:"pool"`
 	ProxyURL          string           `yaml:"proxy_url"`
 	Provider          string           `yaml:"provider"`
+	Costs             *BackendCosts    `yaml:"costs"`
+}
+
+// Costs is cost tracking: whether aigw prices calls, whether clients see costs, and the default currency.
+type Costs struct {
+	Enabled   bool   `yaml:"enabled"`
+	Responses bool   `yaml:"responses"`
+	Currency  string `yaml:"currency"`
+}
+
+// BackendCosts are one backend's currency and prices.
+type BackendCosts struct {
+	Currency string  `yaml:"currency"`
+	Prices   []Price `yaml:"prices"`
+}
+
+// Price is the price of the models matching Model, per million tokens (Request per call), in the backend's currency.
+// Unset prices take their defaults: cache reads and writes the input price, reasoning the output price, Request 0.
+type Price struct {
+	Model      string   `yaml:"model"`
+	Input      *float64 `yaml:"input,omitempty"`
+	Output     *float64 `yaml:"output,omitempty"`
+	CacheRead  *float64 `yaml:"cache_read,omitempty"`
+	CacheWrite *float64 `yaml:"cache_write,omitempty"`
+	Reasoning  *float64 `yaml:"reasoning,omitempty"`
+	Request    *float64 `yaml:"request,omitempty"`
 }
 
 // API is how a backend is reached through one API.
@@ -443,6 +477,8 @@ func Default() *Config {
 			Buckets: Buckets{
 				Duration: []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600},
 				Tokens:   []float64{16, 64, 256, 1024, 4096, 16384, 65536, 262144},
+				// A hundredth of a cent to ten units of the currency per call, a decade apart.
+				Cost: []float64{0.00001, 0.0001, 0.001, 0.01, 0.1, 1, 10},
 			},
 		},
 		Telemetry: Telemetry{
@@ -450,6 +486,8 @@ func Default() *Config {
 			Logs:                   Logs{DetailsEvents: DetailsContentOnly},
 			CaptureContentMaxBytes: 64 << 10,
 		},
+		// US dollars by default: OpenRouter reports costs in them, and clients that show its costs assume them.
+		Costs:   Costs{Enabled: true, Responses: true, Currency: "USD"},
 		Logging: Logging{Level: "info", Format: "json", RequestLine: true},
 	}
 }

@@ -39,6 +39,17 @@ type Step struct {
 	BreakAfter int
 	// NoUsage ignores stream_options.include_usage, as some backends do.
 	NoUsage bool
+	// Usage, when set, is the usage object to report instead of the fake's own, as raw JSON: a backend that reports
+	// its own cost, as OpenRouter does, or token counts that don't add up.
+	Usage string
+}
+
+// usage is the usage object to report: the step's, when it scripts one, else the fake's own.
+func (s Step) usage(own map[string]any) any {
+	if s.Usage == "" {
+		return own
+	}
+	return json.RawMessage(s.Usage)
 }
 
 // Fake is a fake OpenAI-compatible backend under /v1.
@@ -53,6 +64,15 @@ type Fake struct {
 	received     []Received
 	// Words are the content a successful completion streams, one chunk each.
 	Words []string
+	// modelFields are extra fields for every entry of the model list (SetModelFields).
+	modelFields string
+}
+
+// SetModelFields adds fields to every entry of the model list, as raw JSON members, e.g. a pricing object.
+func (f *Fake) SetModelFields(members string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modelFields = members
 }
 
 // NewFake starts a fake serving the given models.
@@ -170,16 +190,16 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 				"index": 0, "finish_reason": "stop",
 				"message": map[string]any{"role": "assistant", "content": strings.Join(words, "")},
 			}},
-			"usage": map[string]any{
+			"usage": step.usage(map[string]any{
 				"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
 				"prompt_tokens_details": map[string]any{"cached_tokens": 4},
-			},
+			}),
 		})
 	case "/v1/embeddings":
 		writeJSON(w, map[string]any{
 			"object": "list", "model": model,
 			"data":  []any{map[string]any{"object": "embedding", "index": 0, "embedding": []float64{0.1, 0.2}}},
-			"usage": map[string]any{"prompt_tokens": 3, "total_tokens": 3},
+			"usage": step.usage(map[string]any{"prompt_tokens": 3, "total_tokens": 3}),
 		})
 	case "/v1/responses":
 		f.serveResponses(w, r, model, body, step, words)
@@ -190,7 +210,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 
 func (f *Fake) serveModels(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	models, status, body, stall := f.models, f.modelsStatus, f.modelsBody, f.modelsStall
+	models, status, body, stall, extra := f.models, f.modelsStatus, f.modelsBody, f.modelsStall, f.modelFields
 	f.mu.Unlock()
 	if stall > 0 {
 		select {
@@ -210,7 +230,15 @@ func (f *Fake) serveModels(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]any, 0, len(models))
 	for _, m := range models {
-		data = append(data, map[string]any{"id": m, "object": "model", "created": 1700000000, "owned_by": "library"})
+		entry := map[string]any{"id": m, "object": "model", "created": 1700000000, "owned_by": "library"}
+		if extra != "" {
+			var more map[string]any
+			_ = json.Unmarshal([]byte("{"+extra+"}"), &more)
+			for k, v := range more {
+				entry[k] = v
+			}
+		}
+		data = append(data, entry)
 	}
 	writeJSON(w, map[string]any{"object": "list", "data": data})
 }
@@ -298,8 +326,11 @@ func (f *Fake) streamChat(w http.ResponseWriter, r *http.Request, model string, 
 		return
 	}
 	if includeUsage {
-		u := fmt.Sprintf(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":%q,"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":%d,"total_tokens":%d}}`,
-			model, len(words), 10+len(words))
+		usage := fmt.Sprintf(`{"prompt_tokens":10,"completion_tokens":%d,"total_tokens":%d}`, len(words), 10+len(words))
+		if step.Usage != "" {
+			usage = step.Usage
+		}
+		u := fmt.Sprintf(`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":%q,"choices":[],"usage":%s}`, model, usage)
 		if !s.send("", u) {
 			return
 		}
@@ -318,10 +349,10 @@ func (f *Fake) serveResponses(w http.ResponseWriter, r *http.Request, model stri
 			}}
 		}
 		if withUsage {
-			m["usage"] = map[string]any{
+			m["usage"] = step.usage(map[string]any{
 				"input_tokens": 8, "output_tokens": len(words), "total_tokens": 8 + len(words),
 				"output_tokens_details": map[string]any{"reasoning_tokens": 1},
-			}
+			})
 		}
 		return m
 	}

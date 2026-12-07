@@ -269,7 +269,7 @@ func (rq *request) listModels() {
 			continue
 		}
 		st, _ := rq.g.o.Registry.Get(t.Backend)
-		list = append(list, rq.listedAs(a.Name, t.Backend, st.Models[t.Model]))
+		list = append(list, rq.listedAs(a.Name, t.Backend, t.Model, st.Models[t.Model]))
 	}
 	for _, name := range rq.g.o.Registry.Names() {
 		if allowed != nil && !allowed(name) {
@@ -288,15 +288,25 @@ func (rq *request) listModels() {
 }
 
 func (rq *request) listed(backendName string, m api.ModelInfo) api.ListedModel {
-	return rq.listedAs(backendName+"/"+m.ID, backendName, m)
+	return rq.listedAs(backendName+"/"+m.ID, backendName, m.ID, m)
 }
 
 // listedAs is a backend's model as a client sees it under id: its prefixed ID, or an alias. A forwarded target the
-// backend doesn't list has an empty entry, which the module fills with the fields its clients expect.
-func (rq *request) listedAs(id, backendName string, m api.ModelInfo) api.ListedModel {
-	lm := api.ListedModel{ID: id, Backend: backendName, Info: m}
+// backend doesn't list has an empty entry, which the module fills with the fields its clients expect. The entry
+// carries the model's configured price when one applies and the client sees costs.
+func (rq *request) listedAs(id, backendName, backendModel string, m api.ModelInfo) api.ListedModel {
+	lm := api.ListedModel{ID: id, Backend: backendName, Info: m, HidePricing: !rq.cs.SeesCosts}
 	if rq.g.cfg.Routing.RewriteOwnedBy {
 		lm.OwnedBy = backendName
+	}
+	if be, ok := rq.g.backends[backendName]; ok && rq.g.cfg.Costs.Enabled && rq.cs.SeesCosts {
+		if p, ok := be.Settings.PriceFor(backendModel); ok {
+			v := p.Values()
+			lm.Pricing = &api.Pricing{
+				Input: v.Input, Output: v.Output, CacheRead: v.CacheRead, CacheWrite: v.CacheWrite,
+				Reasoning: v.Reasoning, Request: v.Request, Currency: be.Settings.Currency,
+			}
+		}
 	}
 	return lm
 }
@@ -316,9 +326,9 @@ func (rq *request) showModel() {
 	}
 	st, _ := rq.g.o.Registry.Get(route.Backend)
 	rq.backend = route.Backend
-	lm := rq.listed(route.Backend, st.Models[route.Model])
+	lm := rq.listedAs(route.ID(), route.Backend, route.Model, st.Models[route.Model])
 	if route.Alias != "" {
-		lm = rq.listedAs(route.Alias, route.Backend, st.Models[route.Model])
+		lm = rq.listedAs(route.Alias, route.Backend, route.Model, st.Models[route.Model])
 	}
 	rq.in.WriteModel(rq.w, lm)
 	rq.logLine(http.StatusOK, "ok", nil)

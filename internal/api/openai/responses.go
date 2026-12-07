@@ -41,11 +41,13 @@ type responsesUsage struct {
 	InputTokens        int64 `json:"input_tokens"`
 	OutputTokens       int64 `json:"output_tokens"`
 	InputTokensDetails *struct {
-		CachedTokens int64 `json:"cached_tokens"`
+		CachedTokens     int64 `json:"cached_tokens"`
+		CacheWriteTokens int64 `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 	OutputTokensDetails *struct {
 		ReasoningTokens int64 `json:"reasoning_tokens"`
 	} `json:"output_tokens_details"`
+	usageCost
 }
 
 func (u *responsesUsage) usage() *api.Usage {
@@ -54,7 +56,7 @@ func (u *responsesUsage) usage() *api.Usage {
 	}
 	out := &api.Usage{Input: u.InputTokens, Output: u.OutputTokens}
 	if d := u.InputTokensDetails; d != nil {
-		out.CacheRead = d.CachedTokens
+		out.CacheRead, out.CacheWrite = d.CachedTokens, d.CacheWriteTokens
 	}
 	if d := u.OutputTokensDetails; d != nil {
 		out.Reasoning = d.ReasoningTokens
@@ -105,6 +107,7 @@ func (o *responsesObserver) take(r *responseObject) {
 	}
 	if u := r.Usage.usage(); u != nil {
 		o.obs.Usage = u
+		o.obs.ProviderCost = r.Usage.provider()
 	}
 	switch r.Status {
 	case "completed":
@@ -232,20 +235,22 @@ func responsesContent(b *body) api.Content {
 	return c
 }
 
-// responsesPresenter rewrites the model at the top of a response and inside the response events carry.
+// responsesPresenter rewrites the model and writes costs into the usage, at the top of a response and inside the
+// response events carry.
 type responsesPresenter struct {
 	model string
+	costs
 }
 
-func (p responsesPresenter) Body(b []byte) []byte {
-	if p.model == "" {
+func (p *responsesPresenter) Body(b []byte) []byte {
+	if p.model == "" && !p.active() {
 		return b
 	}
-	return rewriteFields(b, map[string]any{"model": p.model}, nil)
+	return p.rewriteObject(b, p.model, false)
 }
 
-func (p responsesPresenter) Event(ev sse.Event) ([]sse.Event, api.PresentInfo) {
-	if p.model == "" || !bytes.Contains(ev.Data, []byte(`"response"`)) {
+func (p *responsesPresenter) Event(ev sse.Event) ([]sse.Event, api.PresentInfo) {
+	if (p.model == "" && !p.active()) || !bytes.Contains(ev.Data, []byte(`"response"`)) {
 		return []sse.Event{ev}, api.PresentInfo{}
 	}
 	var m map[string]json.RawMessage
@@ -256,7 +261,7 @@ func (p responsesPresenter) Event(ev sse.Event) ([]sse.Event, api.PresentInfo) {
 	if !ok {
 		return []sse.Event{ev}, api.PresentInfo{}
 	}
-	nr := rewriteFields(resp, map[string]any{"model": p.model}, nil)
+	nr := p.rewriteObject(resp, p.model, false)
 	if bytes.Equal(nr, resp) {
 		return []sse.Event{ev}, api.PresentInfo{}
 	}

@@ -278,3 +278,87 @@ aliases: [{ name: chat, target: fake/m1 }]
 		t.Errorf("the startup line counts aliases and the request line names the real model and the alias:\n%s", logs.String())
 	}
 }
+
+func TestSettingCosts(t *testing.T) {
+	fake, eu := testutil.NewFake("m1"), testutil.NewFake("m1")
+	defer fake.Close()
+	defer eu.Close()
+	cfg := func(costs string) string {
+		return `
+server: { listen: "127.0.0.1:0" }
+clients:
+  - { name: c, bearer_token_hashes: ["` + auth.HashToken("aigw_client") + `"] }
+  - { name: hidden, bearer_token_hashes: ["` + auth.HashToken("aigw_hidden") + `"], costs: { responses: false } }
+metrics: { auth: none, buckets: { cost: [0.5] } }
+` + costs + `
+backends:
+  - name: fake
+    apis: { openai: { base_url: "` + fake.BaseURL() + `" } }
+    costs: { prices: [{ model: m1, input: 1000, output: 2000 }] }
+  - name: eu
+    apis: { openai: { base_url: "` + eu.BaseURL() + `" } }
+    costs: { currency: EUR, prices: [{ model: "*", input: 1, output: 1 }] }
+`
+	}
+	chat := func(base, token, model string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, base+"/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","messages":[]}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var r struct {
+			Usage map[string]any `json:"usage"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&r)
+		return r.Usage
+	}
+
+	api, _, logs, stop := startServer(t, cfg("costs: { currency: GBP }"))
+	base := "http://" + api
+	waitReady(t, base, "/readyz")
+	// The fake reports 10 input and 5 output tokens: at 1000 and 2000 per million, 0.02 in the global currency.
+	if u := chat(base, "aigw_client", "fake/m1"); u["cost"] != 0.02 || u["cost_currency"] != "GBP" {
+		t.Errorf("costs.currency for a backend without its own: %v", u)
+	}
+	if u := chat(base, "aigw_client", "eu/m1"); u["cost_currency"] != "EUR" {
+		t.Errorf("backends[].costs.currency: %v", u)
+	}
+	if u := chat(base, "aigw_hidden", "fake/m1"); u["cost"] != nil || u["cost_currency"] != nil {
+		t.Errorf("clients[].costs.responses: false: %v", u)
+	}
+	_, _, list := get(t, base+"/v1/models", "Bearer aigw_client")
+	if !strings.Contains(list, `"currency":"GBP"`) || !strings.Contains(list, `"prompt":"0.001"`) {
+		t.Errorf("backends[].costs.prices in the model list: %s", list)
+	}
+	var m string
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		_, _, m = get(t, base+"/metrics", "")
+		if strings.Contains(m, `le="0.5"`) && strings.Contains(m, `aigw_operation_cost_bucket`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("metrics.buckets.cost: no aigw_operation_cost bucket at 0.5:\n%s", m)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), `"costs":true,"prices":2,"currencies":["EUR","GBP"]`) {
+		t.Errorf("the startup line: %s", logs.String())
+	}
+
+	api, _, _, stop = startServer(t, cfg("costs: { enabled: false }"))
+	defer func() { _ = stop() }()
+	base = "http://" + api
+	waitReady(t, base, "/readyz")
+	if u := chat(base, "aigw_client", "fake/m1"); u["cost"] != nil || u["cost_currency"] != nil {
+		t.Errorf("costs.enabled: false: %v", u)
+	}
+	if _, _, m := get(t, base+"/metrics", ""); strings.Contains(m, "aigw_cost_decisions_total{") {
+		t.Error("costs.enabled: false records no cost decisions")
+	}
+}

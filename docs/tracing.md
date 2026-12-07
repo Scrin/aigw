@@ -67,6 +67,7 @@ for the events, and make sure no backend's or client's `capture_content` lowers 
      `.cache_write.input_tokens`, `.reasoning.output_tokens`;
    - `server.address`, `server.port`, `error.type`, `aigw.backend`, `aigw.attempts`, `aigw.chunks`, and
      `aigw.alias.name` for a call through an alias;
+   - the call's cost (`aigw.cost.*`, [below](#costs));
    - content, when the call's capture mode includes spans.
 3. **CLIENT** `POST`, one per attempt beneath the GenAI span: `http.request.method`, `url.full` (without
    credentials), `server.address`, `server.port`, `http.response.status_code`, `error.type`, and
@@ -99,6 +100,27 @@ line; attempt spans are the backend's view and don't get it. In Tempo, `{ span.a
 aliased requests and `{ span.aigw.client = "legacy-app" && span.aigw.model = "vllm/Qwen/Qwen3-8B" }` finds a client's
 requests to a model whichever name it sent; in Loki the attribute is `aigw_alias_name`. Only the response's `model`
 names the alias, because that's what the client reads ([configuration](configuration.md#aliases)).
+
+## Costs
+
+The GenAI span carries the call's cost, and so do both GenAI events ([configuration](configuration.md#costs)):
+
+- `aigw.cost.amount` (double), `aigw.cost.currency` (an ISO 4217 code: the backend's currency) and
+  `aigw.cost.source` (`local` for a configured price, `provider` for the backend's own cost);
+- for a `local` cost, its breakdown by token class: `aigw.cost.input`, `aigw.cost.cache_read`,
+  `aigw.cost.cache_write`, `aigw.cost.output`, `aigw.cost.reasoning`, and the per-call `aigw.cost.request`;
+- for a BYOK cost through OpenRouter, `aigw.cost.upstream`: the provider's part of the amount;
+- when the cost isn't known, `aigw.cost.missing` instead, with the reason: `no_price`, `no_usage` or
+  `bad_provider_cost`.
+
+With `costs.enabled: false`, none of these are set. In Loki they arrive as `aigw_cost_amount`, `aigw_cost_currency`,
+and so on.
+
+The GenAI conventions (v0.1.0, and their main branch as of December 2026) define no cost attributes. A proposal,
+[semantic-conventions-genai #443](https://github.com/open-telemetry/semantic-conventions-genai/pull/443), would add
+`gen_ai.usage.cost.amount`, `.currency` and `.source` (`provider` or `local`), and #484 a per-class breakdown.
+aigw's names are shaped like those, so that adding the `gen_ai.usage.cost.*` names once the conventions release them
+is a rename, not a redesign.
 
 ## Propagation and the trace ID
 

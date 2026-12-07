@@ -117,6 +117,39 @@ type Observation struct {
 	Output []Message
 	// ErrorMessage is a failure the backend reported inside a successful response (a stream's error event).
 	ErrorMessage string
+	// ProviderCost is the cost the backend reported itself, or nil when it reported none.
+	ProviderCost *ProviderCost
+}
+
+// ProviderCost is a cost a backend reported itself, as OpenRouter does in its usage object. It carries no currency:
+// the backend's configured currency applies.
+type ProviderCost struct {
+	// Amount is what the backend charged. Valid is false when the field wasn't a finite number of at least 0.
+	Amount float64
+	Valid  bool
+	// BYOK is set for a call that ran on the user's own provider key: Amount is then the backend's fee alone, and
+	// Upstream, when the backend reported it, the provider's own charge.
+	BYOK     bool
+	Upstream *float64
+}
+
+// Cost is what a presenter writes into the usage objects it presents, as the core decided it.
+type Cost struct {
+	// Amount is the call's cost, in Currency, an ISO 4217 code.
+	Amount   float64
+	Currency string
+	// Local is set when aigw computed the cost from a configured price: it replaces the backend's cost fields. A cost
+	// the backend reported keeps them, with the currency added.
+	Local bool
+	// Unknown is set when the call has no cost aigw can stand behind: a cost field the backend sent is removed.
+	Unknown bool
+}
+
+// Pricing is a listed model's prices, for clients that estimate costs from the model list: per million tokens, and
+// Request per call, all in Currency.
+type Pricing struct {
+	Input, Output, CacheRead, CacheWrite, Reasoning, Request float64
+	Currency                                                 string
 }
 
 // ModelInfo is one model as a backend listed it.
@@ -136,6 +169,10 @@ type ListedModel struct {
 	Info    ModelInfo
 	// OwnedBy is the backend's name when owned_by is rewritten, else "".
 	OwnedBy string
+	// Pricing is set when a configured price applies and the client sees costs. HidePricing is set for a client that
+	// doesn't, so that a backend's own prices are removed too.
+	Pricing     *Pricing
+	HidePricing bool
 }
 
 // ErrorKind is a class of error the gateway produces itself; the inbound API renders it.
@@ -180,6 +217,8 @@ type PresentOptions struct {
 	ResponseModel string
 	// ForwardUsage passes the usage chunk aigw asked the backend for, though the client didn't ask.
 	ForwardUsage bool
+	// HideCosts removes every cost field from the usage objects the client gets, the backend's included.
+	HideCosts bool
 }
 
 // PresentInfo is what presenting one event did.
@@ -194,6 +233,9 @@ type Presenter interface {
 	Body(body []byte) []byte
 	// Event presents one stream event, returning the events to write: none to drop it.
 	Event(ev sse.Event) ([]sse.Event, PresentInfo)
+	// SetCost sets the cost written into the usage objects presented from now on; nil leaves their cost fields as the
+	// backend sent them. The core calls it once a call's usage is known, before presenting the body or event with it.
+	SetCost(c *Cost)
 }
 
 // Inbound is how clients speak an API to aigw.

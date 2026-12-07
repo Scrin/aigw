@@ -129,6 +129,39 @@ Add `aigw_alias` to the `by` list to split out the share that came through each 
 | `aigw_alias_target_available` | gauge | `aigw_alias`, `aigw_backend` | 1 when a request naming the alias would route now: its target's backend is ready and lists the target, or forwards models it doesn't list; 0 otherwise. It follows the routing decision, not the backend's health (`aigw_backend_up` says that), and keeps the last good list while polls fail, as routing does. A static target is 1 from startup; a discovered one is 0 until its backend's first successful poll. |
 | `aigw_alias_info` | gauge | `aigw_alias`, `aigw_backend`, `gen_ai_request_model` | Where each alias points; always 1. For a dashboard's mapping table and for joins. |
 
+
+## Costs
+
+Every inference call's cost is decided once its usage is known ([configuration](configuration.md#costs)): from the
+price the operator configured for the backend's model (`source="local"`), else from the cost the backend reported
+itself, as OpenRouter does (`source="provider"`). A call through an alias is recorded under its real model, with
+`aigw_alias` beside it, as on the other GenAI metrics. With `costs.enabled: false`, none of these metrics are touched.
+
+`currency` is the ISO 4217 code of the backend's currency (`costs.currency`, or the backend's own). **The unit is in
+that label, not the metric's name, because it varies: never add costs up across currencies.** Keep `currency` in
+every `by` list, or select one; each backend has exactly one currency, so `by (aigw_backend)` implies it.
+
+`decision` is how a call's cost was decided: `local` (a configured price), `local_over_provider` (a configured price
+replaced the backend's own cost), `provider` (the backend's cost), `no_price` (no price applies and the backend
+reported none), `no_usage` (a price applies but the backend reported no usage, so it can't be applied) or
+`bad_provider_cost` (the backend's cost wasn't a finite number of at least 0).
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_cost_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias`, `currency`, `source` | Spend, in the currency `currency` names, by everything a GenAI call is labelled with and by where the cost came from. The spend rate is `rate()` of this. |
+| `aigw_operation_cost` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias`, `currency`, `source` | Cost per call (buckets `metrics.buckets.cost`): what a call to a model costs. aigw's counterpart of the proposed `gen_ai.client.operation.cost`. |
+| `aigw_cost_decisions_total` | counter | `aigw_backend`, `gen_ai_request_model`, `decision` | How every call's cost was decided: the share of calls without a cost, and which models lack a price. |
+| `aigw_cost_clamped_total` | counter | `aigw_backend` | Priced calls whose token counts didn't add up (more cached than input tokens, or more reasoning than output tokens), so a token class was priced at 0. |
+
+How much did client `legacy-app` spend on the models it really used, whatever names it sent?
+
+```promql
+sum by (currency, aigw_backend, gen_ai_request_model) (increase(aigw_cost_total{aigw_client="legacy-app"}[1d]))
+```
+
+The cost counter and histogram, and the decisions counter, start with a backend's first call, like the other GenAI
+metrics, because their model label comes from discovery.
+
 ## Upstream
 
 Every request to a backend: inference attempts and discovery polls. Attempt `outcome` is `ok`, `connect_error`,
@@ -230,6 +263,7 @@ or `trace_logging`.
 | `aigw_config_clients` | gauge |  | Clients configured. |
 | `aigw_config_backends` | gauge |  | Backends configured. |
 | `aigw_config_aliases` | gauge |  | Aliases configured. |
+| `aigw_config_prices` | gauge |  | Price entries configured, across backends. |
 | `aigw_config_relaxed_security` | gauge | `setting`, `aigw_backend` | 1 for each security relaxation in force, by setting (and backend, for insecure_skip_verify). |
 | `aigw_ready` | gauge |  | What /readyz answers: 1 ready, 0 not. |
 | `aigw_shutting_down` | gauge |  | 1 while aigw drains requests at shutdown. |

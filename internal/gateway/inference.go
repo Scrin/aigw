@@ -20,6 +20,7 @@ import (
 	"github.com/Scrin/aigw/internal/api"
 	"github.com/Scrin/aigw/internal/backend"
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/cost"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/router"
@@ -64,6 +65,11 @@ type call struct {
 	streamed  bool
 	upBody    []byte
 	retriedOn string
+
+	// price is the configured price for the backend's model, nil when none applies or cost tracking is off; cost is
+	// the call's cost, decided in finish.
+	price *config.PriceValues
+	cost  cost.Decision
 }
 
 func (rq *request) inference() {
@@ -187,7 +193,14 @@ func (c *call) run() {
 	}
 	c.pres = c.in.NewPresenter(c.req, api.PresentOptions{
 		ResponseModel: responseModel, ForwardUsage: c.cs.ForwardUsage == config.ForwardUsageAlways,
+		HideCosts: !c.cs.SeesCosts,
 	})
+	if c.g.cfg.Costs.Enabled {
+		if p, ok := c.be.Settings.PriceFor(c.route.Model); ok {
+			v := p.Values()
+			c.price = &v
+		}
+	}
 	c.observer = c.out.NewObserver(c.upReq, c.mode.Any())
 
 	ctx, cancel := context.WithTimeoutCause(c.spanCtx, c.be.Settings.RequestTimeout, errRequestTimeout)
@@ -463,6 +476,7 @@ func (c *call) respond(ctx context.Context, a *attempt) {
 		c.relay(ctx, a)
 	case a.outcome == "ok":
 		c.observer.Body(a.body)
+		c.presentCost()
 		body := a.body
 		if c.tr != nil {
 			tb, err := c.tr.Body(body)
@@ -560,6 +574,9 @@ func (c *call) relay(ctx context.Context, a *attempt) {
 		}
 		idle.Reset(c.be.Settings.StreamIdleTimeout)
 		info := c.observer.Event(ev)
+		if info.Usage {
+			c.presentCost()
+		}
 		if info.Content {
 			now := time.Now()
 			if c.ttfc == 0 {
@@ -631,9 +648,63 @@ func (c *call) traceBody(msg string, body []byte) {
 	}
 }
 
+// decideCost decides what the call cost from what the backend's response showed so far.
+func (c *call) decideCost(res api.Observation) cost.Decision {
+	return cost.Decide(res.Usage, c.price, res.ProviderCost, c.be.Settings.Currency)
+}
+
+// presentCost hands the presenter the call's cost as soon as its usage is known, before the body or event that
+// carries the usage is presented, so the client gets the cost in the same usage object.
+func (c *call) presentCost() {
+	if c.g.cfg.Costs.Enabled {
+		c.pres.SetCost(c.decideCost(c.observer.Result()).ForClient())
+	}
+}
+
+// costAttributes are the call's cost on its GenAI span and events: the amount, its currency and source, and for a
+// computed cost its breakdown by token class; or why the cost isn't known.
+func (c *call) costAttributes() []attribute.KeyValue {
+	if !c.g.cfg.Costs.Enabled {
+		return nil
+	}
+	d := c.cost
+	if !d.Known {
+		return []attribute.KeyValue{attribute.String("aigw.cost.missing", d.Missing)}
+	}
+	out := []attribute.KeyValue{
+		attribute.Float64("aigw.cost.amount", d.Amount), attribute.String("aigw.cost.currency", d.Currency),
+		attribute.String("aigw.cost.source", d.Source),
+	}
+	if b := d.Breakdown; b != nil {
+		out = append(out,
+			attribute.Float64("aigw.cost.input", b.Input), attribute.Float64("aigw.cost.cache_read", b.CacheRead),
+			attribute.Float64("aigw.cost.cache_write", b.CacheWrite), attribute.Float64("aigw.cost.output", b.Output),
+			attribute.Float64("aigw.cost.reasoning", b.Reasoning), attribute.Float64("aigw.cost.request", b.Request))
+	}
+	if d.Upstream != nil {
+		out = append(out, attribute.Float64("aigw.cost.upstream", *d.Upstream))
+	}
+	return out
+}
+
+// recordCost reports the call's cost decision, its cost when known, and token counts that didn't add up.
+func (c *call) recordCost() {
+	d := c.cost
+	c.g.obs.CostDecision(c.be.Name, c.labels.Model, d.Decision)
+	if d.Known {
+		c.g.obs.Cost(c.labels, d.Currency, d.Source, d.Amount)
+	}
+	if d.Breakdown != nil && d.Breakdown.Clamped {
+		c.g.obs.CostClamped(c.be.Name)
+	}
+}
+
 // finish records the call: the GenAI span's response attributes, the GenAI and request metrics, and the log line.
 func (c *call) finish() {
 	res := c.observer.Result()
+	if c.g.cfg.Costs.Enabled {
+		c.cost = c.decideCost(res)
+	}
 	if c.outcome == "ok" && res.ErrorMessage != "" {
 		c.errType = "backend_error"
 	}
@@ -666,6 +737,7 @@ func (c *call) finish() {
 		}
 	}
 	span.SetAttributes(attribute.Int("aigw.attempts", c.attempts), attribute.Int("aigw.chunks", c.chunks))
+	span.SetAttributes(c.costAttributes()...)
 	errType := c.errType
 	if c.outcome != "ok" && errType == "" {
 		errType = c.outcome
@@ -685,6 +757,9 @@ func (c *call) finish() {
 		c.g.obs.Inference(inf)
 	}
 	c.g.obs.RequestFinished(c.client, c.be.Name, c.ep.Name, c.outcome, c.alias)
+	if c.g.cfg.Costs.Enabled {
+		c.recordCost()
+	}
 	var extra []any
 	extra = append(extra, "stream", c.req.Stream, "attempts", c.attempts)
 	if u := res.Usage; u != nil {
@@ -695,6 +770,13 @@ func (c *call) finish() {
 	}
 	if errType != "" {
 		extra = append(extra, "error_type", errType)
+	}
+	if c.g.cfg.Costs.Enabled {
+		if c.cost.Known {
+			extra = append(extra, "cost", c.cost.Amount, "cost_currency", c.cost.Currency, "cost_source", c.cost.Source)
+		} else {
+			extra = append(extra, "cost_missing", c.cost.Missing)
+		}
 	}
 	c.logLine(c.status, c.outcome, extra)
 }

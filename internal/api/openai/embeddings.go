@@ -28,6 +28,7 @@ func (o *embeddingsObserver) Body(b []byte) {
 		Model string `json:"model"`
 		Usage *struct {
 			PromptTokens int64 `json:"prompt_tokens"`
+			usageCost
 		} `json:"usage"`
 	}
 	if json.Unmarshal(b, &r) != nil {
@@ -36,6 +37,7 @@ func (o *embeddingsObserver) Body(b []byte) {
 	o.obs.ResponseModel = r.Model
 	if r.Usage != nil {
 		o.obs.Usage = &api.Usage{Input: r.Usage.PromptTokens}
+		o.obs.ProviderCost = r.Usage.provider()
 	}
 }
 

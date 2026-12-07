@@ -78,3 +78,42 @@ aliases:
 		}
 	}
 }
+
+func TestEffectiveCosts(t *testing.T) {
+	raw := `
+clients:
+  - name: hidden
+    bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa"]
+    costs: { responses: false }
+metrics: { auth: none }
+backends:
+  - name: eu
+    apis: { openai: { base_url: "http://eu.example.com/v1" } }
+    costs: { currency: EUR, prices: [{ model: "*", input: 0.5, output: 1.5 }] }
+  - name: us
+    apis: { openai: { base_url: "http://us.example.com/v1" } }
+aliases: [{ name: chat, target: eu/m1 }, { name: other, target: us/m1 }]
+`
+	cfg := mustParse(t, raw)
+	lines, err := Effective(cfg, []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Setting{}
+	for _, l := range lines {
+		got[l.Key] = l
+	}
+	for key, want := range map[string]Setting{
+		"costs.currency":                            {Value: "USD", Source: FromDefault},
+		"backends[eu].effective.costs.currency":     {Value: "EUR", Source: FromConfig},
+		"backends[us].effective.costs.currency":     {Value: "USD", Source: "inherited from costs.currency"},
+		"backends[eu].effective.costs.prices[*]":    {Value: "EUR per million tokens: input 0.5, output 1.5, cache_read 0.5, cache_write 0.5, reasoning 1.5; request 0 per call", Source: FromConfig},
+		"clients[hidden].effective.costs.responses": {Value: "false", Source: FromConfig},
+		"aliases[chat].effective.price":             {Value: "EUR per million tokens: input 0.5, output 1.5, cache_read 0.5, cache_write 0.5, reasoning 1.5; request 0 per call (prices[*])", Source: FromDerived},
+		"aliases[other].effective.price":            {Value: "(none: no price entry matches; a cost the backend reports is used)", Source: FromDerived},
+	} {
+		if l := got[key]; l.Value != want.Value || l.Source != want.Source {
+			t.Errorf("%s = %q (%s), want %q (%s)", key, l.Value, l.Source, want.Value, want.Source)
+		}
+	}
+}

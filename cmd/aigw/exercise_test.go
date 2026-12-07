@@ -41,6 +41,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.attempts()
 	x.discovery()
 	x.aliases()
+	x.costs()
 	x.sampling()
 	x.cors()
 	x.scrapes()
@@ -50,15 +51,14 @@ func TestEveryMetricIsExercised(t *testing.T) {
 }
 
 // exempt are metrics no scenario can touch, and why.
-var exempt = map[string]string{
-	"gen_ai_client_inference_usage_cache_write_input_tokens_total": "OpenAI-compatible backends don't report cache writes; an Anthropic module will",
-}
+var exempt = map[string]string{}
 
 type exercise struct {
 	t        *testing.T
 	main     *testutil.Fake
 	slow     *testutil.Fake
 	flaky    *testutil.Fake
+	priced   *testutil.Fake
 	otlp     *httptest.Server
 	m        *metrics.Metrics
 	base     string
@@ -81,8 +81,8 @@ func closedPort(t *testing.T) string {
 
 func newExercise(t *testing.T) *exercise {
 	t.Helper()
-	x := &exercise{t: t, main: testutil.NewTLSFake("m1", "e1"), slow: testutil.NewFake("m1"), flaky: testutil.NewFake("f1")}
-	x.cleanups = append(x.cleanups, x.main.Close, x.slow.Close, x.flaky.Close)
+	x := &exercise{t: t, main: testutil.NewTLSFake("m1", "e1"), slow: testutil.NewFake("m1"), flaky: testutil.NewFake("f1"), priced: testutil.NewFake("p1", "p2")}
+	x.cleanups = append(x.cleanups, x.main.Close, x.slow.Close, x.flaky.Close, x.priced.Close)
 	// The OTLP collector is slow and fails every other export, so exports fail and queues overflow.
 	var n atomic.Int64
 	x.otlp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -149,13 +149,16 @@ backends:
     discovery: { enabled: false, models: [m1] }
   - name: ghost
     apis: { openai: { base_url: "http://%s/v1" } }
+  - name: priced
+    apis: { openai: { base_url: %q } }
+    costs: { currency: EUR, prices: [{ model: p1, input: 1, output: 2 }] }
 aliases:
   - { name: chat, target: main/m1 }
   - { name: slowpoke, target: slow/m1 }
   - { name: vanishing, target: flaky/f1 }
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
 		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
-		closedPort(t), closedPort(t))
+		closedPort(t), closedPort(t), x.priced.BaseURL())
 	file := filepath.Join(dir, "aigw.yaml")
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
@@ -193,6 +196,7 @@ aliases:
 	x.waitMetric("the backends to be discovered", "aigw_backend_ready", map[string]string{"aigw_backend": "flaky"})
 	x.waitMetric("main", "aigw_backend_ready", map[string]string{"aigw_backend": "main"})
 	x.waitMetric("slow", "aigw_backend_ready", map[string]string{"aigw_backend": "slow"})
+	x.waitMetric("priced", "aigw_backend_ready", map[string]string{"aigw_backend": "priced"})
 	return x
 }
 
@@ -400,6 +404,27 @@ func (x *exercise) aliases() {
 	x.expect("an alias whose target came back", c, 200)
 }
 
+// costs reaches every cost decision: priced has a price for p1 and none for p2, and its fake reports a cost when told.
+func (x *exercise) costs() {
+	agent := bearer("aigw_agent")
+	for _, s := range []struct {
+		what, model, extra string
+		step               testutil.Step
+	}{
+		{what: "a configured price, with OpenRouter's cache writes", model: "priced/p1", step: testutil.Step{Usage: `{"prompt_tokens":6,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1,"cache_write_tokens":2}}`}},
+		{what: "a price over the backend's cost", model: "priced/p1", step: testutil.Step{Usage: `{"prompt_tokens":4,"completion_tokens":2,"cost":0.5}`}},
+		{what: "the backend's cost", model: "priced/p2", step: testutil.Step{Usage: `{"prompt_tokens":4,"completion_tokens":2,"cost":0.5}`}},
+		{what: "a malformed cost", model: "priced/p2", step: testutil.Step{Usage: `{"prompt_tokens":4,"completion_tokens":2,"cost":"x"}`}},
+		{what: "a price without usage", model: "priced/p1", extra: `,"stream":true`, step: testutil.Step{NoUsage: true}},
+		{what: "counts that don't add up", model: "priced/p1", step: testutil.Step{Usage: `{"prompt_tokens":1,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":3}}`}},
+	} {
+		x.priced.Script(s.step)
+		c, _ := x.chat(agent, s.model, s.extra)
+		x.expect(s.what, c, 200)
+	}
+	x.waitMetric("the costs recorded", "aigw_cost_clamped_total", map[string]string{"aigw_backend": "priced"})
+}
+
 func (x *exercise) sampling() {
 	agent := bearer("aigw_agent")
 	for _, tp := range []string{
@@ -463,6 +488,8 @@ func (x *exercise) shutdown() {
 func labelSets() map[string]map[string][]string {
 	return map[string]map[string][]string{
 		"aigw_requests_total":                    {"outcome": observe.RequestOutcomes},
+		"aigw_cost_decisions_total":              {"decision": observe.CostDecisions},
+		"aigw_cost_total":                        {"source": observe.CostSources},
 		"aigw_request_rejections_total":          {"reason": observe.RejectionReasons},
 		"aigw_upstream_attempts_total":           {"outcome": observe.AttemptOutcomes},
 		"aigw_upstream_retries_total":            {"reason": observe.RetryReasons},

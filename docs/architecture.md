@@ -29,6 +29,7 @@ handles every request; API modules know the wire formats.
 | `internal/api/openai` | The OpenAI module. |
 | `internal/sse` | Server-sent events, shared by every streaming API. |
 | `internal/auth` | Credential checks; the API decides where credentials are, `auth` checks them. |
+| `internal/cost` | A call's cost from its usage and the configured price, else the backend's own cost; API-neutral. |
 | `internal/router` | Model ID or alias → backend and backend model, with the client's restriction; the watch on aliases' targets. |
 | `internal/backend` | The outbound client per backend, secrets, discovery and the model registry. |
 | `internal/observe` | The observer interfaces the core reports through, and the fixed label value sets. |
@@ -58,12 +59,14 @@ For `POST /v1/chat/completions`:
 7. The core starts the GenAI CLIENT span for the logical call, then makes attempts, each with its own HTTP CLIENT
    span and the backend's credentials and trace context. Failures that may be retried are, with backoff, while
    nothing has reached the client.
-8. The outbound side's observer reads the backend's response, in the backend's API: usage, finish reasons, IDs,
-   and the output when capturing content. A translator, if any, converts what the backend sent into the client's
-   API; then the inbound side's presenter shapes it for the client (the model's name, usage the client didn't ask
-   for held back). Streams go event by event, flushed after each.
-9. The core ends the spans, records the GenAI and request metrics through the observers, captures content if the
-   call's mode says so, and writes the request's log line.
+8. The outbound side's observer reads the backend's response, in the backend's API: usage, the cost the backend
+   reported if any, finish reasons, IDs, and the output when capturing content. As soon as the usage is known, the
+   core decides the call's cost (`internal/cost`: the configured price, else the backend's cost) and hands it to the
+   presenter. A translator, if any, converts what the backend sent into the client's API; then the inbound side's
+   presenter shapes it for the client (the model's name, usage the client didn't ask for held back, the cost in the
+   usage object). Streams go event by event, flushed after each.
+9. The core ends the spans, records the GenAI, cost and request metrics through the observers, captures content if
+   the call's mode says so, and writes the request's log line.
 
 Observation reads the backend's side, before anything is translated, so a translated call is measured exactly as a
 direct one, in the backend's terms.

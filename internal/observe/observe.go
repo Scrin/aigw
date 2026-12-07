@@ -101,6 +101,12 @@ type GenAI interface {
 	Embeddings(i Inference)
 	// OutputChunkGap is the time from one output chunk to the next.
 	OutputChunkGap(l GenAILabels, d time.Duration)
+	// Cost is a call's known cost, an amount in currency (an ISO 4217 code), from source local or provider.
+	Cost(l GenAILabels, currency, source string, amount float64)
+	// CostDecision is how a call's cost was decided, one of CostDecisions.
+	CostDecision(backend, model, decision string)
+	// CostClamped is a priced call whose token counts didn't add up, so a token class was priced at 0.
+	CostClamped(backend string)
 }
 
 // Upstream is told about calls to backends.
@@ -187,6 +193,9 @@ func (Nop) RequestFinished(string, string, string, string, string) {}
 func (Nop) Inference(Inference)                       {}
 func (Nop) Embeddings(Inference)                      {}
 func (Nop) OutputChunkGap(GenAILabels, time.Duration) {}
+func (Nop) Cost(GenAILabels, string, string, float64) {}
+func (Nop) CostDecision(string, string, string)       {}
+func (Nop) CostClamped(string)                        {}
 
 func (Nop) HTTPClientRequest(string, string, int, string, time.Duration) {}
 func (Nop) UpstreamAttempt(string, string)                               {}
@@ -235,6 +244,11 @@ var (
 	ContentSignals = []string{"span", "event"}
 	// GenAIEvents are the GenAI events aigw emits.
 	GenAIEvents = []string{"operation_details", "exception"}
+	// CostDecisions are how a call's cost is decided: a configured price, one replacing the backend's own cost, the
+	// backend's cost, or unknown for want of a price, of usage, or of a valid reported cost.
+	CostDecisions = []string{"local", "local_over_provider", "provider", "no_price", "no_usage", "bad_provider_cost"}
+	// CostSources are where a known cost came from.
+	CostSources = []string{"local", "provider"}
 	// RelaxedSettings are the security relaxations aigw reports.
 	RelaxedSettings = []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "content_capture", "trace_logging"}
 )

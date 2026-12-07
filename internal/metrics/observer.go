@@ -109,6 +109,7 @@ func (m *Metrics) Init(b Bounds) {
 			m.retries.WithLabelValues(backend, r)
 		}
 		m.retriesExhausted.WithLabelValues(backend)
+		m.costClamped.WithLabelValues(backend)
 		for _, reused := range []string{"true", "false"} {
 			m.connections.WithLabelValues(backend, reused)
 		}
@@ -167,6 +168,13 @@ func (m *Metrics) ConfigLoaded(cfg *config.Config, relaxed map[string][]string, 
 	m.configClients.Set(float64(len(cfg.Clients)))
 	m.configBackends.Set(float64(len(cfg.Backends)))
 	m.configAliases.Set(float64(len(cfg.Aliases)))
+	prices := 0
+	for _, b := range cfg.Backends {
+		if b.Costs != nil {
+			prices += len(b.Costs.Prices)
+		}
+	}
+	m.configPrices.Set(float64(prices))
 	m.aliasInfo.Reset()
 	for _, a := range cfg.Aliases {
 		backend, model, _ := a.Split()
@@ -279,6 +287,18 @@ func (m *Metrics) Inference(i observe.Inference) {
 		m.opOutTokens.WithLabelValues(v...).Observe(float64(u.Output))
 	}
 }
+
+func (m *Metrics) Cost(l observe.GenAILabels, currency, source string, amount float64) {
+	v := append(m.genaiValues(l), currency, source)
+	m.costTotal.WithLabelValues(v...).Add(amount)
+	m.opCost.WithLabelValues(v...).Observe(amount)
+}
+
+func (m *Metrics) CostDecision(backend, model, decision string) {
+	m.costDecisions.WithLabelValues(backend, m.model(model), decision).Inc()
+}
+
+func (m *Metrics) CostClamped(backend string) { m.costClamped.WithLabelValues(backend).Inc() }
 
 func (m *Metrics) Embeddings(i observe.Inference) {
 	v := m.genaiValues(i.Labels)

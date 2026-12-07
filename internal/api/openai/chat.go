@@ -58,6 +58,10 @@ func parseChatParams(b []byte, req *api.Request) {
 		StreamOptions *struct {
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
+		// Usage is OpenRouter's way of asking for usage, which its clients may still send.
+		Usage *struct {
+			Include bool `json:"include"`
+		} `json:"usage"`
 		MaxTokens           *int64          `json:"max_tokens"`
 		MaxCompletionTokens *int64          `json:"max_completion_tokens"`
 		Stop                json.RawMessage `json:"stop"`
@@ -68,7 +72,7 @@ func parseChatParams(b []byte, req *api.Request) {
 		} `json:"response_format"`
 	}
 	_ = json.Unmarshal(b, &c)
-	req.WantsUsage = c.StreamOptions != nil && c.StreamOptions.IncludeUsage
+	req.WantsUsage = (c.StreamOptions != nil && c.StreamOptions.IncludeUsage) || (c.Usage != nil && c.Usage.Include)
 	req.Params.MaxTokens = c.MaxCompletionTokens
 	if req.Params.MaxTokens == nil {
 		req.Params.MaxTokens = c.MaxTokens
@@ -146,17 +150,20 @@ func (outbound) SpanAttributes(req *api.Request) []attribute.KeyValue {
 	return nil
 }
 
-// chatUsage is OpenAI's usage report. prompt_tokens already includes cached tokens and completion_tokens reasoning
-// tokens, as the conventions count them.
+// chatUsage is OpenAI's usage report. prompt_tokens already includes cached tokens, read and written, and
+// completion_tokens reasoning tokens, as the conventions count them. cache_write_tokens and the cost fields are
+// OpenRouter's.
 type chatUsage struct {
 	PromptTokens        int64 `json:"prompt_tokens"`
 	CompletionTokens    int64 `json:"completion_tokens"`
 	PromptTokensDetails *struct {
-		CachedTokens int64 `json:"cached_tokens"`
+		CachedTokens     int64 `json:"cached_tokens"`
+		CacheWriteTokens int64 `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
+	usageCost
 }
 
 func (u *chatUsage) usage() *api.Usage {
@@ -165,7 +172,7 @@ func (u *chatUsage) usage() *api.Usage {
 	}
 	out := &api.Usage{Input: u.PromptTokens, Output: u.CompletionTokens}
 	if d := u.PromptTokensDetails; d != nil {
-		out.CacheRead = d.CachedTokens
+		out.CacheRead, out.CacheWrite = d.CachedTokens, d.CacheWriteTokens
 	}
 	if d := u.CompletionTokensDetails; d != nil {
 		out.Reasoning = d.ReasoningTokens
@@ -233,6 +240,9 @@ func (o *chatObserver) Body(b []byte) {
 	}
 	o.obs.ResponseID, o.obs.ResponseModel = r.ID, r.Model
 	o.obs.Usage = r.Usage.usage()
+	if r.Usage != nil {
+		o.obs.ProviderCost = r.Usage.provider()
+	}
 	for _, c := range r.Choices {
 		if c.FinishReason != nil {
 			o.obs.FinishReasons = append(o.obs.FinishReasons, *c.FinishReason)
@@ -304,6 +314,7 @@ func (o *chatObserver) Event(ev sse.Event) api.EventInfo {
 	var info api.EventInfo
 	if r.Usage != nil {
 		o.obs.Usage = r.Usage.usage()
+		o.obs.ProviderCost = r.Usage.provider()
 		info.Usage = true
 	}
 	for _, c := range r.Choices {
@@ -391,20 +402,21 @@ func jsonOrString(s string) any {
 	return s
 }
 
-// chatPresenter rewrites the model and holds back usage the client didn't ask for.
+// chatPresenter rewrites the model, holds back usage the client didn't ask for, and writes costs into usage objects.
 type chatPresenter struct {
 	model     string
 	hideUsage bool
+	costs
 }
 
-func (p chatPresenter) Body(b []byte) []byte {
-	if p.model == "" {
+func (p *chatPresenter) Body(b []byte) []byte {
+	if p.model == "" && !p.active() {
 		return b
 	}
-	return rewriteFields(b, map[string]any{"model": p.model}, nil)
+	return p.rewriteObject(b, p.model, false)
 }
 
-func (p chatPresenter) Event(ev sse.Event) ([]sse.Event, api.PresentInfo) {
+func (p *chatPresenter) Event(ev sse.Event) ([]sse.Event, api.PresentInfo) {
 	data := bytes.TrimSpace(ev.Data)
 	if !ev.HasData || len(data) == 0 || data[0] != '{' {
 		return []sse.Event{ev}, api.PresentInfo{}
@@ -420,55 +432,14 @@ func (p chatPresenter) Event(ev sse.Event) ([]sse.Event, api.PresentInfo) {
 	if p.hideUsage && hasUsage && bytes.Equal(bytes.TrimSpace(chunk.Choices), []byte("[]")) {
 		return nil, api.PresentInfo{DroppedUsage: true}
 	}
-	set := map[string]any{}
-	var drop []string
-	if p.model != "" {
-		set["model"] = p.model
-	}
-	if p.hideUsage && len(chunk.Usage) > 0 {
-		drop = append(drop, "usage")
-	}
-	if len(set) == 0 && len(drop) == 0 {
+	dropUsage := p.hideUsage && len(chunk.Usage) > 0
+	costsToWrite := hasUsage && p.active()
+	if p.model == "" && !dropUsage && !costsToWrite {
 		return []sse.Event{ev}, api.PresentInfo{}
 	}
 	out := ev
-	out.Data = rewriteFields(data, set, drop)
+	out.Data = p.rewriteObject(data, p.model, dropUsage)
 	return []sse.Event{out}, api.PresentInfo{}
-}
-
-// rewriteFields sets fields of a JSON object that it already has, and drops others; anything that isn't an object
-// comes back as it was.
-func rewriteFields(b []byte, set map[string]any, drop []string) []byte {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(b, &m) != nil || m == nil {
-		return b
-	}
-	changed := false
-	for k, v := range set {
-		if _, ok := m[k]; !ok {
-			continue
-		}
-		enc, err := json.Marshal(v)
-		if err != nil {
-			continue
-		}
-		m[k] = enc
-		changed = true
-	}
-	for _, k := range drop {
-		if _, ok := m[k]; ok {
-			delete(m, k)
-			changed = true
-		}
-	}
-	if !changed {
-		return b
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return b
-	}
-	return out
 }
 
 // chatContent converts the messages and tools into the conventions' structure.
@@ -620,11 +591,12 @@ func (outbound) NewObserver(req *api.Request, capture bool) api.Observer {
 // NewPresenter dispatches to the endpoint's presenter.
 func (inbound) NewPresenter(req *api.Request, o api.PresentOptions) api.Presenter {
 	hide := !req.WantsUsage && !o.ForwardUsage
+	c := costs{hide: o.HideCosts}
 	switch req.Endpoint.Op {
 	case opResponses:
-		return responsesPresenter{model: o.ResponseModel}
+		return &responsesPresenter{model: o.ResponseModel, costs: c}
 	case opEmbeddings:
-		return chatPresenter{model: o.ResponseModel}
+		return &chatPresenter{model: o.ResponseModel, costs: c}
 	}
-	return chatPresenter{model: o.ResponseModel, hideUsage: hide && req.Stream}
+	return &chatPresenter{model: o.ResponseModel, hideUsage: hide && req.Stream, costs: c}
 }

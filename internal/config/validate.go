@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -34,6 +35,7 @@ var (
 	tokenHashRE   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	headerNameRE  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 	argon2idRE    = regexp.MustCompile(`^\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+$`)
+	currencyRE    = regexp.MustCompile(`^[A-Z]{3}$`)
 )
 
 // errs collects validation errors, each naming the key it's about.
@@ -63,6 +65,7 @@ func (c *Config) Validate() error {
 	c.validateMetrics(&e)
 	c.validateBackends(&e)
 	c.validateAliases(&e)
+	validateCurrency(&e, "costs.currency", c.Costs.Currency, true)
 	c.validateTelemetry(&e)
 	c.validateLogging(&e)
 	return errors.Join(e...)
@@ -368,6 +371,7 @@ func (c *Config) validateMetrics(e *errs) {
 	}
 	validateBuckets(e, "metrics.buckets.duration", m.Buckets.Duration)
 	validateBuckets(e, "metrics.buckets.tokens", m.Buckets.Tokens)
+	validateBuckets(e, "metrics.buckets.cost", m.Buckets.Cost)
 }
 
 func validateBuckets(e *errs, key string, b []float64) {
@@ -444,6 +448,9 @@ func (c *Config) validateBackends(e *errs) {
 		if b.Provider != "" && !regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`).MatchString(b.Provider) {
 			e.add(key+".provider", "%q must be lowercase letters, digits, '.', '_' or '-'", b.Provider)
 		}
+		if b.Costs != nil {
+			c.validateBackendCosts(e, key+".costs", b)
+		}
 	}
 }
 
@@ -516,6 +523,66 @@ func (c *Config) validateAliases(e *errs) {
 		}
 		if !Listed(s.Include, s.Exclude, model) {
 			e.add(key+".target", "backend %s's discovery filter (include/exclude) leaves out %q, so the alias could never route", bName, model)
+		}
+	}
+}
+
+// validateCurrency checks a currency is written as an ISO 4217 code. aigw never converts between currencies, only labels
+// costs with them, so it checks the form and not the list.
+func validateCurrency(e *errs, key, code string, required bool) {
+	if code == "" && !required {
+		return
+	}
+	if !currencyRE.MatchString(code) {
+		e.add(key, "%q isn't an ISO 4217 code (three capital letters, e.g. USD or EUR)", code)
+	}
+}
+
+// validateBackendCosts checks a backend's currency and prices: every price a finite number at least 0, input or output
+// set, valid globs, and no entry that an earlier one keeps from ever matching.
+func (c *Config) validateBackendCosts(e *errs, key string, b *Backend) {
+	validateCurrency(e, key+".currency", b.Costs.Currency, false)
+	currency := c.Costs.Currency
+	if b.Costs.Currency != "" {
+		currency = b.Costs.Currency
+	}
+	seen := map[string]int{}
+	catchAll := -1
+	for i, p := range b.Costs.Prices {
+		k := fmt.Sprintf("%s.prices[%d]", key, i)
+		if p.Model == "" {
+			e.add(k+".model", "is empty: name a model, or a glob such as \"*\"")
+		} else if _, err := path.Match(p.Model, ""); err != nil {
+			e.add(k+".model", "%q isn't a valid glob", p.Model)
+		}
+		if p.Input == nil && p.Output == nil {
+			e.add(k, "set input or output (per million tokens, in %s)", currency)
+		}
+		for name, v := range map[string]*float64{
+			"input": p.Input, "output": p.Output, "cache_read": p.CacheRead, "cache_write": p.CacheWrite,
+			"reasoning": p.Reasoning, "request": p.Request,
+		} {
+			switch {
+			case v == nil:
+			case math.IsNaN(*v) || math.IsInf(*v, 0):
+				e.add(k+"."+name, "isn't a finite number")
+			case *v < 0:
+				e.add(k+"."+name, "%v is negative", *v)
+			}
+		}
+		switch {
+		case catchAll >= 0:
+			e.add(k, "unreachable: \"*\" at prices[%d] matches every model first", catchAll)
+		case p.Model != "":
+			if first, dup := seen[p.Model]; dup {
+				e.add(k, "unreachable: prices[%d] has the same model %q", first, p.Model)
+			}
+		}
+		if _, dup := seen[p.Model]; !dup {
+			seen[p.Model] = i
+		}
+		if p.Model == "*" && catchAll < 0 {
+			catchAll = i
 		}
 	}
 }

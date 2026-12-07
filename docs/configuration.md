@@ -96,6 +96,7 @@ as a wrong password.
 | `metrics.labels.alias` | `true` | `false` leaves the `aigw_alias` label empty on the request metrics, so aliases add no series there. The per-alias metrics (`aigw_alias_target_available`, `aigw_alias_info`) keep the alias's name: they have one series per alias anyway ([metrics](metrics.md#aliases)). |
 | `metrics.buckets.duration` | 0.1 s to 600 s | Buckets for durations, in seconds. |
 | `metrics.buckets.tokens` | 16 to 262 144 | Buckets for tokens per operation. |
+| `metrics.buckets.cost` | 0.00001 to 10 | Buckets for the cost per call, in the cost's currency: a hundredth of a cent to ten units, a decade apart. One set serves every currency, so a currency with much smaller units (yen, say) wants its own buckets here. |
 
 Metrics can't be switched off: they are the complete record of what aigw does ([metrics](metrics.md)).
 
@@ -224,6 +225,96 @@ static model list (`discovery.enabled: false`) lacks the target, or when the bac
 target out, unless the backend forwards models it doesn't list. Whether a discovered backend lists the target only
 discovery can tell: `aigw_alias_target_available`, a WARN line and an alert rule report a missing one
 ([operations](operations.md#aliases)).
+
+
+## Costs
+
+aigw puts a cost on every inference call it can price, and reports it in the response, on the GenAI span and events,
+in the request log line and in the metrics ([metrics](metrics.md#costs), [tracing](tracing.md#costs)).
+
+```yaml
+costs:
+  enabled: true                 # compute, record and report costs
+  responses: true               # put costs in responses and prices in /v1/models
+  currency: USD                 # every backend's currency, unless it sets its own
+
+backends:
+  - name: eu-cloud
+    apis: { openai: { base_url: "https://llm.example.com/v1" } }
+    costs:
+      currency: EUR             # this backend's prices, and any cost it reports, are in euros
+      prices:                   # per million tokens, in the backend's currency; the first match wins
+        - { model: "Qwen/Qwen3-8B", input: 0.05, output: 0.20, cache_read: 0.01 }
+        - { model: "*", input: 0, output: 0 }   # every other model: free, which is a known cost
+
+clients:
+  - name: partner-app
+    costs: { responses: false } # this client never sees costs or prices
+```
+
+| Key | Default | Description |
+|---|---|---|
+| `costs.enabled` | `true` | Off: aigw computes, records and adds no cost anywhere. A backend's own cost fields still reach clients untouched, as any other part of its response does. |
+| `costs.responses` | `true` | Put costs in clients' responses and prices in `/v1/models`. Off: aigw removes cost fields from what clients get, the backend's included, whether or not `costs.enabled` is on. Spans, events, logs and metrics record costs either way. |
+| `costs.currency` | `USD` | The currency of every backend's prices and reported costs, unless the backend sets its own: an ISO 4217 code. US dollars by default, because that's what OpenRouter reports and what clients that show its costs assume. |
+| `clients[].costs.responses` | `costs.responses` | The same as `costs.responses`, for one client. |
+| `backends[].costs.currency` | `costs.currency` | The currency of this backend's prices, and of any cost it reports itself. |
+| `backends[].costs.prices[].model` | (required) | An exact model ID or a glob, matched as `discovery.include` matches, against the model the backend knows. The first entry that matches wins. |
+| `backends[].costs.prices[].input` | (required, or `output`) | Per million input tokens that weren't read from or written to a cache. |
+| `backends[].costs.prices[].output` | (required, or `input`) | Per million output tokens that weren't reasoning. |
+| `backends[].costs.prices[].cache_read` | `input` | Per million input tokens read from a cache. |
+| `backends[].costs.prices[].cache_write` | `input` | Per million input tokens written to a cache. |
+| `backends[].costs.prices[].reasoning` | `output` | Per million reasoning tokens. |
+| `backends[].costs.prices[].request` | `0` | Per call, on top of the token prices. |
+
+Prices are in the backend's currency per million tokens, as providers' price pages state them. A cost of 0 is a known
+cost, unlike an unknown one.
+
+Where a call's cost comes from, once its usage is known:
+
+| Situation | Cost | Source |
+|---|---|---|
+| A configured price applies to the backend's model, and the backend reported usage | computed from the usage and the price | `local` |
+| … and the backend also reported a cost | the computed one; the backend's is replaced | `local` (`local_over_provider`) |
+| No configured price applies, and the backend reported a cost (as OpenRouter does) | the backend's | `provider` |
+| A configured price applies, but the backend reported no usage | unknown (`no_usage`) | |
+| No configured price, and no reported cost | unknown (`no_price`) | |
+| The backend's cost isn't a finite number of at least 0 | unknown (`bad_provider_cost`), unless a price applies | |
+
+- The price follows the real model: for an alias, its target's. An alias has no price of its own.
+- Only the attempt that answered is priced; a stream cut off before its usage has an unknown cost.
+- A BYOK call through OpenRouter (on the user's own provider key) costs OpenRouter's fee plus the provider's charge.
+- A cost the backend reports is taken to be in the backend's currency. aigw never converts between currencies.
+
+How a cost is computed, with usage as the GenAI conventions count it (input includes cached tokens, output
+includes reasoning tokens), each token priced once:
+
+```
+( (input − cache_read − cache_write) × input + cache_read × cache_read + cache_write × cache_write
+  + (output − reasoning) × output + reasoning × reasoning ) / 1 000 000  +  request
+```
+
+What clients see, in OpenRouter's shape, so a client that shows OpenRouter's costs shows aigw's the same way:
+
+- **`usage.cost`** in a chat completion, an embeddings response or a stream's usage chunk, and in a Responses API
+  response's `usage`, including in its `response.completed` event. It's written as a plain decimal (`0.0000043`).
+- **`usage.cost_currency`** beside it, an ISO 4217 code that OpenRouter doesn't have. Clients made for OpenRouter
+  ignore it and show `cost` with `$` whatever the currency; a client that reads it can show euros as euros.
+- **A computed cost replaces the backend's fields:** `cost` becomes aigw's figure, `is_byok` becomes `false`, and
+  `cost_details` goes, so a client that reads `cost_details` for BYOK shows aigw's figure. A cost the backend
+  reported passes through as it sent it, with only `cost_currency` added.
+- **An unknown cost** leaves the usage object without `cost`, rather than claiming the call was free.
+- **Streams** carry usage only for clients that ask, by `stream_options.include_usage` or OpenRouter's
+  `usage: { include: true }`, or with `streaming.forward_usage: always`. The cost is recorded either way.
+- **`/v1/models`** entries with a configured price get OpenRouter's `pricing` object: per-token prices as decimal
+  strings (`prompt`, `completion`, `input_cache_read`, `input_cache_write`, `internal_reasoning`, and `request`
+  when there's a fee), plus `currency`. An alias's entry has its target's. Otherwise the backend's own entry passes
+  through, an OpenRouter backend's `pricing` included.
+
+Startup fails when a currency isn't three capital letters, when a price is negative or not a number, when an entry
+sets neither `input` nor `output` or has an invalid glob, and when an entry can never match (a duplicate, or anything
+after `"*"`). `aigw check-config` shows each backend's currency and prices with their defaults filled in, each
+client's `costs.responses`, and the price each alias's target gets.
 
 ## Telemetry
 

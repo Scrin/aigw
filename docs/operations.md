@@ -41,14 +41,15 @@ What to look for with a new backend:
 ## Dashboard and alerts
 
 [`deploy/grafana/aigw.json`](../deploy/grafana/aigw.json) is a Grafana dashboard: requests by outcome and refusal
-reason, latency and time to first chunk, tokens by client and model, aliases, attempts, retries, backends and
+reason, latency and time to first chunk, tokens by client and model, aliases, costs, attempts, retries, backends and
 discovery, connections, authentication, and aigw's own telemetry. Import it and pick the Prometheus data source.
 
 [`deploy/prometheus/aigw-rules.yaml`](../deploy/prometheus/aigw-rules.yaml) holds alert rules: aigw or a backend not
-ready, a backend failing its polls or its model list going stale, an alias whose target is missing, a high error
-share, retries exhausted, a burst of failed credential checks, password checks queuing, streams without usage,
-telemetry exports failing or dropping, errors logged, and security relaxations in force. Thresholds are starting points. Both use only metrics the
-[metrics reference](metrics.md) describes, which a test checks.
+ready, a backend failing its polls or its model list going stale, an alias whose target is missing, calls to a
+priced backend without usage, a high error share, retries exhausted, a burst of failed credential checks, password
+checks queuing, streams without usage, telemetry exports failing or dropping, errors logged, and security relaxations
+in force. Thresholds are starting points. Both use only metrics the [metrics reference](metrics.md) describes, which
+a test checks.
 
 ## Aliases
 
@@ -64,6 +65,27 @@ telemetry exports failing or dropping, errors logged, and security relaxations i
   After repointing it to another backend, earlier response IDs aren't found there.
 - **Alias names are visible** to every client that may use the target's backend, in `/v1/models`. The list shows the
   target's backend as `owned_by` under `routing.rewrite_owned_by`; error messages name only what the client sent.
+
+## Costs
+
+- **Prices aren't invoices.** A `local` cost comes from the operator's price table, frozen when the call is recorded:
+  changing a price is a config change and a restart, which shows in `aigw_config_info`'s hash, and doesn't touch
+  costs already recorded. A `provider` cost is what the backend said it charged. Neither covers what a provider bills
+  for calls it never reported usage for, such as a stream cut off before its usage chunk (`no_usage`).
+- **Currencies:** each backend's costs are in its currency (`costs.currency`, or the backend's own), and aigw never
+  converts. Queries and dashboards split by the `currency` label. Clients made for OpenRouter show every cost with
+  `$`, so a backend priced in euros shows its euro amounts with a dollar sign there; `usage.cost_currency` tells a
+  client that reads it.
+- **Internal prices:** a configured price reaches every client that may use the backend, in its responses and in
+  `/v1/models`. To keep prices from a client, set its `costs.responses: false`: aigw then removes every cost field
+  from its responses, the backend's included, and still records the costs.
+- **BYOK through OpenRouter:** the recorded cost is OpenRouter's fee plus the provider's charge
+  (`cost_details.upstream_inference_cost`), the span carries the provider's part as `aigw.cost.upstream`, and the
+  response passes through unchanged so clients do their own sum, as they do against OpenRouter.
+- **The dashboard's "Costs" row** shows spend by client, model and alias for one currency at a time, the cost per
+  call, and calls without a cost by reason. `AigwCostWithoutUsage` fires when calls to a priced backend succeed
+  without reporting usage, so their cost goes unrecorded; there's no alert on `no_price`, which a setup without
+  prices would fire forever.
 
 ## TLS and the network
 
