@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -156,4 +157,26 @@ func (e Env) Secret(file, env string) (string, error) {
 		return v, nil
 	}
 	return "", nil
+}
+
+// Listed reports whether a backend's discovery filter keeps a model: it matches an include pattern (any model, when
+// there are none) and no exclude pattern.
+func Listed(include, exclude []string, id string) bool {
+	if len(include) > 0 && !matchAny(include, id) {
+		return false
+	}
+	return !matchAny(exclude, id)
+}
+
+func matchAny(patterns []string, id string) bool {
+	for _, p := range patterns {
+		if ok, _ := path.Match(p, id); ok {
+			return true
+		}
+		// A model ID can hold '/', which path.Match won't cross with '*'; match the pattern against the whole ID too.
+		if strings.Contains(id, "/") && strings.HasSuffix(p, "*") && strings.HasPrefix(id, strings.TrimSuffix(p, "*")) {
+			return true
+		}
+	}
+	return false
 }

@@ -6,8 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"path"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +17,7 @@ import (
 
 	"github.com/Scrin/aigw/internal/api"
 	"github.com/Scrin/aigw/internal/clock"
+	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/observe"
 )
@@ -45,6 +44,9 @@ type Discoverer struct {
 	Log        *slog.Logger
 	// OnChange is called after a poll changes a backend's readiness.
 	OnChange func()
+	// OnPoll is called after every poll has published its result, with the poll's context. It returns how many of the
+	// alias targets on the backend don't route, and whether any alias targets it, for the poll's span.
+	OnPoll func(ctx context.Context, backend string) (aliasTargetsMissing int, watched bool)
 
 	once sync.Once
 }
@@ -122,6 +124,11 @@ func (d *Discoverer) Poll(ctx context.Context, b *Backend) {
 		d.Observer.DiscoveryModelChange(b.Name, "removed", ch.Removed)
 	}
 	d.Observer.BackendState(b.Name, st.Ready, st.Up, len(st.List), st.LastSuccess)
+	if d.OnPoll != nil {
+		if missing, watched := d.OnPoll(ctx, b.Name); watched {
+			span.SetAttributes(attribute.Int("aigw.discovery.alias_targets_missing", missing))
+		}
+	}
 	switch {
 	case ch.BecameReady:
 		d.Log.Log(ctx, logging.LevelNotice, "backend ready", "backend", b.Name, "models", len(st.List))
@@ -199,27 +206,11 @@ func (d *Discoverer) fetch(ctx context.Context, b *Backend) ([]api.ModelInfo, st
 
 // Filter keeps the models that match an include pattern (all, when there are none) and no exclude pattern.
 func Filter(models []api.ModelInfo, include, exclude []string) []api.ModelInfo {
-	match := func(patterns []string, id string) bool {
-		for _, p := range patterns {
-			if ok, _ := path.Match(p, id); ok {
-				return true
-			}
-			// A model ID can hold '/', which path.Match won't cross with '*'; match the pattern against the whole ID too.
-			if strings.Contains(id, "/") && strings.HasSuffix(p, "*") && strings.HasPrefix(id, strings.TrimSuffix(p, "*")) {
-				return true
-			}
-		}
-		return false
-	}
 	out := make([]api.ModelInfo, 0, len(models))
 	for _, m := range models {
-		if len(include) > 0 && !match(include, m.ID) {
-			continue
+		if config.Listed(include, exclude, m.ID) {
+			out = append(out, m)
 		}
-		if match(exclude, m.ID) {
-			continue
-		}
-		out = append(out, m)
 	}
 	return out
 }

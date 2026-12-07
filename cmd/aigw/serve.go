@@ -21,6 +21,7 @@ import (
 	"github.com/Scrin/aigw/internal/gateway"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/metrics"
+	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/telemetry"
 	"github.com/Scrin/aigw/internal/version"
@@ -87,7 +88,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		h.metrics(m)
 	}
 	root.CountLines(m.LogLine)
-	m.Init(bounds(cfg, gateway.APIs(modules)))
+	m.Init(bounds(cfg, modules))
 
 	provider, err := telemetry.Setup(ctx, tel, m, root.Component(logging.Telemetry))
 	if err != nil {
@@ -133,9 +134,13 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: m,
 		Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
 	})
+	aliases := router.NewAliasWatch(&router.Router{States: registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases,
+		m, root.Component(logging.Discovery))
+	aliases.Start()
 	disc := &backend.Discoverer{
 		Backends: backends, Registry: registry, Modules: modules, Clock: clk, Observer: m,
 		Propagator: provider.Propagator, Log: root.Component(logging.Discovery), OnChange: func() { m.Ready(ready()) },
+		OnPoll: aliases.Polled,
 	}
 	if tel.TracesEnabled && cfg.Telemetry.Traces.Discovery {
 		disc.Tracer = provider.Tracer
@@ -144,7 +149,8 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	relaxed := relaxations(cfg, tel, levels)
 	m.ConfigLoaded(cfg, relaxed, time.Now())
 	log.Log(ctx, logging.LevelNotice, "starting", "version", version.String(), "config", file,
-		"clients", len(cfg.Clients), "backends", len(cfg.Backends), "backends_with_credentials", withCredentials,
+		"clients", len(cfg.Clients), "backends", len(cfg.Backends), "aliases", len(cfg.Aliases),
+		"backends_with_credentials", withCredentials,
 		"traces", tel.TracesEnabled, "logs_export", tel.LogsEnabled)
 	warnRelaxations(ctx, log, relaxed)
 	if tel.CaptureContentInvalid != "" {
@@ -181,10 +187,15 @@ func resolveSecrets(cfg *config.Config, env config.Env) (map[string]backend.Secr
 }
 
 // bounds are the label values metrics create every series for at startup.
-func bounds(cfg *config.Config, apis []string) metrics.Bounds {
+func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 	b := metrics.Bounds{
-		Clients: map[string][]string{}, APIs: apis, Realms: []string{auth.RealmAPI, auth.RealmMetrics},
+		Clients: map[string][]string{}, APIs: gateway.APIs(modules), InferenceAPIs: gateway.InferenceAPIs(modules),
+		ModelAPIs: gateway.ModelAPIs(modules), Realms: []string{auth.RealmAPI, auth.RealmMetrics},
 		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components,
+	}
+	for _, a := range cfg.Aliases {
+		backendName, _, _ := a.Split()
+		b.Aliases = append(b.Aliases, metrics.AliasBound{Name: a.Name, Backend: backendName})
 	}
 	for _, n := range logging.Names {
 		l, _ := logging.ParseLevel(n)

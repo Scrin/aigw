@@ -137,6 +137,9 @@ func (c *call) genaiAttributes(res api.Observation) []attribute.KeyValue {
 		attribute.String("aigw.client", c.client),
 		attribute.String("aigw.backend", c.be.Name),
 	}
+	if c.route.Alias != "" {
+		out = append(out, attribute.String("aigw.alias.name", c.route.Alias))
+	}
 	if res.ResponseID != "" {
 		out = append(out, attribute.String("gen_ai.response.id", res.ResponseID))
 	}

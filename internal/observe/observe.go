@@ -15,6 +15,7 @@ type All interface {
 	Streams
 	Content
 	Discovery
+	Aliases
 	Lifecycle
 }
 
@@ -59,19 +60,21 @@ type HTTP interface {
 	CORS(kind, result string)
 }
 
-// Requests is told about routed requests and refusals.
+// Requests is told about routed requests and refusals. alias is the alias the request named, or "" for a direct name
+// (or one not yet known).
 type Requests interface {
 	// RequestRejected is a request refused before reaching a backend.
-	RequestRejected(client, api, reason string)
+	RequestRejected(client, api, reason, alias string)
 	// RequestStarted is a routed request on its way to a backend.
-	RequestStarted(client, backend string)
+	RequestStarted(client, backend, alias string)
 	// RequestFinished is a routed request done, by outcome.
-	RequestFinished(client, backend, api, outcome string)
+	RequestFinished(client, backend, api, outcome, alias string)
 }
 
-// GenAILabels are the labels the GenAI metrics carry.
+// GenAILabels are the labels the GenAI metrics carry. Alias is the alias the request named, or "" for a direct name;
+// every other label is the call as the backend saw it, aliased or not.
 type GenAILabels struct {
-	Operation, Provider, Model, ServerAddress, Client, Backend, API string
+	Operation, Provider, Model, ServerAddress, Client, Backend, API, Alias string
 }
 
 // Usage is a call's token usage, normalised to the GenAI conventions: input includes cached tokens, output includes
@@ -143,6 +146,13 @@ type Discovery interface {
 	BackendState(backend string, ready, up bool, models int, lastSuccess time.Time)
 }
 
+// Aliases is told about aliases' targets.
+type Aliases interface {
+	// AliasTarget is whether a request naming an alias would route now: its backend is ready and lists the target, or
+	// forwards models it doesn't list.
+	AliasTarget(alias, backend string, available bool)
+}
+
 // Lifecycle is told about readiness and shutdown.
 type Lifecycle interface {
 	Ready(ready bool)
@@ -170,9 +180,9 @@ func (Nop) HTTPRequest(string, string, int, time.Duration, int64, int64) {}
 func (Nop) HTTPActive(string, int)                                       {}
 func (Nop) CORS(string, string)                                          {}
 
-func (Nop) RequestRejected(string, string, string)         {}
-func (Nop) RequestStarted(string, string)                  {}
-func (Nop) RequestFinished(string, string, string, string) {}
+func (Nop) RequestRejected(string, string, string, string)         {}
+func (Nop) RequestStarted(string, string, string)                  {}
+func (Nop) RequestFinished(string, string, string, string, string) {}
 
 func (Nop) Inference(Inference)                       {}
 func (Nop) Embeddings(Inference)                      {}
@@ -198,6 +208,8 @@ func (Nop) GenAIEvent(string)           {}
 func (Nop) DiscoveryPoll(string, string, time.Duration)     {}
 func (Nop) DiscoveryModelChange(string, string, int)        {}
 func (Nop) BackendState(string, bool, bool, int, time.Time) {}
+
+func (Nop) AliasTarget(string, string, bool) {}
 
 func (Nop) Ready(bool)        {}
 func (Nop) ShuttingDown(bool) {}

@@ -71,7 +71,7 @@ func New(o Options) *Gateway {
 	g := &Gateway{
 		o: o, cfg: o.Config, backends: map[string]*backend.Backend{}, clients: map[string]config.ClientSettings{},
 		obs: o.Observer, log: logging.Or(o.Log), clk: o.Clock, capture: config.NoContent,
-		router: &router.Router{States: o.Registry, Default: o.Config.Routing.DefaultBackend},
+		router: &router.Router{States: o.Registry, Default: o.Config.Routing.DefaultBackend, Aliases: router.Targets(o.Config.Aliases)},
 	}
 	for _, b := range o.Backends {
 		g.backends[b.Name] = b
@@ -96,6 +96,27 @@ func APIs(modules *api.Registry) []string {
 	for _, m := range modules.Modules() {
 		for _, ep := range m.Inbound().Endpoints() {
 			if !slices.Contains(out, ep.Name) {
+				out = append(out, ep.Name)
+			}
+		}
+	}
+	return out
+}
+
+// InferenceAPIs are the aigw_api label values of the inference endpoints, and ModelAPIs those of every endpoint whose
+// requests name a model: the inference endpoints and showing one model. Requests naming an alias reach only these.
+func InferenceAPIs(modules *api.Registry) []string { return apisOf(modules, api.KindInference) }
+
+// ModelAPIs: see InferenceAPIs.
+func ModelAPIs(modules *api.Registry) []string {
+	return apisOf(modules, api.KindInference, api.KindModel)
+}
+
+func apisOf(modules *api.Registry, kinds ...api.EndpointKind) []string {
+	var out []string
+	for _, m := range modules.Modules() {
+		for _, ep := range m.Inbound().Endpoints() {
+			if slices.Contains(kinds, ep.Kind) && !slices.Contains(out, ep.Name) {
 				out = append(out, ep.Name)
 			}
 		}
@@ -144,10 +165,13 @@ type request struct {
 	ep    api.Endpoint
 	start time.Time
 
-	client  string
-	cs      config.ClientSettings
+	client string
+	cs     config.ClientSettings
+	// model is the model the request was routed to, as <backend>/<model>, or the name as sent when it didn't resolve.
 	model   string
 	backend string
+	// alias is the alias the request named, or "".
+	alias string
 }
 
 func (rq *request) ctx() context.Context { return rq.r.Context() }
@@ -196,7 +220,7 @@ func (rq *request) allowed() func(string) bool {
 // reject refuses a request before it reaches a backend: counted by reason, the reason on the span and in the log,
 // and the client told in its API's shape.
 func (rq *request) reject(reason string, e *api.Error) {
-	rq.g.obs.RequestRejected(rq.client, rq.ep.Name, reason)
+	rq.g.obs.RequestRejected(rq.client, rq.ep.Name, reason, rq.alias)
 	trace.SpanFromContext(rq.ctx()).SetAttributes(attribute.String("error.type", reason))
 	rq.in.WriteError(rq.w, e, "")
 	rq.logLine(e.Status, reason, nil)
@@ -215,10 +239,38 @@ func routeError(reason, model string) *api.Error {
 	}
 }
 
-// listModels lists the models the client may use.
+// resolved records what a model name resolved to: the real model on the SERVER span and in the log line, whatever
+// name the client used, and the alias when it used one. A name that didn't resolve to a backend stays as sent.
+func (rq *request) resolved(sent string, route router.Route) {
+	rq.model = sent
+	if id := route.ID(); id != "" {
+		rq.model = id
+	}
+	span := trace.SpanFromContext(rq.ctx())
+	span.SetAttributes(attribute.String("aigw.model", rq.model))
+	if route.Alias == "" {
+		return
+	}
+	rq.alias = route.Alias
+	span.SetAttributes(attribute.String("aigw.alias.name", route.Alias))
+	if rq.g.log.Enabled(rq.ctx(), logging.LevelTrace) {
+		rq.g.log.Log(rq.ctx(), logging.LevelTrace, "alias resolved", "client", rq.client, "alias", route.Alias, "target", route.ID())
+	}
+}
+
+// listModels lists the models the client may use: first the aliases, each exactly when a request naming it would
+// route for this client, then every allowed backend's models.
 func (rq *request) listModels() {
 	allowed := rq.allowed()
 	var list []api.ListedModel
+	for _, a := range rq.g.cfg.Aliases {
+		t := rq.g.router.Aliases[a.Name]
+		if (allowed != nil && !allowed(t.Backend)) || !rq.g.router.Available(t) {
+			continue
+		}
+		st, _ := rq.g.o.Registry.Get(t.Backend)
+		list = append(list, rq.listedAs(a.Name, t.Backend, st.Models[t.Model]))
+	}
 	for _, name := range rq.g.o.Registry.Names() {
 		if allowed != nil && !allowed(name) {
 			continue
@@ -236,7 +288,13 @@ func (rq *request) listModels() {
 }
 
 func (rq *request) listed(backendName string, m api.ModelInfo) api.ListedModel {
-	lm := api.ListedModel{ID: backendName + "/" + m.ID, Backend: backendName, Info: m}
+	return rq.listedAs(backendName+"/"+m.ID, backendName, m)
+}
+
+// listedAs is a backend's model as a client sees it under id: its prefixed ID, or an alias. A forwarded target the
+// backend doesn't list has an empty entry, which the module fills with the fields its clients expect.
+func (rq *request) listedAs(id, backendName string, m api.ModelInfo) api.ListedModel {
+	lm := api.ListedModel{ID: id, Backend: backendName, Info: m}
 	if rq.g.cfg.Routing.RewriteOwnedBy {
 		lm.OwnedBy = backendName
 	}
@@ -246,9 +304,10 @@ func (rq *request) listed(backendName string, m api.ModelInfo) api.ListedModel {
 // showModel shows one model the client may use.
 func (rq *request) showModel() {
 	id := rq.r.PathValue("id")
-	rq.model = id
 	route, reason := rq.g.router.Resolve(id, rq.allowed())
-	if reason == "" && route.Forwarded {
+	rq.resolved(id, route)
+	// A forwarded name the backend doesn't list is unknown here, unless an alias names it: that's a configured name.
+	if reason == "" && route.Forwarded && route.Alias == "" {
 		reason = router.ReasonUnknownModel
 	}
 	if reason != "" {
@@ -257,7 +316,11 @@ func (rq *request) showModel() {
 	}
 	st, _ := rq.g.o.Registry.Get(route.Backend)
 	rq.backend = route.Backend
-	rq.in.WriteModel(rq.w, rq.listed(route.Backend, st.Models[route.Model]))
+	lm := rq.listed(route.Backend, st.Models[route.Model])
+	if route.Alias != "" {
+		lm = rq.listedAs(route.Alias, route.Backend, st.Models[route.Model])
+	}
+	rq.in.WriteModel(rq.w, lm)
 	rq.logLine(http.StatusOK, "ok", nil)
 }
 
@@ -282,10 +345,11 @@ func (rq *request) logLine(status int, outcome string, extra []any) {
 	if !rq.g.cfg.Logging.RequestLine {
 		return
 	}
-	attrs := []any{
-		"client", rq.client, "api", rq.ep.Name, "backend", rq.backend, "model", rq.model,
-		"status", status, "outcome", outcome, "duration", time.Since(rq.start),
-		"client_address", api.ClientAddress(rq.ctx()),
+	attrs := []any{"client", rq.client, "api", rq.ep.Name, "backend", rq.backend, "model", rq.model}
+	if rq.alias != "" {
+		attrs = append(attrs, "alias", rq.alias)
 	}
+	attrs = append(attrs, "status", status, "outcome", outcome, "duration", time.Since(rq.start),
+		"client_address", api.ClientAddress(rq.ctx()))
 	rq.g.log.InfoContext(rq.ctx(), "request", append(attrs, extra...)...)
 }

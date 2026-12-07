@@ -282,3 +282,58 @@ func TestCORSSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestAliases(t *testing.T) {
+	const backends = `
+  - name: vllm
+    apis: { openai: { base_url: "http://vllm.example.com/v1" } }
+    discovery: { include: ["Qwen/*"], exclude: ["Qwen/*-base"] }
+  - name: legacy
+    apis: { openai: { base_url: "http://legacy.example.com/v1" } }
+    discovery: { enabled: false, models: [m1] }
+  - name: open
+    apis: { openai: { base_url: "http://open.example.com/v1" } }
+    discovery: { include: [only-this], unknown_models: forward }
+`
+	base := minimal + backends
+	cfg := mustParse(t, base+`aliases:
+  - { name: chat, target: ollama/gemma4:e2b }
+  - { name: gpt-4o-mini, target: vllm/Qwen/Qwen3-8B }
+  - { name: openai/gpt-4o, target: legacy/m1 }
+  - { name: anything, target: open/not-listed }
+`)
+	if len(cfg.Aliases) != 4 || !cfg.Metrics.Labels.Alias {
+		t.Fatalf("aliases %+v, labels %+v", cfg.Aliases, cfg.Metrics.Labels)
+	}
+	if b, m, ok := cfg.Aliases[1].Split(); !ok || b != "vllm" || m != "Qwen/Qwen3-8B" {
+		t.Errorf("split on the first '/': %q %q %v", b, m, ok)
+	}
+	if !mustParse(t, minimal).Metrics.Labels.Alias {
+		t.Error("metrics.labels.alias defaults to true")
+	}
+	for alias, want := range map[string]string{
+		"{ name: '', target: ollama/x }":                                         `aliases[0].name: is empty`,
+		"{ name: ' chat', target: ollama/x }":                                    `has whitespace at its start or end`,
+		"{ name: \"a\\tb\", target: ollama/x }":                                  `holds a control character`,
+		"{ name: ollama/fast, target: ollama/x }":                                `would hide backend ollama's models: pick a name that doesn't start with "ollama/"`,
+		"{ name: chat, target: gemma4 }":                                         `aliases[chat].target: "gemma4" isn't <backend>/<model>`,
+		"{ name: chat, target: ollama/ }":                                        `isn't <backend>/<model>`,
+		"{ name: chat, target: olama/x }":                                        `aliases[chat].target: backend "olama" isn't configured`,
+		"{ name: chat, target: legacy/m2 }":                                      `backend legacy doesn't list "m2" (discovery.models) and doesn't forward unknown models`,
+		"{ name: chat, target: vllm/Llama-3 }":                                   `backend vllm's discovery filter (include/exclude) leaves out "Llama-3"`,
+		"{ name: chat, target: vllm/Qwen/Qwen3-8B-base }":                        `leaves out "Qwen/Qwen3-8B-base"`,
+		"{ name: chat }":                                                         `aliases[chat].target: "" isn't <backend>/<model>`,
+		"{ name: chat, target: ollama/a }\n  - { name: chat, target: ollama/b }": `alias "chat" is defined twice (aliases[0] and aliases[1])`,
+	} {
+		if msg := parseErr(t, base+"aliases:\n  - "+alias+"\n"); !strings.Contains(msg, want) {
+			t.Errorf("%s:\n  got  %s\n  want %s", alias, msg, want)
+		}
+	}
+	// A name starting with something that isn't a backend is fine, and an alias may name another alias's name only
+	// as its own: a target always starts with a backend.
+	mustParse(t, base+"aliases: [{ name: nobackend/x, target: ollama/x }]\n")
+	off := mustParse(t, strings.Replace(base, "metrics:\n", "metrics:\n  labels: { alias: false }\n", 1))
+	if off.Metrics.Labels.Alias || !off.Metrics.Labels.Client || !off.Metrics.Labels.Model {
+		t.Errorf("turning the alias label off keeps the others: %+v", off.Metrics.Labels)
+	}
+}

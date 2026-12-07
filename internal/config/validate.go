@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Scrin/aigw/internal/logging"
 )
@@ -61,6 +62,7 @@ func (c *Config) Validate() error {
 	c.validateClients(&e)
 	c.validateMetrics(&e)
 	c.validateBackends(&e)
+	c.validateAliases(&e)
 	c.validateTelemetry(&e)
 	c.validateLogging(&e)
 	return errors.Join(e...)
@@ -463,6 +465,58 @@ func (c *Config) validateDiscovery(e *errs, key string, b *Backend) {
 	}
 	if !enabled && len(d.Models) == 0 && d.UnknownModels != UnknownForward {
 		e.add(key, "with discovery off, list the backend's models, or set unknown_models: forward")
+	}
+}
+
+// validateAliases checks what can be known at startup: names, targets, and that a target could ever route. Whether a
+// discovered backend lists its target only discovery can tell.
+func (c *Config) validateAliases(e *errs) {
+	seen := map[string]int{}
+	for i, a := range c.Aliases {
+		key := fmt.Sprintf("aliases[%d]", i)
+		switch {
+		case a.Name == "":
+			e.add(key+".name", "is empty")
+		case strings.TrimSpace(a.Name) != a.Name:
+			e.add(key+".name", "%q has whitespace at its start or end", a.Name)
+		case strings.IndexFunc(a.Name, unicode.IsControl) >= 0:
+			e.add(key+".name", "%q holds a control character", a.Name)
+		default:
+			if first, dup := seen[a.Name]; dup {
+				e.add(key+".name", "alias %q is defined twice (aliases[%d] and aliases[%d])", a.Name, first, i)
+			}
+			seen[a.Name] = i
+			if prefix, _, found := strings.Cut(a.Name, "/"); found && c.backend(prefix) != nil {
+				e.add(key+".name", "alias %q would hide backend %s's models: pick a name that doesn't start with %q", a.Name, prefix, prefix+"/")
+			}
+		}
+		if a.Name != "" {
+			key = fmt.Sprintf("aliases[%s]", a.Name)
+		}
+		bName, model, ok := a.Split()
+		if !ok {
+			e.add(key+".target", "%q isn't <backend>/<model>: name the backend and its model, e.g. ollama/gemma4:e2b", a.Target)
+			continue
+		}
+		b := c.backend(bName)
+		if b == nil {
+			e.add(key+".target", "backend %q isn't configured", bName)
+			continue
+		}
+		s := c.Settings(b)
+		if s.ForwardUnknown {
+			continue // any model routes
+		}
+		if !s.DiscoveryEnabled {
+			// A static list isn't filtered: the target must be on it.
+			if !slices.Contains(s.Models, model) {
+				e.add(key+".target", "backend %s doesn't list %q (discovery.models) and doesn't forward unknown models", bName, model)
+			}
+			continue
+		}
+		if !Listed(s.Include, s.Exclude, model) {
+			e.add(key+".target", "backend %s's discovery filter (include/exclude) leaves out %q, so the alias could never route", bName, model)
+		}
 	}
 }
 

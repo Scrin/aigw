@@ -39,3 +39,42 @@ func TestEffective(t *testing.T) {
 		t.Errorf("metrics.auth missing or unmasked: %q", v)
 	}
 }
+
+func TestEffectiveAliases(t *testing.T) {
+	raw := minimal + `  - name: legacy
+    apis: { openai: { base_url: "http://legacy.example.com/v1" } }
+    discovery: { enabled: false, models: [m1] }
+clients:
+  - name: laptop
+    bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa"]
+  - name: narrow
+    bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000cc"]
+    backends: [ollama]
+aliases:
+  - { name: chat, target: ollama/gemma4:e2b }
+  - { name: old, target: legacy/m1 }
+`
+	raw = strings.Replace(raw, "clients:\n  - name: laptop\n    bearer_token_hashes: [\"sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa\"]\nmetrics:", "metrics:", 1)
+	cfg := mustParse(t, raw)
+	lines, err := Effective(cfg, []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Setting{}
+	for _, l := range lines {
+		got[l.Key] = l
+	}
+	for key, want := range map[string]Setting{
+		"aliases[chat].target":                   {Value: "ollama/gemma4:e2b", Source: FromConfig},
+		"aliases[chat].effective.clients":        {Value: "laptop, narrow", Source: FromDerived},
+		"aliases[old].effective.clients":         {Value: "laptop", Source: FromDerived},
+		"aliases[old].effective.target_listing":  {Value: "static: on the backend's model list", Source: FromDerived},
+		"aliases[chat].effective.target_listing": {Value: "discovered: whether the backend lists it shows at runtime (aigw_alias_target_available)", Source: FromDerived},
+		"metrics.labels.alias":                   {Value: "true", Source: FromDefault},
+	} {
+		l := got[key]
+		if l.Value != want.Value || l.Source != want.Source {
+			t.Errorf("%s = %q (%s), want %q (%s)", key, l.Value, l.Source, want.Value, want.Source)
+		}
+	}
+}

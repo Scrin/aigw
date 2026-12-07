@@ -40,6 +40,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.content()
 	x.attempts()
 	x.discovery()
+	x.aliases()
 	x.sampling()
 	x.cors()
 	x.scrapes()
@@ -148,6 +149,10 @@ backends:
     discovery: { enabled: false, models: [m1] }
   - name: ghost
     apis: { openai: { base_url: "http://%s/v1" } }
+aliases:
+  - { name: chat, target: main/m1 }
+  - { name: slowpoke, target: slow/m1 }
+  - { name: vanishing, target: flaky/f1 }
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
 		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
 		closedPort(t), closedPort(t))
@@ -376,6 +381,23 @@ func (x *exercise) discovery() {
 	wait("timeout")
 	x.flaky.StallModels(0)
 	x.waitMetric("ghost's connect errors", "aigw_discovery_polls_total", map[string]string{"aigw_backend": "ghost", "outcome": "connect_error"})
+}
+
+// aliases runs after discovery, which took flaky's f1 away: the alias to it is missing until f1 comes back.
+func (x *exercise) aliases() {
+	c, _ := x.chat(bearer("aigw_agent"), "chat", "")
+	x.expect("an aliased chat", c, 200)
+	c, _ = x.chat(bearer("aigw_restricted"), "slowpoke", "")
+	x.expect("an alias of a backend the client may not use", c, 404)
+	if v := x.metric("aigw_alias_target_available", map[string]string{"aigw_alias": "vanishing"}); v != 0 {
+		x.t.Errorf("vanishing's target was removed, but it's available: %v", v)
+	}
+	c, _ = x.chat(bearer("aigw_agent"), "vanishing", "")
+	x.expect("an alias whose target is missing", c, 404)
+	x.flaky.SetModels("f1", "f2")
+	x.waitMetric("vanishing's target back", "aigw_alias_target_available", map[string]string{"aigw_alias": "vanishing"})
+	c, _ = x.chat(bearer("aigw_agent"), "vanishing", "")
+	x.expect("an alias whose target came back", c, 200)
 }
 
 func (x *exercise) sampling() {

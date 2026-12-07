@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -34,6 +35,7 @@ type Config struct {
 	Clients           []Client         `yaml:"clients"`
 	Metrics           Metrics          `yaml:"metrics"`
 	Backends          []Backend        `yaml:"backends"`
+	Aliases           []Alias          `yaml:"aliases"`
 	Telemetry         Telemetry        `yaml:"telemetry"`
 	Logging           Logging          `yaml:"logging"`
 }
@@ -226,6 +228,7 @@ func (m MetricsAuth) MarshalYAML() (any, error) {
 type MetricLabels struct {
 	Client bool `yaml:"client"`
 	Model  bool `yaml:"model"`
+	Alias  bool `yaml:"alias"`
 }
 
 // Buckets are the histogram buckets: durations in seconds and token counts.
@@ -282,6 +285,18 @@ type TLS struct {
 	KeyFile            string `yaml:"key_file"`
 	ServerName         string `yaml:"server_name"`
 	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
+}
+
+// Alias is a model name that resolves to a target model, named <backend>/<model> as a direct request names it.
+type Alias struct {
+	Name   string `yaml:"name"`
+	Target string `yaml:"target"`
+}
+
+// Split splits the alias's target on its first '/' into backend and model.
+func (a Alias) Split() (backend, model string, ok bool) {
+	b, m, found := strings.Cut(a.Target, "/")
+	return b, m, found && b != "" && m != ""
 }
 
 // BackendDiscovery is how a backend's models are found.
@@ -424,7 +439,7 @@ func Default() *Config {
 		Streaming:         Streaming{ForwardUsage: ForwardUsageWhenRequested},
 		Metrics: Metrics{
 			Path:   "/metrics",
-			Labels: MetricLabels{Client: true, Model: true},
+			Labels: MetricLabels{Client: true, Model: true, Alias: true},
 			Buckets: Buckets{
 				Duration: []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600},
 				Tokens:   []float64{16, 64, 256, 1024, 4096, 16384, 65536, 262144},

@@ -20,6 +20,8 @@ type Setting struct {
 const (
 	FromConfig  = "config"
 	FromDefault = "default"
+	// FromDerived marks what the report works out from other settings.
+	FromDerived = "derived"
 )
 
 // Effective lists every setting in effect, with defaults filled in and each backend's and client's inherited
@@ -43,7 +45,7 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 	}
 	flatten(reflect.ValueOf(cfg).Elem(), "", func(key string, v reflect.Value) {
 		switch key {
-		case "clients", "backends":
+		case "clients", "backends", "aliases":
 			return
 		}
 		add(key, format(key, v))
@@ -98,6 +100,35 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 		eff("pool.idle_conn_timeout", s.IdleConnTimeout.String(), b.Pool.IdleConnTimeout != nil, "pool.idle_conn_timeout")
 		eff("headers.forward_to_backend", strings.Join(s.ForwardToBackend, ","), len(b.Headers.ForwardToBackend) > 0, "headers.forward_to_backend")
 		eff("headers.forward_to_client", strings.Join(s.ToClient, ","), len(b.Headers.ForwardToClient) > 0, "headers.forward_to_client")
+	}
+	for _, a := range cfg.Aliases {
+		prefix := "aliases[" + a.Name + "]."
+		out = append(out, Setting{Key: prefix + "target", Value: a.Target, Source: FromConfig})
+		bName, _, _ := a.Split()
+		listing := "discovered: whether the backend lists it shows at runtime (aigw_alias_target_available)"
+		var clients []string
+		if b := cfg.backend(bName); b != nil {
+			s := cfg.Settings(b)
+			switch {
+			case s.ForwardUnknown:
+				listing = "forwarded: the backend forwards models it doesn't list"
+			case !s.DiscoveryEnabled:
+				listing = "static: on the backend's model list"
+			}
+			for _, c := range cfg.Clients {
+				if c.Backends == nil || slices.Contains(c.Backends, bName) {
+					clients = append(clients, c.Name)
+				}
+			}
+		}
+		usable := strings.Join(clients, ", ")
+		if usable == "" {
+			usable = "(none: no client may use backend " + bName + ")"
+		}
+		out = append(out,
+			Setting{Key: prefix + "effective.target_listing", Value: listing, Source: FromDerived},
+			Setting{Key: prefix + "effective.clients", Value: usable, Source: FromDerived},
+		)
 	}
 	return out, nil
 }

@@ -29,6 +29,7 @@ import (
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/metrics"
+	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/telemetry"
 	"github.com/Scrin/aigw/internal/testutil"
@@ -203,7 +204,12 @@ backends:
 		Config: cfg, Modules: reg, Backends: h.backends, Registry: h.registry, Auth: apiAuth, Observer: h.metrics,
 		Telemetry: provider, Clock: clock.NewManual(time.Unix(1_000_000, 0)), Log: root.Component(logging.Gateway),
 	})
-	h.disc = &backend.Discoverer{Backends: h.backends, Registry: h.registry, Modules: reg, Clock: clock.Real{}, Observer: h.metrics, Log: root.Component(logging.Discovery)}
+	watch := router.NewAliasWatch(&router.Router{States: h.registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases, h.metrics, root.Component(logging.Discovery))
+	watch.Start()
+	h.disc = &backend.Discoverer{
+		Backends: h.backends, Registry: h.registry, Modules: reg, Clock: clock.Real{}, Observer: h.metrics,
+		Log: root.Component(logging.Discovery), Tracer: tp.Tracer("test"), OnPoll: watch.Polled,
+	}
 	if !o.noDiscovery {
 		h.discover()
 	}

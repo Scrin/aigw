@@ -13,7 +13,7 @@ Traces cover most of what happens, not strictly everything; the complete record 
 | What | Default | Switch |
 |---|---|---|
 | Requests to the API, including those refused at authentication or routing | on | always, while tracing is on |
-| Discovery polls, each its own root span (`discover`, with `aigw.backend`) holding the HTTP CLIENT span of the poll | on | `telemetry.traces.discovery` |
+| Discovery polls, each its own root span (`discover`, with `aigw.backend`, and `aigw.discovery.alias_targets_missing` when aliases target the backend) holding the HTTP CLIENT span of the poll | on | `telemetry.traces.discovery` |
 | Probes (`/healthz`, `/readyz`) | off | `telemetry.traces.probes` |
 | `/metrics` scrapes | off | `telemetry.traces.metrics_scrapes` |
 
@@ -26,6 +26,7 @@ Deliberately not spans, and where they show instead:
 | Retry waits | `aigw_upstream_retry_backoff_seconds`; the gaps between attempt spans |
 | Telemetry exports | `aigw_telemetry_*` (an export can't trace itself) |
 | Config loading | `aigw_config_*` and a NOTICE log line |
+| Alias resolution, an in-memory lookup | `aigw.alias.name` on the SERVER and GenAI spans; the `aigw_alias` label |
 | Log lines | `aigw_log_messages_total`; each line carries `trace_id` |
 
 ## Tracing everything
@@ -50,8 +51,8 @@ for the events, and make sure no backend's or client's `capture_content` lowers 
 
 1. **SERVER** `POST /v1/chat/completions`: `http.request.method`, `http.route`, `http.response.status_code`,
    `url.path`, `client.address` (the socket's, or `X-Forwarded-For`'s from a trusted proxy), `user_agent.original`,
-   and aigw's `aigw.client`, `aigw.api` and `aigw.model` (the prefixed model as requested). A refusal records its real
-   reason in `error.type`, e.g. `backend_not_allowed`, though the client got a plain 404.
+   and aigw's `aigw.client`, `aigw.api`, `aigw.model` and `aigw.alias.name` ([below](#aliases)). A refusal records its
+   real reason in `error.type`, e.g. `backend_not_allowed`, though the client got a plain 404.
 2. **CLIENT** `chat gemma4:e2b` (`{gen_ai.operation.name} {gen_ai.request.model}`): the GenAI inference span for the
    logical call, covering every attempt and retry wait, as the backend saw it:
    - `gen_ai.operation.name` (`chat` for chat completions and responses, `embeddings`), `gen_ai.provider.name`
@@ -64,7 +65,8 @@ for the events, and make sure no backend's or client's `capture_content` lowers 
      `gen_ai.response.time_to_first_chunk`;
    - usage: `gen_ai.usage.input_tokens`, `.output_tokens`, `.cache_read.input_tokens`,
      `.cache_write.input_tokens`, `.reasoning.output_tokens`;
-   - `server.address`, `server.port`, `error.type`, `aigw.backend`, `aigw.attempts`, `aigw.chunks`;
+   - `server.address`, `server.port`, `error.type`, `aigw.backend`, `aigw.attempts`, `aigw.chunks`, and
+     `aigw.alias.name` for a call through an alias;
    - content, when the call's capture mode includes spans.
 3. **CLIENT** `POST`, one per attempt beneath the GenAI span: `http.request.method`, `url.full` (without
    credentials), `server.address`, `server.port`, `http.response.status_code`, `error.type`, and
@@ -73,6 +75,30 @@ for the events, and make sure no backend's or client's `capture_content` lowers 
 
 The `traceparent` sent to the backend names the attempt's span, so a backend that traces (vLLM with its OTLP
 tracing on, for one) puts its spans under the attempt that reached it.
+
+## Aliases
+
+`aigw.model` is the model the request was routed to, as `<backend>/<model>`, whatever name the client used. A
+request whose model doesn't resolve to a backend keeps the name as sent. The request log line's `model` follows the
+same rule.
+
+| Client sends | `aigw.model` |
+|---|---|
+| `ollama/gemma4:e2b` | `ollama/gemma4:e2b` |
+| `gemma4:e2b`, with `routing.default_backend: ollama` | `ollama/gemma4:e2b` |
+| `chat`, an alias of `ollama/gemma4:e2b` | `ollama/gemma4:e2b`, also when the request is refused |
+| `gemma4:e2b` with no default backend, or `nosuch/x` | the name as sent: it doesn't resolve |
+
+Before aliases, a request sent unprefixed to the default backend was recorded without the prefix; it now carries it,
+so a model has one name in `aigw.model` however clients refer to it.
+
+A call through an alias is recorded exactly as a direct call to its target: the SERVER span, the GenAI span (its
+name, `gen_ai.request.model` and every other attribute), the attempt spans and the events hold the same values. The
+alias is added as `aigw.alias.name` on the SERVER and GenAI spans and on both GenAI events, and as `alias` on the log
+line; attempt spans are the backend's view and don't get it. In Tempo, `{ span.aigw.alias.name != nil }` finds
+aliased requests and `{ span.aigw.client = "legacy-app" && span.aigw.model = "vllm/Qwen/Qwen3-8B" }` finds a client's
+requests to a model whichever name it sent; in Loki the attribute is `aigw_alias_name`. Only the response's `model`
+names the alias, because that's what the client reads ([configuration](configuration.md#aliases)).
 
 ## Propagation and the trace ID
 
@@ -127,7 +153,8 @@ trace and span ID:
 - `gen_ai.client.inference.exception`, severity WARN: a failed inference, with `exception.type` and
   `exception.message`, whenever log export is on.
 
-Each event's name is in OTLP's event name field, as the conventions ask, and in an `event.name` attribute too:
+Both carry `aigw.alias.name` for a call through an alias. Each event's name is in OTLP's event name field, as the
+conventions ask, and in an `event.name` attribute too:
 some log stores, Loki behind the OpenTelemetry Collector among them, drop the field. In Loki the attribute arrives as
 `event_name`, e.g. `{service_name="aigw"} | event_name="gen_ai.client.inference.exception"`.
 

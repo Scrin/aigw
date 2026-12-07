@@ -41,14 +41,29 @@ What to look for with a new backend:
 ## Dashboard and alerts
 
 [`deploy/grafana/aigw.json`](../deploy/grafana/aigw.json) is a Grafana dashboard: requests by outcome and refusal
-reason, latency and time to first chunk, tokens by client and model, attempts, retries, backends and discovery,
-connections, authentication, and aigw's own telemetry. Import it and pick the Prometheus data source.
+reason, latency and time to first chunk, tokens by client and model, aliases, attempts, retries, backends and
+discovery, connections, authentication, and aigw's own telemetry. Import it and pick the Prometheus data source.
 
 [`deploy/prometheus/aigw-rules.yaml`](../deploy/prometheus/aigw-rules.yaml) holds alert rules: aigw or a backend not
-ready, a backend failing its polls or its model list going stale, a high error share, retries exhausted, a burst of
-failed credential checks, password checks queuing, streams without usage, telemetry exports failing or dropping,
-errors logged, and security relaxations in force. Thresholds are starting points. Both use only metrics the
+ready, a backend failing its polls or its model list going stale, an alias whose target is missing, a high error
+share, retries exhausted, a burst of failed credential checks, password checks queuing, streams without usage,
+telemetry exports failing or dropping, errors logged, and security relaxations in force. Thresholds are starting points. Both use only metrics the
 [metrics reference](metrics.md) describes, which a test checks.
+
+## Aliases
+
+- **Repointing an alias** is a config change and a restart, like any other: it shows in `aigw_config_info`'s hash,
+  in `aigw_alias_info` and in the startup line. Dashboards keep counting the real models, so the switch shows as
+  traffic moving from one model to another under the same `aigw_alias`.
+- **A target that disappears**: when a discovered backend stops listing an alias's target, requests naming the alias
+  get 404 (`unknown_model`, recorded with the alias), the alias leaves `/v1/models`, `aigw_alias_target_available`
+  drops to 0 and a WARN `alias target missing` is logged; a NOTICE `alias target back` follows its return. The
+  `AigwAliasTargetUnavailable` rule fires after 10 minutes, unless the backend isn't ready at all, which
+  `AigwBackendNotReady` covers. A mistyped target in a discovered backend shows the same way after its first poll.
+- **The Responses API's `previous_response_id`** works through an alias as long as it points at the same backend.
+  After repointing it to another backend, earlier response IDs aren't found there.
+- **Alias names are visible** to every client that may use the target's backend, in `/v1/models`. The list shows the
+  target's backend as `owned_by` under `routing.rewrite_owned_by`; error messages name only what the client sent.
 
 ## TLS and the network
 

@@ -48,9 +48,9 @@ func TestServeEndToEnd(t *testing.T) {
 	}
 	_, _, metrics := get(t, base+"/metrics", "")
 	for _, want := range []string{
-		`aigw_requests_total{aigw_api="openai_chat_completions",aigw_backend="fake",aigw_client="c",outcome="ok"} 1`,
+		`aigw_requests_total{aigw_alias="",aigw_api="openai_chat_completions",aigw_backend="fake",aigw_client="c",outcome="ok"} 1`,
 		`aigw_backend_ready{aigw_backend="fake"} 1`, `aigw_ready 1`,
-		`gen_ai_client_inference_usage_input_tokens_total{aigw_api="openai_chat_completions",aigw_backend="fake",aigw_client="c",gen_ai_operation_name="chat",gen_ai_provider_name="openai",gen_ai_request_model="m1",server_address="127.0.0.1"} 10`,
+		`gen_ai_client_inference_usage_input_tokens_total{aigw_alias="",aigw_api="openai_chat_completions",aigw_backend="fake",aigw_client="c",gen_ai_operation_name="chat",gen_ai_provider_name="openai",gen_ai_request_model="m1",server_address="127.0.0.1"} 10`,
 	} {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics lack %s", want)

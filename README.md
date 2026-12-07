@@ -11,7 +11,8 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
 
 - **One API, many backends.** `/v1/chat/completions` (streaming or not), `/v1/responses`, `/v1/embeddings` and
   `/v1/models`, routed by `<backend>/<model>`. Each backend's models are discovered from its own `/v1/models`, with an
-  optional filter, and listed under its prefix.
+  optional filter, and listed under its prefix. Aliases give a model a stable name, or the name a client insists on,
+  while every metric and span still names the real model.
 - **Clients and credentials.** Named clients with bearer tokens or Basic auth, each optionally limited to some
   backends. Backends get their own bearer or Basic credentials, TLS settings and extra headers.
 - **Everything measured.** Every request, decision, failure and background task has a Prometheus metric at

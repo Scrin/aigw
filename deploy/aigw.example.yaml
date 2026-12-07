@@ -66,7 +66,7 @@ metrics:
   path: /metrics
   # listen: ":9090"                # a separate listener for /metrics
   native_histograms: false
-  labels: { client: true, model: true }   # false leaves the label empty, to cut cardinality
+  labels: { client: true, model: true, alias: true }   # false leaves the label empty, to cut cardinality
   buckets:
     duration: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600]
     tokens: [16, 64, 256, 1024, 4096, 16384, 65536, 262144]
@@ -105,6 +105,12 @@ backends:
       enabled: false
       models: [some-model]
       # unknown_models: forward    # or pass any model name through
+
+aliases:                           # model names that resolve to a <backend>/<model>; every signal records the real model
+  - name: chat                     # a stable name, repointed here without touching clients
+    target: ollama/gemma4:e2b
+  - name: gpt-4o-mini              # for a client that only offers OpenAI's model names
+    target: vllm/Qwen/Qwen3-8B
 
 telemetry:
   resource: { deployment.environment.name: example }

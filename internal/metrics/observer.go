@@ -3,6 +3,7 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strconv"
 	"time"
 
@@ -20,12 +21,24 @@ type Bounds struct {
 	Clients map[string][]string
 	// Backends are the backend names.
 	Backends []string
-	// APIs are the inbound API endpoints, as aigw_api labels them.
-	APIs []string
+	// APIs are the inbound API endpoints, as aigw_api labels them; InferenceAPIs the inference endpoints among them, and
+	// ModelAPIs the endpoints whose requests name a model (the inference endpoints and showing one model).
+	APIs, InferenceAPIs, ModelAPIs []string
+	// Aliases are the aliases, each with its target's backend, in config order.
+	Aliases []AliasBound
 	// Realms, Schemes, AuthResults and LogLevels, Components come from the packages that use them.
 	Realms, Schemes, AuthResults []string
 	LogLevels, Components        []string
 }
+
+// AliasBound is an alias and its target's backend.
+type AliasBound struct {
+	Name, Backend string
+}
+
+// aliasReasons are the refusals that can follow an alias's resolution, for a client that may use its backend; one
+// that may not can only be refused with backend_not_allowed.
+var aliasReasons = []string{"backend_unavailable", "unknown_model", "no_translator", "bad_request"}
 
 // Init creates every series whose labels the bounds fix, at zero.
 func (m *Metrics) Init(b Bounds) {
@@ -50,17 +63,43 @@ func (m *Metrics) Init(b Bounds) {
 	for client, backends := range b.Clients {
 		for _, api := range b.APIs {
 			for _, reason := range observe.RejectionReasons {
-				m.rejections.WithLabelValues(m.client(client), api, reason)
+				m.rejections.WithLabelValues(m.client(client), api, "", reason)
 			}
 		}
 		for _, backend := range backends {
-			m.inflight.WithLabelValues(m.client(client), backend)
+			m.inflight.WithLabelValues(m.client(client), backend, "")
 			for _, api := range b.APIs {
 				for _, outcome := range observe.RequestOutcomes {
-					m.requests.WithLabelValues(m.client(client), backend, api, outcome)
+					m.requests.WithLabelValues(m.client(client), backend, api, "", outcome)
 				}
 			}
 		}
+		// An alias's requests can only reach its target's backend, and only the reasons that follow resolution apply.
+		for _, a := range b.Aliases {
+			alias := m.alias(a.Name)
+			allowed := slices.Contains(backends, a.Backend)
+			reasons := aliasReasons
+			if !allowed {
+				reasons = []string{"backend_not_allowed"}
+			}
+			for _, api := range b.ModelAPIs {
+				for _, reason := range reasons {
+					m.rejections.WithLabelValues(m.client(client), api, alias, reason)
+				}
+			}
+			if !allowed {
+				continue
+			}
+			m.inflight.WithLabelValues(m.client(client), a.Backend, alias)
+			for _, api := range b.InferenceAPIs {
+				for _, outcome := range observe.RequestOutcomes {
+					m.requests.WithLabelValues(m.client(client), a.Backend, api, alias, outcome)
+				}
+			}
+		}
+	}
+	for _, a := range b.Aliases {
+		m.aliasAvailable.WithLabelValues(a.Name, a.Backend)
 	}
 	for _, backend := range b.Backends {
 		for _, o := range observe.AttemptOutcomes {
@@ -127,6 +166,12 @@ func (m *Metrics) ConfigLoaded(cfg *config.Config, relaxed map[string][]string, 
 	m.configLoaded.Set(float64(at.Unix()))
 	m.configClients.Set(float64(len(cfg.Clients)))
 	m.configBackends.Set(float64(len(cfg.Backends)))
+	m.configAliases.Set(float64(len(cfg.Aliases)))
+	m.aliasInfo.Reset()
+	for _, a := range cfg.Aliases {
+		backend, model, _ := a.Split()
+		m.aliasInfo.WithLabelValues(a.Name, backend, model).Set(1) // one series per alias: no label switch applies
+	}
 	m.relaxed.Reset()
 	for _, s := range observe.RelaxedSettings {
 		backends, on := relaxed[s]
@@ -201,21 +246,21 @@ func (m *Metrics) HTTPActive(route string, delta int) {
 
 func (m *Metrics) CORS(kind, result string) { m.cors.WithLabelValues(kind, result).Inc() }
 
-func (m *Metrics) RequestRejected(client, api, reason string) {
-	m.rejections.WithLabelValues(m.client(client), api, reason).Inc()
+func (m *Metrics) RequestRejected(client, api, reason, alias string) {
+	m.rejections.WithLabelValues(m.client(client), api, m.alias(alias), reason).Inc()
 }
 
-func (m *Metrics) RequestStarted(client, backend string) {
-	m.inflight.WithLabelValues(m.client(client), backend).Inc()
+func (m *Metrics) RequestStarted(client, backend, alias string) {
+	m.inflight.WithLabelValues(m.client(client), backend, m.alias(alias)).Inc()
 }
 
-func (m *Metrics) RequestFinished(client, backend, api, outcome string) {
-	m.inflight.WithLabelValues(m.client(client), backend).Dec()
-	m.requests.WithLabelValues(m.client(client), backend, api, outcome).Inc()
+func (m *Metrics) RequestFinished(client, backend, api, outcome, alias string) {
+	m.inflight.WithLabelValues(m.client(client), backend, m.alias(alias)).Dec()
+	m.requests.WithLabelValues(m.client(client), backend, api, m.alias(alias), outcome).Inc()
 }
 
 func (m *Metrics) genaiValues(l observe.GenAILabels) []string {
-	return []string{l.Operation, l.Provider, m.model(l.Model), l.ServerAddress, m.client(l.Client), l.Backend, l.API}
+	return []string{l.Operation, l.Provider, m.model(l.Model), l.ServerAddress, m.client(l.Client), l.Backend, l.API, m.alias(l.Alias)}
 }
 
 func (m *Metrics) Inference(i observe.Inference) {
@@ -314,6 +359,12 @@ func (m *Metrics) BackendState(backend string, ready, up bool, models int, lastS
 	if !lastSuccess.IsZero() {
 		m.lastSuccess.WithLabelValues(backend).Set(float64(lastSuccess.Unix()))
 	}
+}
+
+// AliasTarget sets an alias's availability. The gauge always carries the alias's name: metrics.labels.alias only
+// switches the label on the request metrics.
+func (m *Metrics) AliasTarget(alias, backend string, available bool) {
+	m.aliasAvailable.WithLabelValues(alias, backend).Set(b2f(available))
 }
 
 func (m *Metrics) Ready(ready bool)     { m.ready.Set(b2f(ready)) }

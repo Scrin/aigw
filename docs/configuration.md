@@ -93,6 +93,7 @@ as a wrong password.
 | `metrics.native_histograms` | `false` | Also expose Prometheus native histograms beside the classic buckets. |
 | `metrics.labels.client` | `true` | `false` leaves the `aigw_client` label empty, which Prometheus treats as absent, to cut cardinality. |
 | `metrics.labels.model` | `true` | `false` leaves the `gen_ai_request_model` label empty. |
+| `metrics.labels.alias` | `true` | `false` leaves the `aigw_alias` label empty on the request metrics, so aliases add no series there. The per-alias metrics (`aigw_alias_target_available`, `aigw_alias_info`) keep the alias's name: they have one series per alias anyway ([metrics](metrics.md#aliases)). |
 | `metrics.buckets.duration` | 0.1 s to 600 s | Buckets for durations, in seconds. |
 | `metrics.buckets.tokens` | 16 to 262 144 | Buckets for tokens per operation. |
 
@@ -174,8 +175,8 @@ The same block configures client TLS for backends (`backends[].tls`) and OTLP en
 
 | Key | Default | Description |
 |---|---|---|
-| `routing.default_backend` | none | The backend for model names without a prefix, for clients that can't add one. `/v1/models` still lists prefixed IDs only. |
-| `routing.rewrite_response_model` | `true` | Rewrite `model` in responses and every stream chunk to the prefixed ID the client asked for. |
+| `routing.default_backend` | none | The backend for model names without a prefix, for clients that can't add one. `/v1/models` still lists prefixed IDs only. Such requests are recorded under the prefixed ID (`aigw.model`, the log line's `model`), as every request is. |
+| `routing.rewrite_response_model` | `true` | Rewrite `model` in responses and every stream chunk to the model the client asked for: a prefixed ID, an unprefixed one, or an alias. |
 | `routing.rewrite_owned_by` | `true` | Set `owned_by` in `/v1/models` to the backend's name. |
 | `streaming.forward_usage` | `when_requested` | `when_requested` forwards the usage chunk aigw asked the backend for only to clients that asked for it too; `always` forwards it to every client. |
 | `headers.forward_to_backend` | none | Client request headers forwarded to every backend, besides `Content-Type`, `Accept`, `User-Agent` and `X-Request-Id`. |
@@ -183,6 +184,46 @@ The same block configures client TLS for backends (`backends[].tls`) and OTLP en
 
 Header names are exact and case-insensitive. Credentials, cookies, framing, hop-by-hop and trace headers can never
 be configured to pass or be set; startup fails if a list names one.
+
+
+## Aliases
+
+An alias is a model name that resolves to a target `<backend>/<model>`: clients send the alias as `model`, and aigw
+routes the request exactly as if they had named the target. Use one for a stable name you can repoint without
+touching clients, or for a client that only offers fixed model names.
+
+```yaml
+aliases:
+  - name: chat                      # what clients send as "model"
+    target: ollama/gemma4:e2b       # <backend>/<model>, exactly as a direct request names it
+  - name: gpt-4o-mini               # for a client that only offers OpenAI's model names
+    target: vllm/Qwen/Qwen3-8B      # split on the first '/': backend vllm, model Qwen/Qwen3-8B
+```
+
+| Key | Default | Description |
+|---|---|---|
+| `aliases[].name` | (required) | The name clients send. Case-sensitive, like model IDs. It may hold `/`, but the part before the first `/` mustn't be a backend's name, so an alias never hides a backend's real model. No control characters, and no whitespace at either end. |
+| `aliases[].target` | (required) | The `<backend>/<model>` it routes to. The backend must be configured; a target is always a backend's model, never another alias. |
+
+How a model name is resolved:
+
+1. An exact alias match comes first, so an alias wins over the default backend: with `default_backend: ollama` and an
+   alias `chat`, a request for `chat` takes the alias even if Ollama lists a model called `chat`.
+2. Otherwise the name is split on its first `/`, or goes to the default backend when it has none.
+3. Then the same checks run for both: the client's backend restriction on the target's backend (a refused alias gets
+   the same 404 as an unknown model), the backend's readiness, and whether it lists the model (or forwards ones it
+   doesn't).
+
+An alias is listed in `/v1/models` exactly when a request naming it would route for that client, first and in config
+order, with its target's entry under the alias's name. Responses name the alias under `rewrite_response_model`; every
+signal aigw records names the real model instead, with the alias beside it ([metrics](metrics.md#aliases),
+[tracing](tracing.md#aliases)).
+
+Startup fails when a name repeats or would hide a backend's models, when a target's backend isn't configured, when a
+static model list (`discovery.enabled: false`) lacks the target, or when the backend's discovery filter leaves the
+target out, unless the backend forwards models it doesn't list. Whether a discovered backend lists the target only
+discovery can tell: `aigw_alias_target_available`, a WARN line and an alert rule report a missing one
+([operations](operations.md#aliases)).
 
 ## Telemetry
 

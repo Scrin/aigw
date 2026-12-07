@@ -9,9 +9,9 @@ add detail to it ([tracing](tracing.md)).
 - **Every series starts at zero.** Series whose labels the config bounds (clients, backends, APIs and the fixed sets
   of outcomes and reasons below) exist from startup, so `rate()` and `increase()` see their first event, and a
   missing series means something is broken.
-- **Bounded labels.** Every label value is bounded by the config (clients, backends), by discovery (models), or by
-  the code (APIs, outcomes, reasons). `metrics.labels.client` and `metrics.labels.model` can leave the two largest
-  labels empty ([configuration](configuration.md#metrics)).
+- **Bounded labels.** Every label value is bounded by the config (clients, backends, aliases), by discovery
+  (models), or by the code (APIs, outcomes, reasons). `metrics.labels.client`, `metrics.labels.model` and
+  `metrics.labels.alias` can leave those labels empty ([configuration](configuration.md#metrics)).
 - **Names.** GenAI metrics follow OpenTelemetry's GenAI semantic conventions (v0.1.0) in their Prometheus form, HTTP
   metrics the HTTP conventions; aigw's own are `aigw_*`.
 - **Always on, and authenticated.** `/metrics` needs its own credential unless `metrics.auth: none`
@@ -21,24 +21,25 @@ add detail to it ([tracing](tracing.md)).
 
 Recorded for the call as the backend saw it. `gen_ai_request_model` is the backend's model name; with
 `aigw_backend` it identifies the prefixed model, and names forwarded without being in the backend's list share the
-value `other`. `aigw_api` is the inbound API and endpoint (`openai_chat_completions`, `openai_responses`,
+value `other`, except an alias's target, which the config bounds and which keeps its name. A call through an alias
+is recorded under its real model like a direct call, with `aigw_alias` added ([aliases](#aliases)). `aigw_api` is the inbound API and endpoint (`openai_chat_completions`, `openai_responses`,
 `openai_embeddings`); `gen_ai_provider_name` is the API used for the backend call (`openai`), unless the backend's
 `provider` overrides it. Durations and time to first chunk include failed attempts and retry waits.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
-| `gen_ai_client_inference_duration_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `error_type` | GenAI client inference operation duration, from the start of the logical call to its last byte, failed attempts and backoff included (semconv gen_ai.client.inference.duration). |
-| `gen_ai_client_inference_time_to_first_chunk_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Time from the start of a logical inference operation to the first content-bearing chunk of its streaming response (semconv gen_ai.client.inference.time_to_first_chunk). |
-| `gen_ai_client_inference_time_per_output_chunk_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Time per output chunk after the first, from the end of the previous chunk to the end of this one (semconv gen_ai.client.inference.time_per_output_chunk). |
-| `gen_ai_client_inference_usage_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens used, cached ones included (semconv gen_ai.client.inference.usage.input_tokens). |
-| `gen_ai_client_inference_usage_output_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Output tokens used, reasoning ones included (semconv gen_ai.client.inference.usage.output_tokens). |
-| `gen_ai_client_inference_usage_cache_read_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens served from a provider-managed cache (semconv gen_ai.client.inference.usage.cache_read.input_tokens). |
-| `gen_ai_client_inference_usage_cache_write_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens written to a provider-managed cache (semconv gen_ai.client.inference.usage.cache_write.input_tokens). |
-| `gen_ai_client_inference_usage_reasoning_output_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Output tokens used for reasoning (semconv gen_ai.client.inference.usage.reasoning.output_tokens). |
-| `gen_ai_client_inference_operation_input_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens per inference operation (semconv gen_ai.client.inference.operation.input_tokens). |
-| `gen_ai_client_inference_operation_output_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Output tokens per inference operation (semconv gen_ai.client.inference.operation.output_tokens). |
-| `gen_ai_client_embeddings_duration_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `error_type` | GenAI client embeddings operation duration (semconv gen_ai.client.embeddings.duration). |
-| `gen_ai_client_embeddings_operation_input_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api` | Input tokens per embeddings operation (semconv gen_ai.client.embeddings.operation.input_tokens). |
+| `gen_ai_client_inference_duration_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias`, `error_type` | GenAI client inference operation duration, from the start of the logical call to its last byte, failed attempts and backoff included (semconv gen_ai.client.inference.duration). |
+| `gen_ai_client_inference_time_to_first_chunk_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Time from the start of a logical inference operation to the first content-bearing chunk of its streaming response (semconv gen_ai.client.inference.time_to_first_chunk). |
+| `gen_ai_client_inference_time_per_output_chunk_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Time per output chunk after the first, from the end of the previous chunk to the end of this one (semconv gen_ai.client.inference.time_per_output_chunk). |
+| `gen_ai_client_inference_usage_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Input tokens used, cached ones included (semconv gen_ai.client.inference.usage.input_tokens). |
+| `gen_ai_client_inference_usage_output_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Output tokens used, reasoning ones included (semconv gen_ai.client.inference.usage.output_tokens). |
+| `gen_ai_client_inference_usage_cache_read_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Input tokens served from a provider-managed cache (semconv gen_ai.client.inference.usage.cache_read.input_tokens). |
+| `gen_ai_client_inference_usage_cache_write_input_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Input tokens written to a provider-managed cache (semconv gen_ai.client.inference.usage.cache_write.input_tokens). |
+| `gen_ai_client_inference_usage_reasoning_output_tokens_total` | counter | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Output tokens used for reasoning (semconv gen_ai.client.inference.usage.reasoning.output_tokens). |
+| `gen_ai_client_inference_operation_input_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Input tokens per inference operation (semconv gen_ai.client.inference.operation.input_tokens). |
+| `gen_ai_client_inference_operation_output_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Output tokens per inference operation (semconv gen_ai.client.inference.operation.output_tokens). |
+| `gen_ai_client_embeddings_duration_seconds` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias`, `error_type` | GenAI client embeddings operation duration (semconv gen_ai.client.embeddings.duration). |
+| `gen_ai_client_embeddings_operation_input_tokens` | histogram | `gen_ai_operation_name`, `gen_ai_provider_name`, `gen_ai_request_model`, `server_address`, `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias` | Input tokens per embeddings operation (semconv gen_ai.client.embeddings.operation.input_tokens). |
 
 Token usage comes from the backend's own report. Input counts include cached tokens and output counts include
 reasoning tokens, so the cache and reasoning counters are parts of them, not additions. A stream without a usage
@@ -92,9 +93,41 @@ hasn't succeeded), `unknown_model`, `unsupported_endpoint` (e.g. stored response
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
-| `aigw_requests_total` | counter | `aigw_client`, `aigw_backend`, `aigw_api`, `outcome` | Every routed request, by client, backend, API and outcome. |
-| `aigw_request_rejections_total` | counter | `aigw_client`, `aigw_api`, `reason` | Requests refused before reaching a backend, by client, API and reason. |
-| `aigw_inflight_requests` | gauge | `aigw_client`, `aigw_backend` | Routed requests being served, by client and backend. |
+| `aigw_requests_total` | counter | `aigw_client`, `aigw_backend`, `aigw_api`, `aigw_alias`, `outcome` | Every routed request, by client, backend, API, alias and outcome. |
+| `aigw_request_rejections_total` | counter | `aigw_client`, `aigw_api`, `aigw_alias`, `reason` | Requests refused before reaching a backend, by client, API, alias and reason. |
+| `aigw_inflight_requests` | gauge | `aigw_client`, `aigw_backend`, `aigw_alias` | Routed requests being served, by client, backend and alias. |
+
+## Aliases
+
+A call through an alias ([configuration](configuration.md#aliases)) is recorded exactly as a direct call to its
+target: every label keeps the value it would have, so `gen_ai_request_model` and `aigw_backend` name the real model,
+and every query that doesn't mention aliases counts aliased calls with their targets. The alias is added, never
+substituted:
+
+- **`aigw_alias`** is on every request-scoped metric that carries `aigw_client`: the GenAI metrics,
+  `aigw_requests_total`, `aigw_request_rejections_total` and `aigw_inflight_requests`. Its value is the alias's name,
+  or empty for a direct call, which Prometheus treats as absent: `{aigw_alias="chat"}` selects one alias,
+  `{aigw_alias!=""}` all aliased traffic, `{aigw_alias=""}` all direct traffic. Metrics keyed by backend or route
+  (upstream, streams, content, discovery, HTTP) don't get it: an aliased call lands in the same series there.
+- A query that doesn't aggregate now shows one series per alias beside the direct one; aggregate `aigw_alias` away
+  (`sum by (…)` without it) when you don't need it. Every panel and rule in `deploy/` already does.
+- Series start at zero for each alias's real combinations only: its target's backend, the clients that may use it,
+  and the refusals that can follow resolving it (`backend_not_allowed` for clients that may not use the backend;
+  `backend_unavailable`, `unknown_model`, `no_translator` and `bad_request` for those that may).
+- `metrics.labels.alias: false` leaves `aigw_alias` empty on those metrics. The metrics below keep the name either way.
+
+How many tokens did client `legacy-app` use with the model it really got, whatever name it sent?
+
+```promql
+sum by (aigw_backend, gen_ai_request_model) (rate(gen_ai_client_inference_usage_output_tokens_total{aigw_client="legacy-app"}[1h]))
+```
+
+Add `aigw_alias` to the `by` list to split out the share that came through each alias.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_alias_target_available` | gauge | `aigw_alias`, `aigw_backend` | 1 when a request naming the alias would route now: its target's backend is ready and lists the target, or forwards models it doesn't list; 0 otherwise. It follows the routing decision, not the backend's health (`aigw_backend_up` says that), and keeps the last good list while polls fail, as routing does. A static target is 1 from startup; a discovered one is 0 until its backend's first successful poll. |
+| `aigw_alias_info` | gauge | `aigw_alias`, `aigw_backend`, `gen_ai_request_model` | Where each alias points; always 1. For a dashboard's mapping table and for joins. |
 
 ## Upstream
 
@@ -196,6 +229,7 @@ or `trace_logging`.
 | `aigw_config_load_timestamp_seconds` | gauge |  | When the config was loaded, as a Unix time. |
 | `aigw_config_clients` | gauge |  | Clients configured. |
 | `aigw_config_backends` | gauge |  | Backends configured. |
+| `aigw_config_aliases` | gauge |  | Aliases configured. |
 | `aigw_config_relaxed_security` | gauge | `setting`, `aigw_backend` | 1 for each security relaxation in force, by setting (and backend, for insecure_skip_verify). |
 | `aigw_ready` | gauge |  | What /readyz answers: 1 ready, 0 not. |
 | `aigw_shutting_down` | gauge |  | 1 while aigw drains requests at shutdown. |

@@ -83,13 +83,12 @@ func (rq *request) inference() {
 		return
 	}
 	req.Raw = body
-	rq.model = req.Model
 	server := trace.SpanFromContext(rq.ctx())
-	server.SetAttributes(attribute.String("aigw.model", req.Model))
 	if rq.g.log.Enabled(rq.ctx(), logging.LevelTrace) {
 		rq.g.log.Log(rq.ctx(), logging.LevelTrace, "request body", "client", rq.client, "body", string(body))
 	}
 	route, reason := rq.g.router.Resolve(req.Model, rq.allowed())
+	rq.resolved(req.Model, route)
 	if reason != "" {
 		rq.reject(reason, routeError(reason, req.Model))
 		return
@@ -177,7 +176,7 @@ func (c *call) run() {
 		return
 	}
 	c.upBody = body
-	c.g.obs.RequestStarted(c.client, c.be.Name)
+	c.g.obs.RequestStarted(c.client, c.be.Name, c.alias)
 	if injected {
 		c.g.obs.StreamUsageInjected(c.be.Name)
 	}
@@ -205,13 +204,15 @@ func (c *call) startSpan() {
 	if c.be.Provider != "" {
 		provider = c.be.Provider
 	}
+	// A forwarded name a client made up shares the label "other"; an alias's target is bounded by the config, so it
+	// keeps its name.
 	model := c.route.Model
-	if c.route.Forwarded {
+	if c.route.Forwarded && c.route.Alias == "" {
 		model = "other"
 	}
 	c.labels = observe.GenAILabels{
 		Operation: string(c.ep.Operation), Provider: provider, Model: model, ServerAddress: host,
-		Client: c.client, Backend: c.be.Name, API: c.ep.Name,
+		Client: c.client, Backend: c.be.Name, API: c.ep.Name, Alias: c.route.Alias,
 	}
 	attrs := []attribute.KeyValue{
 		attribute.String("gen_ai.operation.name", string(c.ep.Operation)),
@@ -221,6 +222,9 @@ func (c *call) startSpan() {
 		attribute.String("server.address", host),
 		attribute.Int("server.port", port),
 		attribute.String("aigw.backend", c.be.Name),
+	}
+	if c.route.Alias != "" {
+		attrs = append(attrs, attribute.String("aigw.alias.name", c.route.Alias))
 	}
 	attrs = append(attrs, paramAttributes(c.upReq.Params)...)
 	attrs = append(attrs, c.out.SpanAttributes(c.upReq)...)
@@ -678,7 +682,7 @@ func (c *call) finish() {
 	} else {
 		c.g.obs.Inference(inf)
 	}
-	c.g.obs.RequestFinished(c.client, c.be.Name, c.ep.Name, c.outcome)
+	c.g.obs.RequestFinished(c.client, c.be.Name, c.ep.Name, c.outcome, c.alias)
 	var extra []any
 	extra = append(extra, "stream", c.req.Stream, "attempts", c.attempts)
 	if u := res.Usage; u != nil {

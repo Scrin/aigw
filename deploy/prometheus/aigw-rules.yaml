@@ -35,6 +35,14 @@ groups:
           summary: "Backend {{ $labels.aigw_backend }}'s model list is stale"
           description: "No discovery poll has succeeded for 15 minutes; models added or removed since aren't known."
 
+      - alert: AigwAliasTargetUnavailable
+        expr: aigw_alias_target_available == 0 and on (instance, aigw_backend) aigw_backend_ready == 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Alias {{ $labels.aigw_alias }}'s target isn't on {{ $labels.aigw_backend }}"
+          description: "The backend is ready but doesn't list the alias's target (see aigw_alias_info), so requests naming the alias get 404 (unknown_model). A mistyped target or a model removed from the backend; the WARN log line 'alias target missing' names it."
+
       - alert: AigwHighErrorRate
         expr: |
           sum by (instance, aigw_backend) (rate(aigw_requests_total{outcome!~"ok|cancelled"}[5m]))

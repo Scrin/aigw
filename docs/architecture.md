@@ -29,7 +29,7 @@ handles every request; API modules know the wire formats.
 | `internal/api/openai` | The OpenAI module. |
 | `internal/sse` | Server-sent events, shared by every streaming API. |
 | `internal/auth` | Credential checks; the API decides where credentials are, `auth` checks them. |
-| `internal/router` | Model ID → backend and backend model, with the client's restriction. |
+| `internal/router` | Model ID or alias → backend and backend model, with the client's restriction; the watch on aliases' targets. |
 | `internal/backend` | The outbound client per backend, secrets, discovery and the model registry. |
 | `internal/observe` | The observer interfaces the core reports through, and the fixed label value sets. |
 | `internal/metrics` | The Prometheus implementation of the observers. |
@@ -46,9 +46,11 @@ For `POST /v1/chat/completions`:
 2. The inbound side finds the credential (OpenAI: the `Authorization` header) and `auth` checks it.
 3. The inbound side parses the body into an `api.Request`: the model as the client named it, streaming, whether
    the client asked for usage, the parameters for the span, and the module's own representation, opaque to the core.
-4. The router splits the model on its first `/` (a default backend takes names without one) and checks, in order:
-   the backend exists and the client may use it (one 404 for both), its first discovery succeeded (else 503), and
-   it serves the model (else 404, unless it forwards unknown models).
+4. The router looks the model up among the aliases, else splits it on its first `/` (a default backend takes names
+   without one), and checks, in order: the backend exists and the client may use it (one 404 for both), its first
+   discovery succeeded (else 503), and it serves the model (else 404, unless it forwards unknown models). From here
+   on the request is recorded under the model it resolved to, with the alias beside it: aliases are resolved before
+   any API module is involved, so modules know nothing of them and every API gets them.
 5. The path: straight through when the backend speaks the client's API; else through a translator from the
    client's API to one the backend speaks; else a clear error.
 6. The outbound side prepares the upstream body: the backend's model name, and for OpenAI streams
@@ -109,4 +111,6 @@ Each backend's model list is polled on its interval, through the first API it sp
 filtered by its include and exclude patterns. The registry publishes each backend's state as an immutable snapshot,
 so requests read it without locks. A failed poll keeps the last good list routing and marks the backend down. A
 backend with a static model list is ready from the start. Readiness (`/readyz`, `aigw_ready`) follows
-`server.readiness`.
+`server.readiness`. After every poll, the router's alias watch re-evaluates the aliases on that backend: it sets
+`aigw_alias_target_available`, logs a target going missing or coming back, and tells the poll's span how many
+targets are missing.

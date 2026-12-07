@@ -98,6 +98,9 @@ type Metrics struct {
 	dropped       *prometheus.CounterVec
 	queue         *prometheus.GaugeVec
 
+	// Aliases.
+	aliasAvailable, aliasInfo *prometheus.GaugeVec
+
 	// Logs.
 	logLines *prometheus.CounterVec
 
@@ -107,6 +110,7 @@ type Metrics struct {
 	configLoaded   prometheus.Gauge
 	configClients  prometheus.Gauge
 	configBackends prometheus.Gauge
+	configAliases  prometheus.Gauge
 	relaxed        *prometheus.GaugeVec
 	ready          prometheus.Gauge
 	shuttingDown   prometheus.Gauge
@@ -115,7 +119,7 @@ type Metrics struct {
 
 // The GenAI metrics' labels.
 var (
-	genaiLabels    = []string{"gen_ai_operation_name", "gen_ai_provider_name", "gen_ai_request_model", "server_address", "aigw_client", "aigw_backend", "aigw_api"}
+	genaiLabels    = []string{"gen_ai_operation_name", "gen_ai_provider_name", "gen_ai_request_model", "server_address", "aigw_client", "aigw_backend", "aigw_api", "aigw_alias"}
 	genaiErrLabels = append(append([]string{}, genaiLabels...), "error_type")
 )
 
@@ -154,9 +158,9 @@ func New(cfg *config.Config) *Metrics {
 	m.pwWaiting = m.gauge1("aigw_password_checks_waiting", "Password checks queued behind the concurrency bound.")
 	m.pwWait = m.histogram1("aigw_password_check_wait_seconds", "Time password checks spent queued behind the concurrency bound.", pwBuckets)
 
-	m.requests = m.counter("aigw_requests_total", "Every routed request, by client, backend, API and outcome.", "aigw_client", "aigw_backend", "aigw_api", "outcome")
-	m.rejections = m.counter("aigw_request_rejections_total", "Requests refused before reaching a backend, by client, API and reason.", "aigw_client", "aigw_api", "reason")
-	m.inflight = m.gauge("aigw_inflight_requests", "Routed requests being served, by client and backend.", "aigw_client", "aigw_backend")
+	m.requests = m.counter("aigw_requests_total", "Every routed request, by client, backend, API, alias and outcome.", "aigw_client", "aigw_backend", "aigw_api", "aigw_alias", "outcome")
+	m.rejections = m.counter("aigw_request_rejections_total", "Requests refused before reaching a backend, by client, API, alias and reason.", "aigw_client", "aigw_api", "aigw_alias", "reason")
+	m.inflight = m.gauge("aigw_inflight_requests", "Routed requests being served, by client, backend and alias.", "aigw_client", "aigw_backend", "aigw_alias")
 
 	m.httpClientDuration = m.histogram("http_client_request_duration_seconds", "Every HTTP request to a backend, inference attempts and discovery polls (semconv http.client.request.duration).", m.durB, "aigw_backend", "server_address", "http_response_status_code", "error_type")
 	m.attempts = m.counter("aigw_upstream_attempts_total", "Every attempt at a backend call, by backend and outcome.", "aigw_backend", "outcome")
@@ -185,6 +189,9 @@ func New(cfg *config.Config) *Metrics {
 	m.backendUp = m.gauge("aigw_backend_up", "1 if a backend's last discovery poll succeeded.", "aigw_backend")
 	m.backendModels = m.gauge("aigw_backend_models", "Models in a backend's filtered list.", "aigw_backend")
 
+	m.aliasAvailable = m.gauge("aigw_alias_target_available", "1 when a request naming an alias would route now: its target's backend is ready and lists the target, or forwards models it doesn't list.", "aigw_alias", "aigw_backend")
+	m.aliasInfo = m.gauge("aigw_alias_info", "Where each alias points: its target's backend and model; always 1.", "aigw_alias", "aigw_backend", "gen_ai_request_model")
+
 	m.sampling = m.counter("aigw_trace_sampling_decisions_total", "Sampler decisions on spans that start or join a trace, by decision (record, drop) and parent (none, sampled, not_sampled).", "decision", "parent")
 	m.exports = m.counter("aigw_telemetry_exports_total", "OTLP export calls, by signal (traces, logs) and outcome (ok, error).", "signal", "outcome")
 	m.exportedItems = m.counter("aigw_telemetry_exported_items_total", "Spans and log records handed to the exporter, by signal.", "signal")
@@ -199,6 +206,7 @@ func New(cfg *config.Config) *Metrics {
 	m.configLoaded = m.gauge1("aigw_config_load_timestamp_seconds", "When the config was loaded, as a Unix time.")
 	m.configClients = m.gauge1("aigw_config_clients", "Clients configured.")
 	m.configBackends = m.gauge1("aigw_config_backends", "Backends configured.")
+	m.configAliases = m.gauge1("aigw_config_aliases", "Aliases configured.")
 	m.relaxed = m.gauge("aigw_config_relaxed_security", "1 for each security relaxation in force, by setting (and backend, for insecure_skip_verify).", "setting", "aigw_backend")
 	m.ready = m.gauge1("aigw_ready", "What /readyz answers: 1 ready, 0 not.")
 	m.shuttingDown = m.gauge1("aigw_shutting_down", "1 while aigw drains requests at shutdown.")
@@ -289,6 +297,14 @@ func (m *Metrics) Handler() http.Handler {
 // client returns a client's label value: its name, or "" when metrics.labels.client is off.
 func (m *Metrics) client(name string) string {
 	if !m.labels.Client {
+		return ""
+	}
+	return name
+}
+
+// alias returns an alias's label value on the request metrics: its name, or "" when metrics.labels.alias is off.
+func (m *Metrics) alias(name string) string {
+	if !m.labels.Alias {
 		return ""
 	}
 	return name

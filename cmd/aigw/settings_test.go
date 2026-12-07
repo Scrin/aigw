@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -225,5 +226,55 @@ logging: { format: text, request_line: false }
 	}
 	if !strings.Contains(out, "level=NOTICE msg=starting") {
 		t.Errorf("not the text format:\n%s", out)
+	}
+}
+
+func TestSettingAliasesAndAliasLabel(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	api, _, logs, stop := startServer(t, settingsConfig(fake, `metrics: { auth: none, labels: { alias: false } }
+aliases: [{ name: chat, target: fake/m1 }]
+`, ""))
+	defer func() { _ = stop() }()
+	base := "http://" + api
+	waitReady(t, base, "/readyz")
+	code, body := post(t, base+"/v1/chat/completions", `{"model":"chat","messages":[]}`)
+	if code != 200 || fake.Last().Body["model"] != "m1" || !strings.Contains(body, `"model":"chat"`) {
+		t.Fatalf("aliased chat: %d %s (backend got %v)", code, body, fake.Last().Body["model"])
+	}
+	_, _, list := get(t, base+"/v1/models", "Bearer aigw_client")
+	var models struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(list), &models); err != nil || len(models.Data) != 2 || models.Data[0].ID != "chat" {
+		t.Errorf("chat should be listed first: %s", list)
+	}
+	var m string
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		_, _, m = get(t, base+"/metrics", "")
+		if strings.Contains(m, `aigw_requests_total{aigw_alias="",aigw_api="openai_chat_completions",aigw_backend="fake",aigw_client="c",outcome="ok"} 1`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the request was never counted without its alias:\n%s", m)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if strings.Contains(m, `aigw_alias="chat",aigw_api=`) {
+		t.Error("with labels.alias off the request metrics carry no alias")
+	}
+	for _, want := range []string{
+		`aigw_alias_target_available{aigw_alias="chat",aigw_backend="fake"} 1`,
+		`aigw_alias_info{aigw_alias="chat",aigw_backend="fake",gen_ai_request_model="m1"} 1`,
+		`aigw_config_aliases 1`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+	if !strings.Contains(logs.String(), `"aliases":1`) || !strings.Contains(logs.String(), `"model":"fake/m1","alias":"chat"`) {
+		t.Errorf("the startup line counts aliases and the request line names the real model and the alias:\n%s", logs.String())
 	}
 }

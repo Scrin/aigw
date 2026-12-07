@@ -49,10 +49,11 @@ func TestResolve(t *testing.T) {
 		{"/x", nil, Route{}, ReasonBadModel},
 		{"ollama/", nil, Route{}, ReasonBadModel},
 		{"nope/m", nil, Route{}, ReasonUnknownBackend},
-		{"vllm/Qwen/Qwen3-8B", onlyOllama, Route{}, ReasonBackendNotAllowed},
-		{"cold/m", onlyOllama, Route{}, ReasonBackendNotAllowed}, // a refused backend never reveals its readiness
-		{"cold/m", nil, Route{}, ReasonBackendUnavailable},
-		{"ollama/other", nil, Route{}, ReasonUnknownModel},
+		// A refused route still names the backend and model it resolved to, for observability.
+		{"vllm/Qwen/Qwen3-8B", onlyOllama, Route{Backend: "vllm", Model: "Qwen/Qwen3-8B"}, ReasonBackendNotAllowed},
+		{"cold/m", onlyOllama, Route{Backend: "cold", Model: "m"}, ReasonBackendNotAllowed}, // a refused backend never reveals its readiness
+		{"cold/m", nil, Route{Backend: "cold", Model: "m"}, ReasonBackendUnavailable},
+		{"ollama/other", nil, Route{Backend: "ollama", Model: "other"}, ReasonUnknownModel},
 		{"static/m1", nil, Route{Backend: "static", Model: "m1"}, ""},
 		{"static/elsewhere", nil, Route{Backend: "static", Model: "elsewhere", Forwarded: true}, ""},
 	}
@@ -71,6 +72,62 @@ func TestDefaultBackend(t *testing.T) {
 	}
 	if got, reason := r.Resolve("vllm/Qwen/Qwen3-8B", nil); reason != "" || got.Backend != "vllm" {
 		t.Errorf("prefixed names still route by prefix: %+v %q", got, reason)
+	}
+}
+
+func TestRouteID(t *testing.T) {
+	r := &Router{States: states(t), Default: "ollama"}
+	for model, want := range map[string]string{
+		"ollama/gemma4:e2b":  "ollama/gemma4:e2b",
+		"gemma4:e2b":         "ollama/gemma4:e2b", // the default backend's prefix is recorded too
+		"vllm/Qwen/Qwen3-8B": "vllm/Qwen/Qwen3-8B",
+		"ollama/other":       "ollama/other", // refused, but resolved
+		"nope/m":             "",             // didn't resolve to a backend
+	} {
+		if got, _ := r.Resolve(model, nil); got.ID() != want {
+			t.Errorf("%s: ID %q, want %q", model, got.ID(), want)
+		}
+	}
+}
+
+func TestAliases(t *testing.T) {
+	r := &Router{States: states(t), Default: "ollama", Aliases: Targets([]config.Alias{
+		{Name: "chat", Target: "ollama/gemma4:e2b"},
+		{Name: "gemma4:e2b", Target: "vllm/Qwen/Qwen3-8B"}, // wins over the default backend's model of that name
+		{Name: "openai/gpt-4o", Target: "vllm/Qwen/Qwen3-8B"},
+		{Name: "missing", Target: "ollama/gone"},
+		{Name: "coldalias", Target: "cold/m"},
+		{Name: "fwd", Target: "static/elsewhere"},
+	})}
+	onlyOllama := func(b string) bool { return b == "ollama" }
+	cases := []struct {
+		model   string
+		allowed func(string) bool
+		want    Route
+		reason  string
+	}{
+		{"chat", nil, Route{Backend: "ollama", Model: "gemma4:e2b", Alias: "chat"}, ""},
+		{"gemma4:e2b", nil, Route{Backend: "vllm", Model: "Qwen/Qwen3-8B", Alias: "gemma4:e2b"}, ""},
+		{"openai/gpt-4o", nil, Route{Backend: "vllm", Model: "Qwen/Qwen3-8B", Alias: "openai/gpt-4o"}, ""},
+		{"ollama/gemma4:e2b", nil, Route{Backend: "ollama", Model: "gemma4:e2b"}, ""}, // the target by its own name
+		// The client's restriction applies to the target's backend, in the same order as for a direct name.
+		{"openai/gpt-4o", onlyOllama, Route{Backend: "vllm", Model: "Qwen/Qwen3-8B", Alias: "openai/gpt-4o"}, ReasonBackendNotAllowed},
+		{"coldalias", onlyOllama, Route{Backend: "cold", Model: "m", Alias: "coldalias"}, ReasonBackendNotAllowed},
+		{"coldalias", nil, Route{Backend: "cold", Model: "m", Alias: "coldalias"}, ReasonBackendUnavailable},
+		{"missing", nil, Route{Backend: "ollama", Model: "gone", Alias: "missing"}, ReasonUnknownModel},
+		{"fwd", nil, Route{Backend: "static", Model: "elsewhere", Forwarded: true, Alias: "fwd"}, ""},
+		{"Chat", nil, Route{Backend: "ollama", Model: "Chat"}, ReasonUnknownModel}, // case-sensitive, like model IDs
+	}
+	for _, c := range cases {
+		got, reason := r.Resolve(c.model, c.allowed)
+		if got != c.want || reason != c.reason {
+			t.Errorf("%s: %+v %q, want %+v %q", c.model, got, reason, c.want, c.reason)
+		}
+	}
+	for alias, want := range map[string]bool{"chat": true, "missing": false, "coldalias": false, "fwd": true} {
+		if got := r.Available(r.Aliases[alias]); got != want {
+			t.Errorf("Available(%s) = %v, want %v", alias, got, want)
+		}
 	}
 }
 
