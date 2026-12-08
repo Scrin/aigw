@@ -96,6 +96,7 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 		eff("discovery.interval", s.DiscoveryInterval.String(), b.Discovery.Interval != nil, "discovery.interval")
 		eff("discovery.timeout", s.Timeout.String(), b.Discovery.Timeout != nil, "discovery.timeout")
 		eff("inject_stream_usage", strconv.FormatBool(s.InjectStreamUsage), b.InjectStreamUsage != nil, "inject_stream_usage")
+		eff("max_response_body", ByteSize(s.MaxResponseBody).String(), b.MaxResponseBody != nil, "max_response_body")
 		eff("pool.max_idle_conns", strconv.Itoa(s.MaxIdleConns), b.Pool.MaxIdleConns != nil, "pool.max_idle_conns")
 		eff("pool.max_conns", strconv.Itoa(s.MaxConns), b.Pool.MaxConns != nil, "pool.max_conns")
 		eff("pool.idle_conn_timeout", s.IdleConnTimeout.String(), b.Pool.IdleConnTimeout != nil, "pool.idle_conn_timeout")

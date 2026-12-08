@@ -145,6 +145,7 @@ backends:
     retries: { max: 0 }
   - name: flaky
     apis: { openai: { base_url: %q } }
+    max_response_body: 2KiB
   - name: down
     apis: { openai: { base_url: "http://%s/v1" } }
     discovery: { enabled: false, models: [m1] }
@@ -342,12 +343,18 @@ func (x *exercise) attempts() {
 		{"400", []testutil.Step{{Status: 400}}, 400},
 		{"501", []testutil.Step{{Status: 501}}, 501},
 		{"dropped then ok", []testutil.Step{{Drop: true}}, 200},
+		{"a 101 answer", []testutil.Step{{Switch: true}}, 502},
+		{"a stream to a request that isn't one", []testutil.Step{{Stream: true}}, 502},
 	} {
 		x.main.Script(s.steps...)
 		c, _ := x.chat(agent, "main/m1", "")
 		x.expect(s.what, c, s.status)
 	}
-	c, _ := x.chat(agent, "down/m1", "")
+	x.flaky.SetWords(strings.Repeat("x", 4096))
+	c, _ := x.chat(agent, "flaky/f1", "")
+	x.expect("a response over max_response_body", c, 502)
+	x.flaky.SetWords("Hel", "lo", "!")
+	c, _ = x.chat(agent, "down/m1", "")
 	x.expect("connect error", c, 502)
 	x.main.Script(testutil.Step{BreakAfter: 2})
 	c, _ = x.chat(agent, "main/m1", `,"stream":true`)

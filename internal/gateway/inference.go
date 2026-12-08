@@ -293,6 +293,8 @@ type attempt struct {
 	err       error
 	span      trace.Span
 	cancel    context.CancelCauseFunc
+	// answered is set once the backend answered 2xx: a failure after that isn't retried.
+	answered bool
 }
 
 // exchange calls the backend, retrying what may be retried, and answers the client.
@@ -357,23 +359,42 @@ func (c *call) try(parent context.Context, n int) *attempt {
 	}
 	a.resp, a.status = resp, resp.StatusCode
 	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
+	// failed ends an attempt that got an answer aigw can't pass on: no status to relay, the call fails as one that got
+	// none.
+	failed := func(outcome string, err error) *attempt {
+		a.outcome, a.err, a.status, a.body = outcome, err, 0, nil
+		c.g.obs.HTTPClientRequest(c.be.Name, host, resp.StatusCode, outcome, time.Since(start))
+		span.SetAttributes(attribute.String("error.type", outcome))
+		span.SetStatus(codes.Error, err.Error())
+		return a
+	}
+	isEventStream := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
 	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300 && c.isStream(resp):
+	case resp.StatusCode < 200:
+		// A 1xx final answer, 101 Switching Protocols say, hands over the raw connection, which no timeout covers:
+		// close it unread.
+		_ = resp.Body.Close()
+		return failed("bad_response", fmt.Errorf("the backend answered %s", resp.Status))
+	case resp.StatusCode < 300 && c.isStream(resp):
 		a.outcome = "ok"
 		c.g.obs.HTTPClientRequest(c.be.Name, host, resp.StatusCode, "", time.Since(start))
 		return a // the body is relayed, and the span ended, when the stream ends
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		a.body, err = readWhole(ctx, resp.Body)
+	case resp.StatusCode < 300 && isEventStream:
+		// A stream for a request that isn't one: aigw would buffer it whole and could observe none of it.
 		_ = resp.Body.Close()
-		if err != nil {
-			// A body cut short is no answer: the call goes on as one that got none, retried when that's safe, rather
-			// than passing a truncated body on with the backend's 200.
-			a.outcome, a.err = c.errorOutcome(ctx, err), err
-			a.status, a.body = 0, nil
-			c.g.obs.HTTPClientRequest(c.be.Name, host, resp.StatusCode, a.outcome, time.Since(start))
-			span.SetAttributes(attribute.String("error.type", a.outcome))
-			span.SetStatus(codes.Error, err.Error())
-			return a
+		return failed("bad_response", errors.New("the backend answered with a stream to a request that isn't streamed"))
+	case resp.StatusCode < 300:
+		// The backend has answered, and has usually done (and billed) the work: whatever goes wrong now, the attempt
+		// isn't retried.
+		a.answered = true
+		a.body, err = readWhole(ctx, resp.Body, c.be.Settings.MaxResponseBody)
+		_ = resp.Body.Close()
+		switch {
+		case errors.Is(err, errTooLarge):
+			return failed("response_too_large", err)
+		case err != nil:
+			// A body cut short is no answer, rather than a truncated body passed on with the backend's 200.
+			return failed(c.errorOutcome(ctx, err), err)
 		}
 		a.outcome = "ok"
 		c.g.obs.HTTPClientRequest(c.be.Name, host, resp.StatusCode, "", time.Since(start))
@@ -393,13 +414,19 @@ func (c *call) try(parent context.Context, n int) *attempt {
 	return a
 }
 
-// readWhole reads a response body that isn't streamed. net/http's transport can report a read its context cut short
-// as a clean end of the body, so a body counts as whole only while the attempt's context is live; once it's done, its
-// cause is the error.
-func readWhole(ctx context.Context, r io.Reader) ([]byte, error) {
-	b, err := io.ReadAll(r)
-	if err == nil && ctx.Err() != nil {
+// errTooLarge is a response body over the backend's max_response_body.
+var errTooLarge = errors.New("the backend's response is larger than max_response_body")
+
+// readWhole reads a response body that isn't streamed, up to limit bytes (after any decompression), failing with
+// errTooLarge past it. net/http's transport can report a read its context cut short as a clean end of the body, so a
+// body counts as whole only while the attempt's context is live; once it's done, its cause is the error.
+func readWhole(ctx context.Context, r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	switch {
+	case err == nil && ctx.Err() != nil:
 		err = context.Cause(ctx)
+	case err == nil && int64(len(b)) > limit:
+		err = errTooLarge
 	}
 	return b, err
 }
@@ -441,6 +468,9 @@ func statusOutcome(status int) string {
 
 // retryReason is why a failed attempt may be retried, or "" when it may not.
 func retryReason(a *attempt, onStatus []int) string {
+	if a.answered {
+		return ""
+	}
 	switch a.outcome {
 	case "connect_error":
 		return "connect"
@@ -533,13 +563,22 @@ func (c *call) failAttempt(ctx context.Context, a *attempt) {
 		c.outcome, c.errType, c.status = "cancelled", "cancelled", 499
 	case errors.Is(cause, errRequestTimeout) || a.outcome == "timeout":
 		c.fail(api.Errorf(api.ErrTimeout, "timeout", fmt.Sprintf("the backend didn't finish within %s", c.be.Settings.RequestTimeout)), "timeout", "timeout")
+	case a.outcome == "response_too_large":
+		c.fail(api.Errorf(api.ErrBadGateway, "response_too_large", fmt.Sprintf("the backend's response is larger than %s (max_response_body)",
+			config.ByteSize(c.be.Settings.MaxResponseBody))), "backend_error", a.outcome)
+	case a.outcome == "bad_response":
+		c.fail(api.Errorf(api.ErrBadGateway, "bad_backend_response", fmt.Sprintf("the backend's answer can't be passed on: %v", a.err)), "backend_error", a.outcome)
 	default:
 		outcome := "upstream_unreachable"
 		if c.attempts > 1 && c.retriedOn != "" {
 			outcome = "retries_exhausted"
 			c.g.obs.UpstreamRetriesExhausted(c.be.Name)
 		}
-		c.fail(api.Errorf(api.ErrBadGateway, "backend_unreachable", fmt.Sprintf("the backend couldn't be reached (%s)", a.outcome)), outcome, a.outcome)
+		msg := fmt.Sprintf("the backend couldn't be reached (%s)", a.outcome)
+		if a.answered {
+			msg = fmt.Sprintf("the backend's answer broke off (%s)", a.outcome)
+		}
+		c.fail(api.Errorf(api.ErrBadGateway, "backend_unreachable", msg), outcome, a.outcome)
 	}
 	a.end()
 }

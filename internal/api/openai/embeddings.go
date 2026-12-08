@@ -36,7 +36,7 @@ func (o *embeddingsObserver) Body(b []byte) {
 	}
 	o.obs.ResponseModel = r.Model
 	if r.Usage != nil {
-		o.obs.Usage = &api.Usage{Input: r.Usage.PromptTokens}
+		o.obs.Usage = sane(&api.Usage{Input: r.Usage.PromptTokens})
 		o.obs.ProviderCost = r.Usage.provider()
 	}
 }

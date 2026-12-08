@@ -362,3 +362,16 @@ backends:
 		t.Error("costs.enabled: false records no cost decisions")
 	}
 }
+
+func TestSettingMaxResponseBody(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	fake.SetWords(strings.Repeat("x", 4096))
+	api, _, _, stop := startServer(t, settingsConfig(fake, "max_response_body: 1KiB\n", ""))
+	defer func() { _ = stop() }()
+	base := "http://" + api
+	waitReady(t, base, "/readyz")
+	if code, body := post(t, base+"/v1/chat/completions", `{"model":"fake/m1","messages":[]}`); code != 502 || !strings.Contains(body, "response_too_large") {
+		t.Errorf("a response over max_response_body: %d %s", code, body)
+	}
+}

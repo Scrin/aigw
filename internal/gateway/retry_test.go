@@ -195,36 +195,99 @@ func TestClientGoneCancelsTheBackend(t *testing.T) {
 }
 
 func TestBodyCutShortIsNoAnswer(t *testing.T) {
-	// Retried, like a connection lost before the answer: nothing reached the client yet.
+	// Not retried: the backend answered, and has usually done (and billed) the work. The client gets aigw's 502, never
+	// the truncated body with the backend's 200.
 	h, fake := oneBackend(t, harnessOptions{})
 	fake.Script(testutil.Step{CutBody: true})
+	resp := h.post("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, "alpha/m1", ""))
+	if body := readBody(t, resp); resp.StatusCode != 502 || !strings.Contains(body, "broke off") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	waitFor(t, "upstream_unreachable", outcome(h, "upstream_unreachable"))
+	if v := h.metric("aigw_upstream_attempts_total", map[string]string{"outcome": "connection_lost"}); v != 1 {
+		t.Errorf("one cut attempt, not retried: %v", v)
+	}
+	if len(fake.Received()) != 1 {
+		t.Errorf("the backend was called %d times", len(fake.Received()))
+	}
+}
+
+func TestBackendAnswersAigwCantPassOn(t *testing.T) {
+	cases := []struct {
+		name, outcome, code string
+		extra               string
+		step                testutil.Step
+		words               []string
+	}{
+		{name: "101 Switching Protocols", outcome: "bad_response", code: "bad_backend_response", step: testutil.Step{Switch: true}},
+		{name: "a stream to a request that isn't one", outcome: "bad_response", code: "bad_backend_response", step: testutil.Step{Stream: true}},
+		{name: "a body over max_response_body", outcome: "response_too_large", code: "response_too_large", extra: "    max_response_body: 1KiB\n", words: []string{strings.Repeat("x", 4096)}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fake := testutil.NewFake("m1")
+			t.Cleanup(fake.Close)
+			if c.words != nil {
+				fake.Words = c.words
+			}
+			h := newHarness(t, harnessOptions{backendExtra: "    timeouts: { request: 2s }\n" + c.extra}, map[string]*testutil.Fake{"alpha": fake})
+			fake.Script(c.step)
+			start := time.Now()
+			resp := h.post("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, "alpha/m1", ""))
+			body := readBody(t, resp)
+			if resp.StatusCode != 502 || !strings.Contains(body, c.code) || time.Since(start) > time.Second {
+				t.Errorf("%d after %v: %s", resp.StatusCode, time.Since(start), body)
+			}
+			waitFor(t, "backend_error", outcome(h, "backend_error"))
+			if v := h.metric("aigw_upstream_attempts_total", map[string]string{"outcome": c.outcome}); v != 1 {
+				t.Errorf("%s attempts: %v (not retried)", c.outcome, v)
+			}
+		})
+	}
+}
+
+func TestNegativeTokenCounts(t *testing.T) {
+	// A broken usage report is no usage: the call is answered and recorded, rather than lost to a panic.
+	h, fake := oneBackend(t, harnessOptions{})
+	fake.Script(testutil.Step{Usage: `{"prompt_tokens":-5,"completion_tokens":2}`})
 	resp := h.post("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, "alpha/m1", ""))
 	if body := readBody(t, resp); resp.StatusCode != 200 || !strings.Contains(body, `"choices"`) {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
 	waitFor(t, "ok", outcome(h, "ok"))
-	if v := h.metric("aigw_upstream_attempts_total", map[string]string{"outcome": "connection_lost"}); v != 1 {
-		t.Errorf("the cut attempt: %v", v)
+	if v := h.metric("aigw_inflight_requests", nil); v != 0 {
+		t.Errorf("in flight %v", v)
 	}
-
-	// Without retries, the client gets aigw's 502, never the truncated body with the backend's 200.
-	h, fake = oneBackend(t, harnessOptions{backendExtra: "    retries: { max: 0 }\n"})
-	fake.Script(testutil.Step{CutBody: true})
-	resp = h.post("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, "alpha/m1", ""))
-	if body := readBody(t, resp); resp.StatusCode != 502 || !strings.Contains(body, "backend_unreachable") {
-		t.Errorf("%d %s", resp.StatusCode, body)
+	if v := h.metric("gen_ai_client_inference_usage_input_tokens_total", nil); v > 0 {
+		t.Errorf("a negative count reached the counters: %v", v)
 	}
-	waitFor(t, "upstream_unreachable", outcome(h, "upstream_unreachable"))
 }
 
 func TestReadWholeAfterCancel(t *testing.T) {
 	// A clean end of the body while the attempt's context is live is a whole body; after it's done, its cause.
-	if b, err := readWhole(context.Background(), strings.NewReader("{}")); err != nil || string(b) != "{}" {
+	if b, err := readWhole(context.Background(), strings.NewReader("{}"), 2); err != nil || string(b) != "{}" {
 		t.Errorf("live: %q %v", b, err)
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(api.ErrShutdown)
-	if _, err := readWhole(ctx, strings.NewReader("{")); !errors.Is(err, api.ErrShutdown) {
+	if _, err := readWhole(ctx, strings.NewReader("{"), 2); !errors.Is(err, api.ErrShutdown) {
 		t.Errorf("cancelled: %v", err)
+	}
+	if _, err := readWhole(context.Background(), strings.NewReader("{}!"), 2); !errors.Is(err, errTooLarge) {
+		t.Errorf("over the limit: %v", err)
+	}
+}
+
+func TestDiscoveryOf101(t *testing.T) {
+	// A model list answered 101 is a failed poll at once, not one that waits out the discovery timeout.
+	h, fake := oneBackend(t, harnessOptions{backendExtra: "    discovery: { timeout: 5s }\n"})
+	fake.SwitchModels(true)
+	start := time.Now()
+	h.discover()
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("the poll took %v", d)
+	}
+	if v := h.metric("aigw_discovery_polls_total", map[string]string{"outcome": "bad_status"}); v != 1 {
+		t.Errorf("bad_status polls: %v", v)
 	}
 }

@@ -61,7 +61,7 @@ func (u *responsesUsage) usage() *api.Usage {
 	if d := u.OutputTokensDetails; d != nil {
 		out.Reasoning = d.ReasoningTokens
 	}
-	return out
+	return sane(out)
 }
 
 type responseItem struct {

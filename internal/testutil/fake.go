@@ -32,6 +32,10 @@ type Step struct {
 	Drop bool
 	// CutBody answers 200 with the headers and part of the body, then closes the connection: a response cut short.
 	CutBody bool
+	// Switch answers 101 Switching Protocols and then holds the connection, silent, until the other side closes it.
+	Switch bool
+	// Stream answers a chat completion with a stream, whether the request asked for one or not.
+	Stream bool
 	// Stall waits before answering.
 	Stall time.Duration
 	// StallAfter, for a stream, waits StallFor after this many chunks.
@@ -68,6 +72,22 @@ type Fake struct {
 	Words []string
 	// modelFields are extra fields for every entry of the model list (SetModelFields).
 	modelFields string
+	// modelsSwitch answers the model list with 101 Switching Protocols (SwitchModels).
+	modelsSwitch bool
+}
+
+// SetWords sets the content a successful completion streams, one chunk each, while the fake is serving.
+func (f *Fake) SetWords(words ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Words = words
+}
+
+// SwitchModels makes the model list answer 101 Switching Protocols and hold the connection.
+func (f *Fake) SwitchModels(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modelsSwitch = on
 }
 
 // SetModelFields adds fields to every entry of the model list, as raw JSON members, e.g. a pricing object.
@@ -166,6 +186,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		drop(w)
 		return
 	}
+	if step.Switch {
+		switchProtocols(w)
+		return
+	}
 	if step.CutBody {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Length", "1000")
@@ -190,7 +214,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	model, _ := body["model"].(string)
 	switch r.URL.Path {
 	case "/v1/chat/completions":
-		if stream, _ := body["stream"].(bool); stream {
+		if stream, _ := body["stream"].(bool); stream || step.Stream {
 			f.streamChat(w, r, model, body, step, words)
 			return
 		}
@@ -221,7 +245,12 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 func (f *Fake) serveModels(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	models, status, body, stall, extra := f.models, f.modelsStatus, f.modelsBody, f.modelsStall, f.modelFields
+	switching := f.modelsSwitch
 	f.mu.Unlock()
+	if switching {
+		switchProtocols(w)
+		return
+	}
 	if stall > 0 {
 		select {
 		case <-time.After(stall):
@@ -260,6 +289,21 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 // drop closes the connection under the response without answering.
+// switchProtocols answers 101 on the raw connection and holds it until the other side closes it.
+func switchProtocols(w http.ResponseWriter) {
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		return
+	}
+	conn, _, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: fake\r\n\r\n")
+	_, _ = io.Copy(io.Discard, conn)
+}
+
 func drop(w http.ResponseWriter) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {

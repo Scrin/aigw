@@ -132,6 +132,7 @@ Metrics can't be switched off: they are the complete record of what aigw does ([
 | `backends[].headers.set` | none | Fixed headers added to every request to this backend: `Name: { value_file: … }` or `{ value_env: … }`, never inline. |
 | `backends[].capture_content` | inherit | Content capture for calls to this backend, unless the client's own setting says otherwise. |
 | `backends[].inject_stream_usage` | `inject_stream_usage` | Ask the backend for usage in streams (`stream_options.include_usage`). Turn off for a backend that rejects it; its streams then have no token counts. |
+| `backends[].max_response_body` | `max_response_body` | This backend's bound on a response that isn't streamed. |
 | `backends[].pool.max_idle_conns` | `pool.max_idle_conns` | |
 | `backends[].pool.max_conns` | `pool.max_conns` | |
 | `backends[].pool.idle_conn_timeout` | `pool.idle_conn_timeout` | |
@@ -155,9 +156,11 @@ Metrics can't be switched off: they are the complete record of what aigw does ([
 | `pool.max_conns` | `0` (no limit) | Connections per backend at most. |
 | `pool.idle_conn_timeout` | `90s` | How long an idle connection is kept. |
 | `inject_stream_usage` | `true` | |
+| `max_response_body` | `128MiB` | The largest response that isn't streamed aigw reads from a backend, counted after decompression; a larger one fails the call with a 502 (`response_too_large`). Such a response is read whole before it's passed on, so without a bound one answer could exhaust memory. 128 MiB holds an embeddings batch of 2048 inputs at 3072 dimensions written as JSON numbers, twice over. Streams are relayed event by event and bounded per event instead. |
 
-A call is retried only while nothing has reached the client: a stream is never retried once its first event is
-relayed. A retry after the backend received the request can make it generate twice, and can leave an orphaned stored
+A call is retried only while nothing has reached the client, and never once the backend has answered with a 2xx: a
+stream isn't retried once its first event is relayed, and a response cut short after its status isn't retried at all,
+since the backend has usually done (and billed) the work by then. A retry after the backend received the request can make it generate twice, and can leave an orphaned stored
 response for `POST /v1/responses` with `store: true`.
 
 ### TLS

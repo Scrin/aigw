@@ -24,6 +24,7 @@ type BackendSettings struct {
 	ForwardUnknown             bool
 	ForwardToBackend, ToClient []string
 	InjectStreamUsage          bool
+	MaxResponseBody            int64
 	MaxIdleConns, MaxConns     int
 	IdleConnTimeout            time.Duration
 	CaptureContent             CaptureMode // "" inherits the global mode
@@ -65,6 +66,7 @@ func (c *Config) Settings(b *Backend) BackendSettings {
 		ForwardToBackend:  mergeHeaders(c.Headers.ForwardToBackend, b.Headers.ForwardToBackend),
 		ToClient:          mergeHeaders(c.Headers.ForwardToClient, b.Headers.ForwardToClient),
 		InjectStreamUsage: c.InjectStreamUsage,
+		MaxResponseBody:   int64(c.MaxResponseBody),
 		MaxIdleConns:      pickInt(b.Pool.MaxIdleConns, c.Pool.MaxIdleConns),
 		MaxConns:          pickInt(b.Pool.MaxConns, c.Pool.MaxConns),
 		IdleConnTimeout:   pick(b.Pool.IdleConnTimeout, c.Pool.IdleConnTimeout),
@@ -82,6 +84,9 @@ func (c *Config) Settings(b *Backend) BackendSettings {
 	}
 	if b.InjectStreamUsage != nil {
 		s.InjectStreamUsage = *b.InjectStreamUsage
+	}
+	if b.MaxResponseBody != nil {
+		s.MaxResponseBody = int64(*b.MaxResponseBody)
 	}
 	if b.CaptureContent != "" {
 		s.CaptureContent, _ = ParseCaptureMode(b.CaptureContent)

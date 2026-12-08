@@ -177,7 +177,16 @@ func (u *chatUsage) usage() *api.Usage {
 	if d := u.CompletionTokensDetails; d != nil {
 		out.Reasoning = d.ReasoningTokens
 	}
-	return out
+	return sane(out)
+}
+
+// sane returns usage that a backend could have reported, or nil: a negative count means the report is broken, and
+// counters can't go down.
+func sane(u *api.Usage) *api.Usage {
+	if u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0 || u.Reasoning < 0 {
+		return nil
+	}
+	return u
 }
 
 type toolCall struct {

@@ -178,18 +178,19 @@ func (d *Discoverer) fetch(ctx context.Context, b *Backend) ([]api.ModelInfo, st
 		return nil, outcome, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelList))
 	errType := ""
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
 		errType = fmt.Sprint(resp.StatusCode)
 	}
 	d.Observer.HTTPClientRequest(b.Name, host, resp.StatusCode, errType, time.Since(start))
 	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
+	// The status is checked before the body is read: a 1xx answer's body is the raw connection, which no timeout covers.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		span.SetAttributes(attribute.String("error.type", errType))
 		span.SetStatus(codes.Error, resp.Status)
 		return nil, "bad_status", fmt.Errorf("%s answered %s", target, resp.Status)
 	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxModelList))
 	if err != nil {
 		if ErrorClass(ctx, err) == "timeout" {
 			return nil, "timeout", err

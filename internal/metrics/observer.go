@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/Scrin/aigw/internal/config"
@@ -271,6 +272,15 @@ func (m *Metrics) genaiValues(l observe.GenAILabels) []string {
 	return []string{l.Operation, l.Provider, m.model(l.Model), l.ServerAddress, m.client(l.Client), l.Backend, l.API, m.alias(l.Alias)}
 }
 
+// counts adds a token count, never a negative one, which would make the counter panic.
+func counts(c *prometheus.CounterVec, v []string, n int64) {
+	if n > 0 {
+		c.WithLabelValues(v...).Add(float64(n))
+	} else {
+		c.WithLabelValues(v...)
+	}
+}
+
 func (m *Metrics) Inference(i observe.Inference) {
 	v := m.genaiValues(i.Labels)
 	m.inferenceDuration.WithLabelValues(append(v, i.ErrorType)...).Observe(i.Duration.Seconds())
@@ -278,11 +288,11 @@ func (m *Metrics) Inference(i observe.Inference) {
 		m.ttfc.WithLabelValues(v...).Observe(i.TimeToFirstChunk.Seconds())
 	}
 	if u := i.Usage; u != nil {
-		m.usageIn.WithLabelValues(v...).Add(float64(u.Input))
-		m.usageOut.WithLabelValues(v...).Add(float64(u.Output))
-		m.usageCacheRead.WithLabelValues(v...).Add(float64(u.CacheRead))
-		m.usageCacheWrite.WithLabelValues(v...).Add(float64(u.CacheWrite))
-		m.usageReasoning.WithLabelValues(v...).Add(float64(u.Reasoning))
+		counts(m.usageIn, v, u.Input)
+		counts(m.usageOut, v, u.Output)
+		counts(m.usageCacheRead, v, u.CacheRead)
+		counts(m.usageCacheWrite, v, u.CacheWrite)
+		counts(m.usageReasoning, v, u.Reasoning)
 		m.opInTokens.WithLabelValues(v...).Observe(float64(u.Input))
 		m.opOutTokens.WithLabelValues(v...).Observe(float64(u.Output))
 	}

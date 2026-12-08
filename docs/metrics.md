@@ -169,7 +169,8 @@ metrics, because their model label comes from discovery.
 
 Every request to a backend: inference attempts and discovery polls. Attempt `outcome` is `ok`, `connect_error`,
 `connection_lost`, `timeout`, `status_429`, `status_4xx`, `status_500`, `status_502`, `status_503`, `status_504`,
-`status_5xx` or `cancelled`. Retry `reason` is `connect`, `connection_lost`, `status_429`, `status_502`,
+`status_5xx`, `cancelled`, `response_too_large` (a response that isn't streamed, over `max_response_body`) or
+`bad_response` (an answer aigw can't pass on: a 1xx status, or a stream to a request that isn't streamed). Retry `reason` is `connect`, `connection_lost`, `status_429`, `status_502`,
 `status_503`, `status_504`, or `status_other` for a status added to `retries.on_status`. Connection `phase` is `dns`, `connect` or `tls`; `reused` is `true` or `false`.
 
 | Metric | Type | Labels | Records |

@@ -57,6 +57,9 @@ func (c *Config) Validate() error {
 	validatePositive(&e, "discovery.interval", c.Discovery.Interval, true)
 	validatePositive(&e, "discovery.timeout", c.Discovery.Timeout, true)
 	validatePool(&e, "pool", c.Pool, true)
+	if c.MaxResponseBody <= 0 {
+		e.add("max_response_body", "must be more than 0")
+	}
 	if c.Routing.DefaultBackend != "" && c.backend(c.Routing.DefaultBackend) == nil {
 		e.add("routing.default_backend", "no backend is named %q", c.Routing.DefaultBackend)
 	}
@@ -442,6 +445,9 @@ func (c *Config) validateBackends(e *errs) {
 		}
 		validateCaptureMode(e, key+".capture_content", b.CaptureContent)
 		validatePool(e, key+".pool", b.Pool, false)
+		if b.MaxResponseBody != nil && *b.MaxResponseBody <= 0 {
+			e.add(key+".max_response_body", "must be more than 0")
+		}
 		if b.ProxyURL != "" {
 			validateURL(e, key+".proxy_url", b.ProxyURL, "http", "https", "socks5")
 		}

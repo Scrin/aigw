@@ -30,6 +30,7 @@ type Config struct {
 	Discovery         DiscoveryDefault `yaml:"discovery"`
 	Pool              Pool             `yaml:"pool"`
 	InjectStreamUsage bool             `yaml:"inject_stream_usage"`
+	MaxResponseBody   ByteSize         `yaml:"max_response_body"`
 	Routing           Routing          `yaml:"routing"`
 	Streaming         Streaming        `yaml:"streaming"`
 	Clients           []Client         `yaml:"clients"`
@@ -257,6 +258,7 @@ type Backend struct {
 	Headers           BackendHeaders   `yaml:"headers"`
 	CaptureContent    string           `yaml:"capture_content"`
 	InjectStreamUsage *bool            `yaml:"inject_stream_usage"`
+	MaxResponseBody   *ByteSize        `yaml:"max_response_body"`
 	Pool              Pool             `yaml:"pool"`
 	ProxyURL          string           `yaml:"proxy_url"`
 	Provider          string           `yaml:"provider"`
@@ -469,8 +471,11 @@ func Default() *Config {
 		Discovery:         DiscoveryDefault{Interval: Dur(60 * time.Second), Timeout: Dur(10 * time.Second)},
 		Pool:              Pool{MaxIdleConns: ptr(32), MaxConns: ptr(0), IdleConnTimeout: Dur(90 * time.Second)},
 		InjectStreamUsage: true,
-		Routing:           Routing{RewriteResponseModel: true, RewriteOwnedBy: true},
-		Streaming:         Streaming{ForwardUsage: ForwardUsageWhenRequested},
+		// A response that isn't streamed is read whole before it's passed on, so it needs a bound. 128 MiB holds an
+		// embeddings batch of 2048 inputs at 3072 dimensions written as JSON numbers (about 60 MiB), twice over.
+		MaxResponseBody: 128 << 20,
+		Routing:         Routing{RewriteResponseModel: true, RewriteOwnedBy: true},
+		Streaming:       Streaming{ForwardUsage: ForwardUsageWhenRequested},
 		Metrics: Metrics{
 			Path:   "/metrics",
 			Labels: MetricLabels{Client: true, Model: true, Alias: true},
