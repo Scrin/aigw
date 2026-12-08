@@ -231,7 +231,7 @@ var (
 	// RequestOutcomes are how a routed request ends.
 	RequestOutcomes = []string{"ok", "backend_error", "upstream_unreachable", "timeout", "stream_idle_timeout", "retries_exhausted", "cancelled", "shutdown"}
 	// RejectionReasons are why a request was refused before reaching a backend.
-	RejectionReasons = []string{"bad_request", "body_too_large", "bad_model", "unknown_backend", "backend_not_allowed", "backend_unavailable", "unknown_model", "unsupported_endpoint", "no_translator"}
+	RejectionReasons = []string{"bad_request", "unsupported_media_type", "body_too_large", "bad_model", "unknown_backend", "backend_not_allowed", "backend_unavailable", "unknown_model", "unsupported_endpoint", "no_translator"}
 	// AttemptOutcomes are how one attempt at a backend call ends.
 	AttemptOutcomes = []string{"ok", "connect_error", "connection_lost", "timeout", "status_429", "status_4xx", "status_500", "status_502", "status_503", "status_504", "status_5xx", "cancelled", "response_too_large", "bad_response"}
 	// RetryReasons are what failed before a retry.

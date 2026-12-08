@@ -62,11 +62,10 @@ func TestAliasSeriesStartAtZero(t *testing.T) {
 			t.Errorf("no zero series for chat's %s refusals", reason)
 		}
 	}
-	// A client that may not use it can only be refused, with backend_not_allowed.
-	if !exists("aigw_request_rejections_total", map[string]string{"aigw_client": "narrow", "aigw_alias": "chat", "reason": "backend_not_allowed"}) ||
-		exists("aigw_request_rejections_total", map[string]string{"aigw_client": "narrow", "aigw_alias": "chat", "reason": "unknown_model"}) ||
+	// A client that may not use it never resolves it: the alias is invisible to that client, so it has no series.
+	if exists("aigw_request_rejections_total", map[string]string{"aigw_client": "narrow", "aigw_alias": "chat"}) ||
 		exists("aigw_requests_total", map[string]string{"aigw_client": "narrow", "aigw_alias": "chat"}) {
-		t.Error("narrow's alias series")
+		t.Error("narrow has alias series")
 	}
 	if exists("aigw_request_rejections_total", map[string]string{"aigw_alias": "chat", "reason": "bad_model"}) {
 		t.Error("bad_model happens before an alias is known")

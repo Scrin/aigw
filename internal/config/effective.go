@@ -228,6 +228,9 @@ func format(key string, v reflect.Value) string {
 	if strings.HasSuffix(key, "token_hashes") || strings.HasSuffix(key, "password_hash") {
 		return mask(v)
 	}
+	if key == "backends" && v.Kind() == reflect.Slice && v.IsNil() {
+		return "(every backend)"
+	}
 	if strings.HasSuffix(key, "proxy_url") && v.Kind() == reflect.String {
 		return RedactURL(v.String())
 	}

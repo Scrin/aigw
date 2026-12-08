@@ -68,7 +68,7 @@ A client is a name and one or both credentials. The name labels metrics, spans a
 | `clients[].bearer_token_hashes` | none | Hashes of the tokens the client sends as `Authorization: Bearer <token>`, from `aigw token`. Several allow rotation with overlap. |
 | `clients[].basic.username` | none | The client's Basic-auth username, unique across clients. |
 | `clients[].basic.password_hash` | none | The argon2id hash of its password, from `aigw hash`. |
-| `clients[].backends` | every backend | The backends the client may use. A request for any other gets the same 404 as an unknown backend. An empty list is an error. |
+| `clients[].backends` | every backend | The backends the client may use. A request for any other gets the same 404 as an unknown backend, and aliases of other backends are invisible to the client. An empty list is an error, and so is the key with no entries (all commented out, say), which YAML would otherwise read as no restriction at all. |
 | `clients[].capture_content` | inherit | Content capture for this client's calls; wins over the backend's and the global setting ([tracing](tracing.md#content-capture)). |
 | `clients[].max_request_body` | `server.max_request_body` | This client's body limit. |
 | `clients[].streaming.forward_usage` | `streaming.forward_usage` | This client's usage chunks. |
@@ -215,11 +215,12 @@ aliases:
 How a model name is resolved:
 
 1. An exact alias match comes first, so an alias wins over the default backend: with `default_backend: ollama` and an
-   alias `chat`, a request for `chat` takes the alias even if Ollama lists a model called `chat`.
+   alias `chat`, a request for `chat` takes the alias even if Ollama lists a model called `chat`. An alias whose
+   target's backend the client may not use is invisible to that client: the name resolves as if the alias didn't
+   exist, so nothing in the answer tells the client it does.
 2. Otherwise the name is split on its first `/`, or goes to the default backend when it has none.
-3. Then the same checks run for both: the client's backend restriction on the target's backend (a refused alias gets
-   the same 404 as an unknown model), the backend's readiness, and whether it lists the model (or forwards ones it
-   doesn't).
+3. Then the same checks run for both: the client's backend restriction, the backend's readiness, and whether it
+   lists the model (or forwards ones it doesn't).
 
 An alias is listed in `/v1/models` exactly when a request naming it would route for that client, first and in config
 order, with its target's entry under the alias's name. Responses name the alias under `rewrite_response_model`; every

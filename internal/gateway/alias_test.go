@@ -254,7 +254,6 @@ telemetry: { logs: { details_events: always } }
 			script: []testutil.Step{{Status: 503}, {Status: 503}, {Status: 503}, {Status: 503}},
 		},
 		{name: "unknown_model", path: "/v1/chat/completions", token: tokenAgent, body: chatBody, direct: "alpha/gone", alias: "missing"},
-		{name: "backend_not_allowed", path: "/v1/chat/completions", token: tokenRestricted, body: chatBody, direct: "beta/m1", alias: "elsewhere"},
 		{name: "backend_unavailable", path: "/v1/chat/completions", token: tokenAgent, body: chatBody, direct: "gamma/m1", alias: "cold"},
 	}
 	for _, c := range cases {
@@ -384,14 +383,18 @@ func TestAliasListingAndAvailability(t *testing.T) {
 		t.Error("a target missing from the first poll should be a WARN")
 	}
 
-	// Showing one model: an alias by its own name; a missing target or a forbidden backend is a 404.
+	// Showing one model: an alias by its own name.
 	resp := h.do(http.MethodGet, "/v1/models/chat", tokenAgent, "", nil)
 	if m := decode(t, readBody(t, resp)); resp.StatusCode != 200 || m["id"] != "chat" || m["owned_by"] != "alpha" {
 		t.Errorf("show chat: %d %v", resp.StatusCode, m)
 	}
-	for token, id := range map[string]string{tokenAgent: "missing", tokenRestricted: "elsewhere"} {
-		if resp := h.do(http.MethodGet, "/v1/models/"+id, token, "", nil); resp.StatusCode != 404 {
-			t.Errorf("show %s: %d", id, resp.StatusCode)
+	// A missing target is a 404; an alias the client may not use is invisible to it, a name without a prefix: 400.
+	for token, c := range map[string]struct {
+		id   string
+		want int
+	}{tokenAgent: {"missing", 404}, tokenRestricted: {"elsewhere", 400}} {
+		if resp := h.do(http.MethodGet, "/v1/models/"+c.id, token, "", nil); resp.StatusCode != c.want {
+			t.Errorf("show %s: %d, want %d", c.id, resp.StatusCode, c.want)
 		}
 	}
 
@@ -445,5 +448,33 @@ func TestAliasForwardedTarget(t *testing.T) {
 	}
 	if alpha.Last().Body["model"] != "unlisted" {
 		t.Errorf("the backend got %v", alpha.Last().Body["model"])
+	}
+}
+
+func TestAliasInvisibleToClientsThatMayNotUseIt(t *testing.T) {
+	alpha, beta := testutil.NewFake("m1"), testutil.NewFake("m1")
+	defer alpha.Close()
+	defer beta.Close()
+	h := newHarness(t, harnessOptions{extra: "aliases: [{ name: elsewhere, target: beta/m1 }]\n"},
+		map[string]*testutil.Fake{"alpha": alpha, "beta": beta})
+	// The restricted client may use alpha only: for it, elsewhere is a name like any other it can't route.
+	alias := h.observe("/v1/chat/completions", tokenRestricted, fmt.Sprintf(chatBody, "elsewhere", ""))
+	none := h.observe("/v1/chat/completions", tokenRestricted, fmt.Sprintf(chatBody, "nosuchname", ""))
+	compareBodies(t, "chat", none, alias, "nosuchname", "elsewhere")
+	if alias.spans["POST /v1/chat/completions"]["aigw.alias.name"] != nil || alias.line["alias"] != nil {
+		t.Errorf("the refused alias was resolved: %v %v", alias.spans["POST /v1/chat/completions"], alias.line)
+	}
+	if alias.line["outcome"] != none.line["outcome"] {
+		t.Errorf("outcomes: alias %v, none %v", alias.line["outcome"], none.line["outcome"])
+	}
+	for _, id := range []string{"elsewhere", "nosuchname"} {
+		resp := h.do(http.MethodGet, "/v1/models/"+id, tokenRestricted, "", nil)
+		if body := readBody(t, resp); resp.StatusCode != 400 || !strings.Contains(body, "invalid_model") {
+			t.Errorf("show %s: %d %s", id, resp.StatusCode, body)
+		}
+	}
+	// A client that may use beta resolves it as usual.
+	if resp := h.post("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, "elsewhere", "")); resp.StatusCode != 200 {
+		t.Errorf("the alias for a client that may use it: %d", resp.StatusCode)
 	}
 }

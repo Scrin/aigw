@@ -232,6 +232,9 @@ func (x *exercise) do(method, path, authz, body string, headers map[string]strin
 	if authz != "" {
 		req.Header.Set("Authorization", authz)
 	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -315,7 +318,9 @@ func (x *exercise) rejections() {
 		c, _ := x.do("POST", r.path, r.authz, r.body, nil)
 		x.expect(r.what, c, r.status)
 	}
-	c, _ := x.do("BREW", "/v1/models", "", "", nil) // an invented method, recorded as _OTHER
+	c, _ := x.do("POST", "/v1/chat/completions", agent, `{"model":"main/m1"}`, map[string]string{"Content-Type": "text/plain"})
+	x.expect("unsupported_media_type", c, 415)
+	c, _ = x.do("BREW", "/v1/models", "", "", nil) // an invented method, recorded as _OTHER
 	x.expect("an unknown method", c, 404)
 	c, _ = x.do("GET", "/v1/responses/resp_1", agent, "", nil)
 	x.expect("unsupported_endpoint", c, 404)
@@ -387,6 +392,7 @@ func (x *exercise) attempts() {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "POST", x.base+"/v1/chat/completions", strings.NewReader(`{"model":"slow/m1","messages":[]}`))
 	req.Header.Set("Authorization", agent)
+	req.Header.Set("Content-Type", "application/json")
 	if resp, err := http.DefaultClient.Do(req); err == nil {
 		resp.Body.Close()
 	}
@@ -418,7 +424,7 @@ func (x *exercise) aliases() {
 	c, _ := x.chat(bearer("aigw_agent"), "chat", "")
 	x.expect("an aliased chat", c, 200)
 	c, _ = x.chat(bearer("aigw_restricted"), "slowpoke", "")
-	x.expect("an alias of a backend the client may not use", c, 404)
+	x.expect("an alias of a backend the client may not use, invisible to it", c, 400)
 	if v := x.metric("aigw_alias_target_available", map[string]string{"aigw_alias": "vanishing"}); v != 0 {
 		x.t.Errorf("vanishing's target was removed, but it's available: %v", v)
 	}
@@ -498,6 +504,7 @@ func (x *exercise) shutdown() {
 	x.main.Script(testutil.Step{StallAfter: 1, StallFor: 10 * time.Second})
 	req, _ := http.NewRequest("POST", x.base+"/v1/chat/completions", strings.NewReader(`{"model":"main/m1","stream":true,"messages":[]}`))
 	req.Header.Set("Authorization", bearer("aigw_agent"))
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		x.t.Fatal(err)

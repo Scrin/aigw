@@ -334,7 +334,10 @@ func (s *Server) middleware(route string, h http.Handler, traced, counted bool) 
 		rc := http.NewResponseController(w)
 		_ = rc.SetReadDeadline(time.Now().Add(s.cfg.Server.RequestBodyTimeout.D()))
 		_ = rc.SetWriteDeadline(time.Time{})
-		s.cors.request(w, r)
+		if counted {
+			// CORS is for the API: never on /metrics or the probes, which a page must not read.
+			s.cors.request(w, r)
+		}
 		clientAddr := s.clientAddress(r)
 		ctx := api.WithClientAddress(r.Context(), clientAddr)
 		rw := &responseWriter{ResponseWriter: w}

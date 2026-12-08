@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -73,6 +74,13 @@ type call struct {
 }
 
 func (rq *request) inference() {
+	if want := rq.ep.MediaType; want != "" {
+		if got, _, err := mime.ParseMediaType(rq.r.Header.Get("Content-Type")); err != nil || got != want {
+			rq.reject("unsupported_media_type", api.Errorf(api.ErrMediaType, "unsupported_media_type",
+				fmt.Sprintf("send the request body as %s, with Content-Type: %s", want, want)))
+			return
+		}
+	}
 	body, tooLarge, err := rq.readBody()
 	switch {
 	case err != nil:

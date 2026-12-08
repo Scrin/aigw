@@ -50,6 +50,10 @@ type Endpoint struct {
 	Op string
 	// Explanation is what an unsupported endpoint answers.
 	Explanation string
+	// MediaType is the media type an inference endpoint's request body must have, e.g. application/json, or "" for
+	// any. Requiring one that a browser can't send across origins without a preflight is what keeps another site's
+	// page from calling aigw through a visitor's browser.
+	MediaType string
 }
 
 // Usage is a call's token usage in the GenAI conventions' terms: input includes cached tokens, output includes
@@ -187,6 +191,8 @@ const (
 	ErrUnavailable     ErrorKind = "unavailable"
 	ErrBadGateway      ErrorKind = "bad_gateway"
 	ErrTimeout         ErrorKind = "timeout"
+	// ErrMediaType is a request body of a media type the endpoint doesn't take.
+	ErrMediaType ErrorKind = "media_type"
 )
 
 // Error is an error the gateway produces itself.
@@ -206,7 +212,7 @@ func Errorf(kind ErrorKind, code, msg string) *Error {
 		ErrUnauthenticated: http.StatusUnauthorized, ErrBadRequest: http.StatusBadRequest,
 		ErrTooLarge: http.StatusRequestEntityTooLarge, ErrNotFound: http.StatusNotFound,
 		ErrUnavailable: http.StatusServiceUnavailable, ErrBadGateway: http.StatusBadGateway,
-		ErrTimeout: http.StatusGatewayTimeout,
+		ErrTimeout: http.StatusGatewayTimeout, ErrMediaType: http.StatusUnsupportedMediaType,
 	}[kind]
 	return &Error{Kind: kind, Status: status, Message: msg, Code: code}
 }

@@ -110,9 +110,9 @@ func TestAliases(t *testing.T) {
 		{"gemma4:e2b", nil, Route{Backend: "vllm", Model: "Qwen/Qwen3-8B", Alias: "gemma4:e2b"}, ""},
 		{"openai/gpt-4o", nil, Route{Backend: "vllm", Model: "Qwen/Qwen3-8B", Alias: "openai/gpt-4o"}, ""},
 		{"ollama/gemma4:e2b", nil, Route{Backend: "ollama", Model: "gemma4:e2b"}, ""}, // the target by its own name
-		// The client's restriction applies to the target's backend, in the same order as for a direct name.
-		{"openai/gpt-4o", onlyOllama, Route{Backend: "vllm", Model: "Qwen/Qwen3-8B", Alias: "openai/gpt-4o"}, ReasonBackendNotAllowed},
-		{"coldalias", onlyOllama, Route{Backend: "cold", Model: "m", Alias: "coldalias"}, ReasonBackendNotAllowed},
+		// An alias whose target the client may not use is invisible to it: the name resolves as if there were none.
+		{"openai/gpt-4o", onlyOllama, Route{}, ReasonUnknownBackend},
+		{"coldalias", onlyOllama, Route{Backend: "ollama", Model: "coldalias"}, ReasonUnknownModel}, // the default backend's
 		{"coldalias", nil, Route{Backend: "cold", Model: "m", Alias: "coldalias"}, ReasonBackendUnavailable},
 		{"missing", nil, Route{Backend: "ollama", Model: "gone", Alias: "missing"}, ReasonUnknownModel},
 		{"fwd", nil, Route{Backend: "static", Model: "elsewhere", Forwarded: true, Alias: "fwd"}, ""},

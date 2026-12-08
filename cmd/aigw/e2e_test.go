@@ -38,6 +38,7 @@ func TestServeEndToEnd(t *testing.T) {
 	}
 	req, _ := http.NewRequest("POST", base+"/v1/chat/completions", strings.NewReader(`{"model":"fake/m1","messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("Authorization", "Bearer aigw_client")
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +80,7 @@ func TestShutdownCutsLongRequests(t *testing.T) {
 	}
 	req, _ := http.NewRequest("POST", base+"/v1/chat/completions", strings.NewReader(`{"model":"fake/m1","stream":true,"messages":[]}`))
 	req.Header.Set("Authorization", "Bearer aigw_client")
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

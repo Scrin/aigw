@@ -37,8 +37,8 @@ type AliasBound struct {
 	Name, Backend string
 }
 
-// aliasReasons are the refusals that can follow an alias's resolution, for a client that may use its backend; one
-// that may not can only be refused with backend_not_allowed.
+// aliasReasons are the refusals that can follow an alias's resolution. A client that may not use its backend never
+// resolves it: the alias is invisible to that client.
 var aliasReasons = []string{"backend_unavailable", "unknown_model", "no_translator", "bad_request"}
 
 // Init creates every series whose labels the bounds fix, at zero.
@@ -77,19 +77,14 @@ func (m *Metrics) Init(b Bounds) {
 		}
 		// An alias's requests can only reach its target's backend, and only the reasons that follow resolution apply.
 		for _, a := range b.Aliases {
-			alias := m.alias(a.Name)
-			allowed := slices.Contains(backends, a.Backend)
-			reasons := aliasReasons
-			if !allowed {
-				reasons = []string{"backend_not_allowed"}
+			if !slices.Contains(backends, a.Backend) {
+				continue
 			}
+			alias := m.alias(a.Name)
 			for _, api := range b.ModelAPIs {
-				for _, reason := range reasons {
+				for _, reason := range aliasReasons {
 					m.rejections.WithLabelValues(m.client(client), api, alias, reason)
 				}
-			}
-			if !allowed {
-				continue
 			}
 			m.inflight.WithLabelValues(m.client(client), a.Backend, alias)
 			for _, api := range b.InferenceAPIs {

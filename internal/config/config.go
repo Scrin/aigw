@@ -532,10 +532,48 @@ func Parse(b []byte) (*Config, error) {
 	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("decoding: %w", err)
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := errors.Join(emptyClientBackends(b), cfg.Validate()); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// emptyClientBackends finds clients whose backends key is there but empty: a YAML null, as when every entry is
+// commented out. It decodes to no list, the same as leaving the key out, which allows every backend: a restriction
+// would fail open. The decoded config can't tell the two apart, so this reads the document itself.
+func emptyClientBackends(b []byte) error {
+	var root yaml.Node
+	_ = yaml.Unmarshal(b, &root) // the strict decoder has already accepted the document
+	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	doc := root.Content[0]
+	var errs []error
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value != "clients" || doc.Content[i+1].Kind != yaml.SequenceNode {
+			continue
+		}
+		for j, cl := range doc.Content[i+1].Content {
+			if cl.Kind != yaml.MappingNode {
+				continue
+			}
+			key, empty := fmt.Sprintf("clients[%d]", j), false
+			for k := 0; k+1 < len(cl.Content); k += 2 {
+				switch cl.Content[k].Value {
+				case "name":
+					if cl.Content[k+1].Value != "" {
+						key = "clients[" + cl.Content[k+1].Value + "]"
+					}
+				case "backends":
+					empty = cl.Content[k+1].ShortTag() == "!!null"
+				}
+			}
+			if empty {
+				errs = append(errs, fmt.Errorf("%s.backends: has no entries, which would allow every backend: list the backends the client may use, or remove the key to allow every one", key))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ResolvePath returns the config file to read: the flag's value, else AIGW_CONFIG, else the default path.

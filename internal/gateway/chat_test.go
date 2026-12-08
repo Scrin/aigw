@@ -207,3 +207,25 @@ func TestRewriteOff(t *testing.T) {
 		t.Errorf("model entry %v", entry)
 	}
 }
+
+func TestInferenceBodiesMustBeJSON(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	h := newHarness(t, harnessOptions{}, map[string]*testutil.Fake{"alpha": fake})
+	body := fmt.Sprintf(chatBody, "alpha/m1", "")
+	// text/plain and a missing type are what a page on another origin can send without a preflight, an HTML form
+	// among them: refused, so CORS keeps other sites from calling aigw through a visitor's browser.
+	for ct, want := range map[string]int{
+		"application/json": 200, "application/json; charset=utf-8": 200, "Application/JSON": 200,
+		"text/plain": 415, "application/x-www-form-urlencoded": 415, "multipart/form-data; boundary=x": 415, "": 415,
+	} {
+		resp := h.do("POST", "/v1/chat/completions", tokenAgent, body, map[string]string{"Content-Type": ct})
+		got := readBody(t, resp)
+		if resp.StatusCode != want || (want == 415 && !strings.Contains(got, "Content-Type: application/json")) {
+			t.Errorf("%q: %d %s", ct, resp.StatusCode, got)
+		}
+	}
+	if v := h.metric("aigw_request_rejections_total", map[string]string{"reason": "unsupported_media_type"}); v != 4 {
+		t.Errorf("rejections %v", v)
+	}
+}

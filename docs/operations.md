@@ -108,9 +108,14 @@ TLS (`tls` blocks).
 ## Browsers and CORS
 
 By default any origin may call aigw from a browser (`server.cors.allowed_origins: ["*"]`), as OpenAI's own API allows:
-a page still needs a client's token, which it sends itself, and aigw never allows credentials. With anonymous access
-on, though, any page a person on your network visits could use the anonymous client through their browser; list the
-origins that need aigw instead (`allowed_origins: ["https://chat.example.com"]`), or turn CORS off with `[]`.
+a page still needs a client's token, which it sends itself, and aigw never allows credentials. CORS headers go on the
+API's routes only, never on `/metrics` or the probes.
+
+Inference requests must have a JSON body (`Content-Type: application/json`); anything else gets a 415. A browser can
+only send JSON to another origin after a preflight, which aigw answers by `allowed_origins`, so a page on an origin
+that isn't listed can't make a visitor's browser call aigw at all, not even blindly with a form. With anonymous access
+on, any page a person on your network visits could otherwise use the anonymous client through their browser: list
+the origins that need aigw (`allowed_origins: ["https://chat.example.com"]`), or turn CORS off with `[]`.
 
 ## Probes
 

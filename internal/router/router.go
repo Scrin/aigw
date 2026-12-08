@@ -91,9 +91,12 @@ func (r *Router) Split(model string) (backendName, backendModel string, ok bool)
 // alias is looked up first, then the name is split. The checks run in an order that keeps a refused backend from
 // showing: unknown or not allowed first, then readiness, then the model. A refused route still names its backend and
 // model once the name resolved to them, so the refusal is recorded against the real model.
+//
+// An alias whose target the client may not use is invisible to it: the name resolves as if there were no such alias,
+// so the answer can't tell the client the alias exists.
 func (r *Router) Resolve(model string, allowed func(string) bool) (Route, string) {
 	var route Route
-	if t, ok := r.Aliases[model]; ok {
+	if t, ok := r.Aliases[model]; ok && (allowed == nil || allowed(t.Backend)) {
 		route = Route{Backend: t.Backend, Model: t.Model, Alias: model}
 	} else {
 		b, m, ok := r.Split(model)

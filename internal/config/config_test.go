@@ -435,3 +435,20 @@ func TestURLCredentials(t *testing.T) {
 		t.Errorf("a validation error shows the proxy password: %s", msg)
 	}
 }
+
+func TestEmptyClientBackendsFailsClosed(t *testing.T) {
+	for _, entry := range []string{"    backends:\n", "    backends: ~\n", "    backends:\n      # - ollama\n"} {
+		msg := parseErr(t, strings.Replace(minimal, "  - name: laptop\n", "  - name: laptop\n"+entry, 1))
+		if !strings.Contains(msg, "clients[laptop].backends: has no entries, which would allow every backend") {
+			t.Errorf("%q: %s", entry, msg)
+		}
+	}
+	// Leaving the key out allows every backend, and the report says so.
+	cfg := mustParse(t, minimal)
+	lines, _ := Effective(cfg, []byte(minimal))
+	for _, l := range lines {
+		if l.Key == "clients[laptop].backends" && l.Value != "(every backend)" {
+			t.Errorf("report: %q", l.Value)
+		}
+	}
+}

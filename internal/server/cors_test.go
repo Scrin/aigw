@@ -131,3 +131,16 @@ func TestCORSOffAndPlainOptions(t *testing.T) {
 		t.Errorf("decisions counted with CORS off: %v", rec.got)
 	}
 }
+
+func TestCORSOnlyOnTheAPI(t *testing.T) {
+	srv, _ := corsServer(t, nil)
+	for _, path := range []string{"/metrics", "/healthz", "/readyz"} {
+		resp := send(t, srv, "GET", path, map[string]string{"Origin": "https://evil.example.com"})
+		if v := resp.Header.Get("Access-Control-Allow-Origin"); v != "" {
+			t.Errorf("%s: CORS header %q", path, v)
+		}
+	}
+	if resp := send(t, srv, "GET", "/v1/models", map[string]string{"Origin": "https://evil.example.com"}); resp.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Error("the API lost its CORS headers")
+	}
+}

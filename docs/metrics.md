@@ -91,6 +91,7 @@ raise `auth.password_check_concurrency` or `auth.cache.ttl`.
 `cancelled` (the client went away) or `shutdown` (cut when the shutdown grace ran out).
 
 `reason` is why a request was refused before reaching a backend: `bad_request` (unreadable body, no model),
+`unsupported_media_type` (an inference body that isn't `application/json`),
 `body_too_large`, `bad_model` (no prefix and no default backend), `unknown_backend`, `backend_not_allowed` (the client
 may not use it; the client gets the same 404 as for an unknown backend), `backend_unavailable` (its first discovery
 hasn't succeeded), `unknown_model`, `unsupported_endpoint` (e.g. stored responses) or `no_translator`.
@@ -115,9 +116,9 @@ substituted:
   (upstream, streams, content, discovery, HTTP) don't get it: an aliased call lands in the same series there.
 - A query that doesn't aggregate now shows one series per alias beside the direct one; aggregate `aigw_alias` away
   (`sum by (…)` without it) when you don't need it. Every panel and rule in `deploy/` already does.
-- Series start at zero for each alias's real combinations only: its target's backend, the clients that may use it,
-  and the refusals that can follow resolving it (`backend_not_allowed` for clients that may not use the backend;
-  `backend_unavailable`, `unknown_model`, `no_translator` and `bad_request` for those that may).
+- Series start at zero for each alias's real combinations only: its target's backend, the clients that may use it
+  (the alias is invisible to the others), and the refusals that can follow resolving it (`backend_unavailable`,
+  `unknown_model`, `no_translator` and `bad_request`).
 - `metrics.labels.alias: false` leaves `aigw_alias` empty on those metrics. The metrics below keep the name either way.
 
 How many tokens did client `legacy-app` use with the model it really got, whatever name it sent?
