@@ -38,10 +38,45 @@ func (e Event) IsComment() bool { return e.Comment != "" && !e.HasData && e.Name
 type Reader struct {
 	r   *bufio.Reader
 	err error
+	// skipLF is set after a CR: an LF right behind it ends the same line.
+	skipLF bool
 }
 
 // NewReader returns a reader of the events in r.
 func NewReader(r io.Reader) *Reader { return &Reader{r: bufio.NewReaderSize(r, 64<<10)} }
+
+// readLine reads one line without its end, which is CR, LF or CRLF, as the spec says: a reader that split on LF alone
+// would see one event where a client sees two. It reports whether the stream ended with the line, and fails a line
+// longer than budget.
+func (r *Reader) readLine(budget int) (string, bool, error) {
+	var b []byte
+	for {
+		c, err := r.r.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return string(b), true, nil
+			}
+			return "", false, err
+		}
+		if r.skipLF {
+			r.skipLF = false
+			if c == '\n' {
+				continue
+			}
+		}
+		switch c {
+		case '\n':
+			return string(b), false, nil
+		case '\r':
+			r.skipLF = true
+			return string(b), false, nil
+		}
+		if len(b) >= budget {
+			return "", false, ErrEventTooLarge
+		}
+		b = append(b, c)
+	}
+}
 
 // Next returns the next event, or io.EOF at the end of the stream. A stream that ends in the middle of an event
 // returns that event first.
@@ -54,31 +89,12 @@ func (r *Reader) Next() (Event, error) {
 	started := false
 	size := 0
 	for {
-		line, err := r.r.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			// A long line: gather it whole, within the bound.
-			buf := append([]byte(nil), line...)
-			for errors.Is(err, bufio.ErrBufferFull) {
-				if len(buf) > MaxEventSize {
-					r.err = ErrEventTooLarge
-					return Event{}, r.err
-				}
-				line, err = r.r.ReadSlice('\n')
-				buf = append(buf, line...)
-			}
-			line = buf
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
+		text, eof, err := r.readLine(MaxEventSize - size)
+		if err != nil {
 			r.err = err
 			return Event{}, err
 		}
-		eof := errors.Is(err, io.EOF)
-		size += len(line)
-		if size > MaxEventSize {
-			r.err = ErrEventTooLarge
-			return Event{}, r.err
-		}
-		text := strings.TrimRight(string(line), "\r\n")
+		size += len(text) + 1
 		switch {
 		case text == "" && !eof:
 			if started {
@@ -126,6 +142,10 @@ func (r *Reader) Next() (Event, error) {
 				ev.Retry = value
 			}
 		}
+		if size > MaxEventSize {
+			r.err = ErrEventTooLarge
+			return Event{}, r.err
+		}
 		if eof {
 			r.err = io.EOF
 			if started {
@@ -155,7 +175,9 @@ func Write(w io.Writer, ev Event) error {
 		fmt.Fprintf(&b, "retry: %s\n", ev.Retry)
 	}
 	if ev.HasData || len(ev.Data) > 0 {
-		for line := range bytes.SplitSeq(ev.Data, []byte("\n")) {
+		// A CR in the data would end a line for the client: write it as the line break it is.
+		data := bytes.ReplaceAll(bytes.ReplaceAll(ev.Data, []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
+		for line := range bytes.SplitSeq(data, []byte("\n")) {
 			b.WriteString("data: ")
 			b.Write(line)
 			b.WriteByte('\n')

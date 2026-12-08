@@ -99,3 +99,25 @@ func FuzzReader(f *testing.F) {
 		}
 	})
 }
+
+func TestLineEndsAsTheSpecSays(t *testing.T) {
+	// A lone CR ends a line, as it does for EventSource and the SDKs: one event per blank line, whatever the ends.
+	r := NewReader(strings.NewReader("data: A\r\rdata: B\r\n\r\ndata: C\n\ndata: D\r"))
+	var got []string
+	for {
+		ev, err := r.Next()
+		if err != nil {
+			break
+		}
+		got = append(got, string(ev.Data))
+	}
+	if strings.Join(got, "|") != "A|B|C|D" {
+		t.Errorf("events %q", got)
+	}
+	// A CR in data is written as a line break, so the client splits it where aigw does.
+	var b strings.Builder
+	_ = Write(&b, Event{Data: []byte("x\ry\r\nz"), HasData: true})
+	if b.String() != "data: x\ndata: y\ndata: z\n\n" {
+		t.Errorf("written %q", b.String())
+	}
+}
