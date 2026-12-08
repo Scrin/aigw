@@ -4326,7 +4326,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-### go.opentelemetry.io/proto/otlp v1.11.0
+### go.opentelemetry.io/proto/otlp v1.11.1
 
 LICENSE:
 
@@ -4809,7 +4809,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-### golang.org/x/crypto v0.59.0
+### golang.org/x/crypto v0.60.0
 
 LICENSE:
 
