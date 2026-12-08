@@ -321,6 +321,14 @@ func (s *Server) middleware(route string, h http.Handler, traced, counted bool) 
 				s.handlers.Done()
 			}()
 		}
+		// The body, read or discarded, must arrive within the timeout, before authentication as after: a request that
+		// announces a body and never sends it would otherwise hold its connection for good. The gateway lifts the
+		// deadline once it has read the body, so a long stream isn't cut.
+		// A write deadline the gateway set for an earlier request on this keep-alive connection is cleared: net/http
+		// only resets one itself when its own WriteTimeout is set.
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(time.Now().Add(s.cfg.Server.RequestBodyTimeout.D()))
+		_ = rc.SetWriteDeadline(time.Time{})
 		s.cors.request(w, r)
 		clientAddr := s.clientAddress(r)
 		ctx := api.WithClientAddress(r.Context(), clientAddr)

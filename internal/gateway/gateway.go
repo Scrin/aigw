@@ -341,10 +341,19 @@ func (rq *request) readBody() ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	// The body is in: lift the server's read deadline (server.request_body_timeout), so the connection's wait for the
+	// client going away doesn't cut a long call.
+	_ = http.NewResponseController(rq.w).SetReadDeadline(time.Time{})
 	if int64(len(b)) > limit {
 		return nil, true, nil
 	}
 	return b, false, nil
+}
+
+// writeDeadline gives the next write to the client server.write_timeout to complete: a client that stops reading is
+// cut off, rather than pinning the call and its buffers.
+func (rq *request) writeDeadline() {
+	_ = http.NewResponseController(rq.w).SetWriteDeadline(time.Now().Add(rq.g.cfg.Server.WriteTimeout.D()))
 }
 
 // shuttingDown reports whether the request's context was cancelled because the shutdown grace ran out.

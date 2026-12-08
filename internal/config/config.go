@@ -44,17 +44,19 @@ type Config struct {
 
 // Server is the HTTP listener and its limits.
 type Server struct {
-	Listen            string       `yaml:"listen"`
-	BasePath          string       `yaml:"base_path"`
-	MaxRequestBody    ByteSize     `yaml:"max_request_body"`
-	ReadHeaderTimeout Duration     `yaml:"read_header_timeout"`
-	IdleTimeout       Duration     `yaml:"idle_timeout"`
-	ShutdownGrace     Duration     `yaml:"shutdown_grace"`
-	TrustedProxies    []string     `yaml:"trusted_proxies"`
-	Paths             Paths        `yaml:"paths"`
-	Readiness         string       `yaml:"readiness"`
-	TraceHeaders      TraceHeaders `yaml:"trace_headers"`
-	CORS              CORS         `yaml:"cors"`
+	Listen             string       `yaml:"listen"`
+	BasePath           string       `yaml:"base_path"`
+	MaxRequestBody     ByteSize     `yaml:"max_request_body"`
+	ReadHeaderTimeout  Duration     `yaml:"read_header_timeout"`
+	RequestBodyTimeout Duration     `yaml:"request_body_timeout"`
+	WriteTimeout       Duration     `yaml:"write_timeout"`
+	IdleTimeout        Duration     `yaml:"idle_timeout"`
+	ShutdownGrace      Duration     `yaml:"shutdown_grace"`
+	TrustedProxies     []string     `yaml:"trusted_proxies"`
+	Paths              Paths        `yaml:"paths"`
+	Readiness          string       `yaml:"readiness"`
+	TraceHeaders       TraceHeaders `yaml:"trace_headers"`
+	CORS               CORS         `yaml:"cors"`
 }
 
 // CORS is how browsers on other origins may call the API.
@@ -453,12 +455,18 @@ func Default() *Config {
 			Listen:            ":8080",
 			MaxRequestBody:    32 << 20,
 			ReadHeaderTimeout: Duration(10 * time.Second),
-			IdleTimeout:       Duration(2 * time.Minute),
-			ShutdownGrace:     Duration(30 * time.Second),
-			Paths:             Paths{Healthz: "/healthz", Readyz: "/readyz"},
-			Readiness:         ReadyAnyBackend,
-			TraceHeaders:      TraceHeaders{TraceResponse: true, XTraceID: true},
-			CORS:              CORS{AllowedOrigins: []string{"*"}, MaxAge: Duration(10 * time.Minute)},
+			// A whole request body, up to max_request_body, over a slow link: 32 MiB at 1 Mbit/s takes about 4.5
+			// minutes.
+			RequestBodyTimeout: Duration(5 * time.Minute),
+			// As long as a stream may sit idle upstream (timeouts.stream_idle): a client that reads nothing for that
+			// long has stopped reading.
+			WriteTimeout:  Duration(2 * time.Minute),
+			IdleTimeout:   Duration(2 * time.Minute),
+			ShutdownGrace: Duration(30 * time.Second),
+			Paths:         Paths{Healthz: "/healthz", Readyz: "/readyz"},
+			Readiness:     ReadyAnyBackend,
+			TraceHeaders:  TraceHeaders{TraceResponse: true, XTraceID: true},
+			CORS:          CORS{AllowedOrigins: []string{"*"}, MaxAge: Duration(10 * time.Minute)},
 		},
 		Auth: Auth{Realm: "aigw", Cache: AuthCache{TTL: Duration(5 * time.Minute), MaxEntries: 10000}},
 		Timeouts: Timeouts{

@@ -104,6 +104,12 @@ func (c *Config) validateServer(e *errs) {
 	if s.ReadHeaderTimeout <= 0 {
 		e.add("server.read_header_timeout", "must be more than 0")
 	}
+	if s.RequestBodyTimeout <= 0 {
+		e.add("server.request_body_timeout", "must be more than 0")
+	}
+	if s.WriteTimeout <= 0 {
+		e.add("server.write_timeout", "must be more than 0")
+	}
 	if s.IdleTimeout < 0 {
 		e.add("server.idle_timeout", "can't be negative")
 	}

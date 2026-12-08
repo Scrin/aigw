@@ -44,7 +44,9 @@ Tracing turns on once an OTLP endpoint is set, in the file or with `OTEL_EXPORTE
 | `server.base_path` | none | A prefix for every route, e.g. `/aigw`, for a proxy that routes by path. Clients then use `https://host/aigw/v1`. |
 | `server.max_request_body` | `32MiB` | The largest request body a client may send; a client's `max_request_body` overrides it. Larger bodies get 413. |
 | `server.read_header_timeout` | `10s` | How long a client may take to send its request headers. |
-| `server.idle_timeout` | `2m` | How long an idle keep-alive connection stays open. There's no write timeout: streams can be long. |
+| `server.request_body_timeout` | `5m` | How long a client may take to send its request body, before and after authentication; past it, the request fails and its connection closes. Without it, a request that announces a body and never sends it holds its connection for good. 5 minutes carries a full `max_request_body` of 32 MiB over a 1 Mbit/s link. |
+| `server.write_timeout` | `2m` | How long one write to a client may take: a client that stops reading is cut off and its call recorded as `cancelled`, instead of pinning the call and its buffers. Each write of a stream gets the whole timeout, so long streams aren't cut; it matches `timeouts.stream_idle`. |
+| `server.idle_timeout` | `2m` | How long an idle keep-alive connection stays open. |
 | `server.shutdown_grace` | `30s` | How long requests may finish after a shutdown starts; requests still running then are cancelled and counted. |
 | `server.trusted_proxies` | none | Addresses or CIDR ranges whose `X-Forwarded-For` sets a request's client address. Others' headers are ignored. |
 | `server.paths.healthz` | `/healthz` | The liveness probe: 200 while the process serves. Unauthenticated. |

@@ -9,6 +9,8 @@ server:
   base_path: ""                    # e.g. /aigw to serve everything under a prefix
   max_request_body: 32MiB
   read_header_timeout: 10s
+  request_body_timeout: 5m         # how long a client may take to send its body
+  write_timeout: 2m                # how long one write to a client may take; each stream write gets it anew
   idle_timeout: 2m
   shutdown_grace: 30s
   trusted_proxies: [10.0.0.0/8]    # not a default: whose X-Forwarded-For sets the client's address

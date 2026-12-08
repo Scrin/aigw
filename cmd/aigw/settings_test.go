@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -373,5 +374,26 @@ func TestSettingMaxResponseBody(t *testing.T) {
 	waitReady(t, base, "/readyz")
 	if code, body := post(t, base+"/v1/chat/completions", `{"model":"fake/m1","messages":[]}`); code != 502 || !strings.Contains(body, "response_too_large") {
 		t.Errorf("a response over max_response_body: %d %s", code, body)
+	}
+}
+
+func TestSettingConnectionTimeouts(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	api, _, _, stop := startServer(t, settingsConfig(fake, `server: { listen: "127.0.0.1:0", request_body_timeout: 200ms, write_timeout: 200ms }`+"\n", ""))
+	defer func() { _ = stop() }()
+	waitReady(t, "http://"+api, "/readyz")
+	conn, err := net.Dial("tcp", api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// A body announced and never sent: the connection goes at the request body timeout.
+	_, _ = io.WriteString(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: aigw\r\nContent-Length: 10\r\n\r\n")
+	start := time.Now()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.ReadAll(conn)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("server.request_body_timeout: held for %v", d)
 	}
 }

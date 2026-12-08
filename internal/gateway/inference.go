@@ -532,6 +532,7 @@ func (c *call) respond(ctx context.Context, a *attempt) {
 		}
 		body = c.pres.Body(body)
 		c.copyHeaders(a.resp.Header)
+		c.writeDeadline()
 		c.w.WriteHeader(a.status)
 		_, _ = c.w.Write(body)
 		c.status, c.outcome = a.status, "ok"
@@ -609,6 +610,7 @@ func (c *call) relay(ctx context.Context, a *attempt) {
 	c.copyHeaders(a.resp.Header)
 	c.w.Header().Set("Cache-Control", "no-cache")
 	c.w.Header().Set("X-Accel-Buffering", "no")
+	c.writeDeadline()
 	c.w.WriteHeader(a.status)
 	c.status, c.streamed = a.status, true
 	rc := http.NewResponseController(c.w)
@@ -657,6 +659,7 @@ func (c *call) relay(ctx context.Context, a *attempt) {
 				c.g.obs.StreamUsageDropped(c.be.Name)
 			}
 			for _, p := range presented {
+				c.writeDeadline()
 				if err := sse.Write(c.w, p); err != nil {
 					a.cancel(errClientGone)
 					c.outcome, c.errType = "cancelled", "cancelled"
