@@ -424,6 +424,16 @@ func (c *Config) validateBackends(e *errs) {
 				e.add(k, "unknown API %q (want one of %s)", name, strings.Join(KnownAPIs, ", "))
 			}
 			validateURL(e, k+".base_url", api.BaseURL, "http", "https")
+			if u, err := url.Parse(api.BaseURL); err == nil {
+				if u.User != nil {
+					// Go would quietly use them as Basic auth, and they'd show in spans and logs from then on.
+					e.add(k+".base_url", "%q has credentials in it: put them in auth.basic or auth.bearer, which reads them from a file or variable",
+						RedactURL(api.BaseURL))
+				}
+				if b.TLS != nil && u.Scheme == "http" {
+					e.add(key+".tls", "applies only to https, and %s's base_url is http: the TLS settings would be ignored", name)
+				}
+			}
 		}
 		if a := b.Auth; a != nil {
 			switch {
@@ -611,8 +621,20 @@ func exactlyOne(e *errs, key, aName, a, bName, b string) {
 func validateURL(e *errs, key, raw string, schemes ...string) {
 	u, err := url.Parse(raw)
 	if err != nil || !slices.Contains(schemes, u.Scheme) || u.Host == "" {
-		e.add(key, "%q isn't a %s URL", raw, strings.Join(schemes, " or "))
+		e.add(key, "%q isn't a %s URL", RedactURL(raw), strings.Join(schemes, " or "))
 	}
+}
+
+// RedactURL hides a URL's password, for showing it anywhere: a proxy URL may carry one.
+func RedactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		if strings.Contains(raw, "@") {
+			return "(an unparseable URL with credentials)"
+		}
+		return raw
+	}
+	return u.Redacted()
 }
 
 func validateTLS(e *errs, key string, t *TLS) {

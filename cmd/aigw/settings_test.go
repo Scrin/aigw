@@ -397,3 +397,20 @@ func TestSettingConnectionTimeouts(t *testing.T) {
 		t.Errorf("server.request_body_timeout: held for %v", d)
 	}
 }
+
+func TestSettingOTLPInsecureSkipVerifyIsARelaxation(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	// A collector with a self-signed certificate, which only skipping verification lets aigw export to.
+	sink := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
+	defer sink.Close()
+	api, _, logs, stop := startServer(t, settingsConfig(fake, "telemetry: { otlp: { endpoint: \""+sink.URL+"\", tls: { insecure_skip_verify: true } } }\n", ""))
+	defer func() { _ = stop() }()
+	waitReady(t, "http://"+api, "/readyz")
+	if _, _, m := get(t, "http://"+api+"/metrics", ""); !strings.Contains(m, `aigw_config_relaxed_security{aigw_backend="",setting="otlp_insecure_skip_verify"} 1`) {
+		t.Error("the OTLP endpoint's skipped verification isn't a relaxation")
+	}
+	if !strings.Contains(logs.String(), `"setting":"otlp_insecure_skip_verify"`) {
+		t.Error("no startup warning")
+	}
+}

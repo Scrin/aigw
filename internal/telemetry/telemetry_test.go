@@ -341,3 +341,27 @@ func TestPropagatorRoundTrip(t *testing.T) {
 func samplingParams(ctx context.Context) sdktrace.SamplingParameters {
 	return sdktrace.SamplingParameters{ParentContext: ctx, TraceID: trace.TraceID{1}, Name: "test"}
 }
+
+func TestEndpointCredentialsAndTLS(t *testing.T) {
+	for name, c := range map[string]struct {
+		cfg  string
+		env  map[string]string
+		want string
+	}{
+		"credentials in the config": {cfg: "telemetry: { otlp: { endpoint: 'https://user:s3cret@c.example.com' } }\n", want: "has credentials in it"},
+		"credentials in a variable": {env: map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "https://user:s3cret@c.example.com"}, want: "has credentials in it"},
+		"TLS on http":               {cfg: "telemetry: { otlp: { endpoint: 'http://c.example.com', tls: { ca_file: /etc/ca.pem } } }\n", want: "apply only to an https endpoint"},
+		"OTEL TLS on http":          {env: map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c.example.com", "OTEL_EXPORTER_OTLP_CERTIFICATE": "/etc/ca.pem"}, want: "apply only to an https endpoint"},
+	} {
+		_, err := Resolve(parse(t, c.cfg), envOf(c.env))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: the password is in the error: %v", name, err)
+		}
+	}
+	if _, err := Resolve(parse(t, "telemetry: { otlp: { endpoint: 'https://c.example.com', tls: { ca_file: /etc/ca.pem } } }\n"), envOf(nil)); err != nil {
+		t.Errorf("TLS on https: %v", err)
+	}
+}

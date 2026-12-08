@@ -407,3 +407,31 @@ backends:
 		t.Errorf("currency in the message: %s", msg)
 	}
 }
+
+func TestURLCredentials(t *testing.T) {
+	withURL := func(backend string) string {
+		return strings.Replace(minimal, "      openai: { base_url: http://ollama.example.com:11434/v1 }\n", backend, 1)
+	}
+	msg := parseErr(t, withURL("      openai: { base_url: \"http://svc:s3cret@ollama.example.com/v1\" }\n"))
+	if !strings.Contains(msg, "has credentials in it: put them in auth.basic or auth.bearer") || strings.Contains(msg, "s3cret") {
+		t.Errorf("credentials in base_url: %s", msg)
+	}
+	if msg := parseErr(t, withURL("      openai: { base_url: \"http://ollama.example.com/v1\" }\n    tls: { ca_file: /etc/ca.pem }\n")); !strings.Contains(msg, "tls: applies only to https") {
+		t.Errorf("tls on http: %s", msg)
+	}
+	// A proxy may need credentials, so they're allowed there, and hidden wherever the URL is shown.
+	raw := withURL("      openai: { base_url: \"https://ollama.example.com/v1\" }\n    proxy_url: \"http://proxyuser:s3cret@proxy.example.com:3128\"\n")
+	cfg := mustParse(t, raw)
+	lines, err := Effective(cfg, []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lines {
+		if strings.Contains(l.Value, "s3cret") {
+			t.Errorf("check-config shows the proxy password: %s = %s", l.Key, l.Value)
+		}
+	}
+	if msg := parseErr(t, withURL("      openai: { base_url: \"https://ollama.example.com/v1\" }\n    proxy_url: \"ftp://u:s3cret@proxy.example.com\"\n")); strings.Contains(msg, "s3cret") {
+		t.Errorf("a validation error shows the proxy password: %s", msg)
+	}
+}

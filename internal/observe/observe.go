@@ -250,5 +250,5 @@ var (
 	// CostSources are where a known cost came from.
 	CostSources = []string{"local", "provider"}
 	// RelaxedSettings are the security relaxations aigw reports.
-	RelaxedSettings = []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "content_capture", "trace_logging"}
+	RelaxedSettings = []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "otlp_insecure_skip_verify", "content_capture", "trace_logging"}
 )

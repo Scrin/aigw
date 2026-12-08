@@ -109,13 +109,13 @@ Metrics can't be switched off: they are the complete record of what aigw does ([
 |---|---|---|
 | `backends[].name` | (required) | The model prefix: lowercase letters, digits, `_` or `-`. `ollama/gemma4:e2b` goes to the backend named `ollama`. |
 | `backends[].apis` | (required) | The APIs the backend speaks, each with its base URL. The MVP knows `openai`. |
-| `backends[].apis.<api>.base_url` | (required) | The API's base URL, e.g. `http://ollama.example.com:11434/v1`; aigw appends `/chat/completions` and so on. |
+| `backends[].apis.<api>.base_url` | (required) | The API's base URL, e.g. `http://ollama.example.com:11434/v1`; aigw appends `/chat/completions` and so on. Credentials in it (`http://user:pw@…`) are refused: they'd show in spans and logs. Use `auth`. |
 | `backends[].auth.bearer.token_file` | none | A file holding the token aigw sends as `Authorization: Bearer`. |
 | `backends[].auth.bearer.token_env` | none | Or an environment variable holding it. |
 | `backends[].auth.basic.username` | none | The Basic-auth username aigw sends. |
 | `backends[].auth.basic.password_file` | none | A file holding its password. |
 | `backends[].auth.basic.password_env` | none | Or an environment variable holding it. |
-| `backends[].tls` | system roots | Client TLS for an `https` backend ([TLS](#tls)). `insecure_skip_verify` is a security relaxation. |
+| `backends[].tls` | system roots | Client TLS for an `https` backend ([TLS](#tls)). On a backend with an `http` base URL it's an error: the settings would be ignored. `insecure_skip_verify` is a security relaxation. |
 | `backends[].timeouts.connect` | `timeouts.connect` | |
 | `backends[].timeouts.request` | `timeouts.request` | |
 | `backends[].timeouts.stream_idle` | `timeouts.stream_idle` | |
@@ -139,7 +139,7 @@ Metrics can't be switched off: they are the complete record of what aigw does ([
 | `backends[].pool.max_idle_conns` | `pool.max_idle_conns` | |
 | `backends[].pool.max_conns` | `pool.max_conns` | |
 | `backends[].pool.idle_conn_timeout` | `pool.idle_conn_timeout` | |
-| `backends[].proxy_url` | `HTTPS_PROXY` / `NO_PROXY` | An HTTP, HTTPS or SOCKS5 proxy for this backend. |
+| `backends[].proxy_url` | `HTTPS_PROXY` / `NO_PROXY` | An HTTP, HTTPS or SOCKS5 proxy for this backend. It may carry the proxy's credentials (`http://user:pw@proxy…`); aigw shows the URL with the password hidden. |
 | `backends[].provider` | from the API (`openai`) | Overrides the `gen_ai.provider.name` value on this backend's spans and metrics. |
 
 ### Defaults every backend inherits
@@ -329,11 +329,11 @@ Traces and logs are exported over OTLP. [Tracing](tracing.md) describes the span
 | Key | Default | Description |
 |---|---|---|
 | `telemetry.resource` | none | Extra resource attributes, e.g. `deployment.environment.name: prod`. `service.name` defaults to `aigw`. |
-| `telemetry.otlp.endpoint` | none | The OTLP endpoint traces and logs share: a base URL, to which HTTP adds `/v1/traces` or `/v1/logs`. |
+| `telemetry.otlp.endpoint` | none | The OTLP endpoint traces and logs share: a base URL, to which HTTP adds `/v1/traces` or `/v1/logs`. Credentials in it are refused, from the file or an `OTEL_*` variable: send them as headers. |
 | `telemetry.otlp.protocol` | `http/protobuf` | `http/protobuf` or `grpc`. |
 | `telemetry.otlp.headers_file` | none | A file of `key=value` headers sent with every export (lines or commas), e.g. a token. |
 | `telemetry.otlp.headers_env` | none | Or an environment variable holding them, in the `OTEL_EXPORTER_OTLP_HEADERS` form. |
-| `telemetry.otlp.tls` | system roots | Client TLS ([TLS](#tls)). |
+| `telemetry.otlp.tls` | system roots | Client TLS ([TLS](#tls)), for an `https` endpoint only. `insecure_skip_verify` here is a security relaxation (`otlp_insecure_skip_verify`). |
 | `telemetry.otlp.timeout` | `10s` | One export's timeout. |
 | `telemetry.otlp.compression` | `none` | `gzip` or `none`. |
 | `telemetry.<signal>.otlp.endpoint` | `telemetry.otlp` | Per-signal overrides of the shared connection: `telemetry.traces.otlp` and `telemetry.logs.otlp` take the same keys. |

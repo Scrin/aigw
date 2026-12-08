@@ -241,8 +241,14 @@ func (r *resolver) endpoint(signal, path string, own *config.OTLP) (Endpoint, er
 		}
 	}
 	if e.URL != "" {
-		if u, err := url.Parse(e.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			errs = append(errs, fmt.Errorf("%s endpoint %q isn't an http or https URL", signal, e.URL))
+		u, err := url.Parse(e.URL)
+		switch {
+		case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+			errs = append(errs, fmt.Errorf("%s endpoint %q isn't an http or https URL", signal, config.RedactURL(e.URL)))
+		case u.User != nil:
+			// Credentials in the URL would show wherever the endpoint does: check-config, errors, logs.
+			errs = append(errs, fmt.Errorf("%s endpoint %q has credentials in it: send them as headers instead (headers_file, or OTEL_EXPORTER_OTLP_HEADERS)",
+				signal, config.RedactURL(e.URL)))
 		}
 	}
 	r.line(key+"endpoint", e.URL, src)
@@ -347,6 +353,10 @@ func (r *resolver) endpoint(signal, path string, own *config.OTLP) (Endpoint, er
 		}
 	}
 	r.line(key+"tls", describeTLS(e.TLS), src)
+	if e.TLS != (config.TLS{}) && strings.HasPrefix(e.URL, "http://") {
+		// TLS settings on a plain-http endpoint would be silently ignored, the headers sent in the clear.
+		errs = append(errs, fmt.Errorf("%s: TLS settings apply only to an https endpoint, and %s is http", signal, e.URL))
+	}
 	return e, errors.Join(errs...)
 }
 

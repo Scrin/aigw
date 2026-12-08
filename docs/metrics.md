@@ -257,8 +257,8 @@ components.
 
 ## Config, build and lifecycle
 
-`setting` is `metrics_auth_none`, `anonymous_access`, `insecure_skip_verify` (with its backend), `content_capture`
-or `trace_logging`.
+`setting` is `metrics_auth_none`, `anonymous_access`, `insecure_skip_verify` (with its backend),
+`otlp_insecure_skip_verify`, `content_capture` or `trace_logging`.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|

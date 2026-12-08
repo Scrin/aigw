@@ -145,6 +145,7 @@ These weaken security; each is off by default, has to be set by name, is logged 
 | `metrics_auth_none` | `metrics.auth: none` leaves `/metrics` open. |
 | `anonymous_access` | `auth.anonymous` serves requests without credentials as a named client. |
 | `insecure_skip_verify` | A backend's TLS certificate isn't verified. |
+| `otlp_insecure_skip_verify` | The OTLP endpoint's TLS certificate isn't verified: its headers, and any captured content, go to a server nobody checked. |
 | `content_capture` | Prompts and responses go to the telemetry backends. |
 | `trace_logging` | `logging.level: trace` (or a component at trace) writes request and response bodies to the log. |
 

@@ -22,6 +22,7 @@ import (
 	"github.com/Scrin/aigw/internal/gateway"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/metrics"
+	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/telemetry"
@@ -245,6 +246,9 @@ func relaxations(cfg *config.Config, tel *telemetry.Settings, levels logging.Lev
 			out["insecure_skip_verify"] = append(out["insecure_skip_verify"], b.Name)
 		}
 	}
+	if (tel.TracesEnabled && tel.Traces.TLS.InsecureSkipVerify) || (tel.LogsEnabled && tel.Logs.TLS.InsecureSkipVerify) {
+		out["otlp_insecure_skip_verify"] = nil
+	}
 	capture := tel.CaptureContent.Any()
 	for _, b := range cfg.Backends {
 		if m, err := config.ParseCaptureMode(b.CaptureContent); err == nil && m.Any() {
@@ -267,13 +271,14 @@ func relaxations(cfg *config.Config, tel *telemetry.Settings, levels logging.Lev
 
 func warnRelaxations(ctx context.Context, log *slog.Logger, relaxed map[string][]string) {
 	msgs := map[string]string{
-		"metrics_auth_none":    "/metrics is open: metrics.auth is none",
-		"anonymous_access":     "anonymous access is on: requests without credentials are served",
-		"insecure_skip_verify": "TLS verification is off for some backends",
-		"content_capture":      "content capture is on: prompts and responses go to the telemetry backends",
-		"trace_logging":        "TRACE logging is on: request and response bodies go to the log",
+		"metrics_auth_none":         "/metrics is open: metrics.auth is none",
+		"anonymous_access":          "anonymous access is on: requests without credentials are served",
+		"insecure_skip_verify":      "TLS verification is off for some backends",
+		"otlp_insecure_skip_verify": "TLS verification is off for the OTLP endpoint: its headers and any captured content go to an unchecked server",
+		"content_capture":           "content capture is on: prompts and responses go to the telemetry backends",
+		"trace_logging":             "TRACE logging is on: request and response bodies go to the log",
 	}
-	for _, s := range []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "content_capture", "trace_logging"} {
+	for _, s := range observe.RelaxedSettings {
 		backends, ok := relaxed[s]
 		switch {
 		case ok && len(backends) > 0:
