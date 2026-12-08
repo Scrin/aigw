@@ -207,3 +207,26 @@ func TestEmbeddings(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+func TestFieldsAigwReadsAreExact(t *testing.T) {
+	for _, body := range []string{
+		`{"model":"a/m","messages":[],"stream":true,"Stream":false}`,
+		`{"model":"a/m","messages":[],"STREAM":true}`,
+		`{"model":"a/m","messages":[],"ſtream":true}`, // Go folds the long s to s
+		`{"model":"a/m","Model":"b/m","messages":[]}`,
+		`{"model":"a/m","messages":[],"stream":1}`,
+		`{"model":"a/m","messages":[],"stream":"true"}`,
+	} {
+		if _, err := (inbound{}).Parse(endpoint(opChat), []byte(body)); err == nil || err.Kind != api.ErrBadRequest {
+			t.Errorf("accepted %s", body)
+		}
+	}
+	for _, body := range []string{
+		`{"model":"a/m","messages":[],"stream":null}`,
+		`{"model":"a/m","messages":[],"Custom":1,"custom":2}`, // fields aigw doesn't read pass through as they are
+	} {
+		if _, err := (inbound{}).Parse(endpoint(opChat), []byte(body)); err != nil {
+			t.Errorf("refused %s: %v", body, err)
+		}
+	}
+}

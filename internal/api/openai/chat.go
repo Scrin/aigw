@@ -3,6 +3,8 @@ package openai
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -17,11 +19,49 @@ type body struct {
 	raw map[string]json.RawMessage
 }
 
+// interpreted are the request's top-level fields aigw reads itself. Go's JSON decoding matches field names whatever
+// their case, and backends differ, so a request with "stream" and "Stream" could mean one thing to aigw and another to
+// the backend: streaming past metering, say. Such fields must be written exactly.
+var interpreted = []string{
+	"model", "stream", "stream_options", "usage", "messages", "input", "instructions", "tools",
+	"temperature", "top_p", "seed", "frequency_penalty", "presence_penalty", "max_tokens", "max_completion_tokens",
+	"max_output_tokens", "stop", "n", "reasoning_effort", "reasoning", "response_format", "text",
+	"previous_response_id", "encoding_format",
+}
+
+// checkFields refuses a field written as one aigw reads in another case, and a stream flag that isn't a boolean,
+// which backends may read more leniently than aigw.
+func checkFields(raw map[string]json.RawMessage) *api.Error {
+	keys := make([]string, 0, len(raw))
+	for k := range raw {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		for _, want := range interpreted {
+			if k != want && strings.EqualFold(k, want) {
+				return api.Errorf(api.ErrBadRequest, "invalid_field", fmt.Sprintf("the field %q must be written %q", k, want))
+			}
+		}
+	}
+	if v, ok := raw["stream"]; ok {
+		switch string(bytes.TrimSpace(v)) {
+		case "true", "false", "null":
+		default:
+			return api.Errorf(api.ErrBadRequest, "invalid_stream", `"stream" must be true or false`)
+		}
+	}
+	return nil
+}
+
 // Parse reads an inference request: a JSON object with a model.
 func (inbound) Parse(ep api.Endpoint, b []byte) (*api.Request, *api.Error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil || raw == nil {
 		return nil, api.Errorf(api.ErrBadRequest, "invalid_json", "the request body isn't a JSON object")
+	}
+	if err := checkFields(raw); err != nil {
+		return nil, err
 	}
 	var model string
 	if err := json.Unmarshal(raw["model"], &model); err != nil || model == "" {

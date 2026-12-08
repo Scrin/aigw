@@ -47,6 +47,8 @@ For `POST /v1/chat/completions`:
 2. The inbound side finds the credential (OpenAI: the `Authorization` header) and `auth` checks it.
 3. The inbound side parses the body into an `api.Request`: the model as the client named it, streaming, whether
    the client asked for usage, the parameters for the span, and the module's own representation, opaque to the core.
+   The fields aigw reads must be written exactly as the API names them: a case variant (`"Stream"` beside
+   `"stream"`) is refused, because aigw and the backend could each read a different one.
 4. The router looks the model up among the aliases, else splits it on its first `/` (a default backend takes names
    without one), and checks, in order: the backend exists and the client may use it (one 404 for both), its first
    discovery succeeded (else 503), and it serves the model (else 404, unless it forwards unknown models). From here
