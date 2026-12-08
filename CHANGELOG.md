@@ -76,6 +76,18 @@ every request measured and traced.
   strict: an unknown key stops startup.
 - Readiness by any backend, all backends or always; graceful shutdown with a grace period.
 
+### Limits
+
+- Limits on what a client or a backend can make aigw hold:
+  - request bodies per client;
+  - responses that aren't streamed (`max_response_body`);
+  - a deadline for a request's body and for each write to a client;
+  - a bounded queue of password checks, past which a flood gets a 503.
+- Inference requests must have a JSON body, so pages on origins CORS doesn't allow can't call aigw through a
+  visitor's browser.
+- HTTP methods outside the standard nine are recorded as `_OTHER`. Fields aigw reads must be written exactly, and
+  credentials are refused in backend and OTLP URLs.
+
 ### Known limitations
 
 - Only the OpenAI API, inbound and outbound. The core is ready for an Anthropic-compatible API and for translation
