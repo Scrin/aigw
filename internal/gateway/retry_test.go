@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrin/aigw/internal/api"
 	"github.com/Scrin/aigw/internal/testutil"
 )
 
@@ -189,4 +192,39 @@ func TestClientGoneCancelsTheBackend(t *testing.T) {
 	resp.Body.Close()
 	waitFor(t, "cancelled", outcome(h, "cancelled"))
 	waitFor(t, "the stream gauge to drop", func() bool { return h.metric("aigw_streams_active", nil) == 0 })
+}
+
+func TestBodyCutShortIsNoAnswer(t *testing.T) {
+	// Retried, like a connection lost before the answer: nothing reached the client yet.
+	h, fake := oneBackend(t, harnessOptions{})
+	fake.Script(testutil.Step{CutBody: true})
+	resp := h.post("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, "alpha/m1", ""))
+	if body := readBody(t, resp); resp.StatusCode != 200 || !strings.Contains(body, `"choices"`) {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	waitFor(t, "ok", outcome(h, "ok"))
+	if v := h.metric("aigw_upstream_attempts_total", map[string]string{"outcome": "connection_lost"}); v != 1 {
+		t.Errorf("the cut attempt: %v", v)
+	}
+
+	// Without retries, the client gets aigw's 502, never the truncated body with the backend's 200.
+	h, fake = oneBackend(t, harnessOptions{backendExtra: "    retries: { max: 0 }\n"})
+	fake.Script(testutil.Step{CutBody: true})
+	resp = h.post("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, "alpha/m1", ""))
+	if body := readBody(t, resp); resp.StatusCode != 502 || !strings.Contains(body, "backend_unreachable") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	waitFor(t, "upstream_unreachable", outcome(h, "upstream_unreachable"))
+}
+
+func TestReadWholeAfterCancel(t *testing.T) {
+	// A clean end of the body while the attempt's context is live is a whole body; after it's done, its cause.
+	if b, err := readWhole(context.Background(), strings.NewReader("{}")); err != nil || string(b) != "{}" {
+		t.Errorf("live: %q %v", b, err)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(api.ErrShutdown)
+	if _, err := readWhole(ctx, strings.NewReader("{")); !errors.Is(err, api.ErrShutdown) {
+		t.Errorf("cancelled: %v", err)
+	}
 }

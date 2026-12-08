@@ -30,6 +30,8 @@ type Step struct {
 	Body       string
 	// Drop closes the connection without answering.
 	Drop bool
+	// CutBody answers 200 with the headers and part of the body, then closes the connection: a response cut short.
+	CutBody bool
 	// Stall waits before answering.
 	Stall time.Duration
 	// StallAfter, for a stream, waits StallFor after this many chunks.
@@ -161,6 +163,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if step.Drop {
+		drop(w)
+		return
+	}
+	if step.CutBody {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"id":"chatcmpl-1","object":`)
 		drop(w)
 		return
 	}

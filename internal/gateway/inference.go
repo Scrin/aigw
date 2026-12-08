@@ -363,10 +363,13 @@ func (c *call) try(parent context.Context, n int) *attempt {
 		c.g.obs.HTTPClientRequest(c.be.Name, host, resp.StatusCode, "", time.Since(start))
 		return a // the body is relayed, and the span ended, when the stream ends
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		a.body, err = io.ReadAll(resp.Body)
+		a.body, err = readWhole(ctx, resp.Body)
 		_ = resp.Body.Close()
 		if err != nil {
+			// A body cut short is no answer: the call goes on as one that got none, retried when that's safe, rather
+			// than passing a truncated body on with the backend's 200.
 			a.outcome, a.err = c.errorOutcome(ctx, err), err
+			a.status, a.body = 0, nil
 			c.g.obs.HTTPClientRequest(c.be.Name, host, resp.StatusCode, a.outcome, time.Since(start))
 			span.SetAttributes(attribute.String("error.type", a.outcome))
 			span.SetStatus(codes.Error, err.Error())
@@ -388,6 +391,17 @@ func (c *call) try(parent context.Context, n int) *attempt {
 	}
 	span.End()
 	return a
+}
+
+// readWhole reads a response body that isn't streamed. net/http's transport can report a read its context cut short
+// as a clean end of the body, so a body counts as whole only while the attempt's context is live; once it's done, its
+// cause is the error.
+func readWhole(ctx context.Context, r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(r)
+	if err == nil && ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
+	return b, err
 }
 
 func (a *attempt) end() {
