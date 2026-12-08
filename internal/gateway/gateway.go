@@ -193,6 +193,14 @@ func (rq *request) authenticate() bool {
 		span.SetAttributes(attribute.Float64("aigw.auth.wait", o.Wait.Seconds()))
 	}
 	span.SetAttributes(attribute.String("aigw.auth.result", o.Result))
+	if o.Result == auth.ResultBusy {
+		span.SetAttributes(attribute.String("error.type", "auth_busy"))
+		rq.w.Header().Set("Retry-After", auth.RetryAfter)
+		rq.in.WriteError(rq.w, api.Errorf(api.ErrUnavailable, "busy",
+			"too many password checks are waiting; try again shortly, or use a bearer token"), "")
+		rq.logLine(http.StatusServiceUnavailable, "auth_busy", nil)
+		return false
+	}
 	if !o.OK() {
 		msg := "invalid credentials"
 		if o.Result == auth.ResultMissing {

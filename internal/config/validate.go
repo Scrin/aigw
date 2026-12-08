@@ -176,8 +176,11 @@ func (c *Config) validateAuth(e *errs) {
 	if a.Cache.MaxEntries < 0 {
 		e.add("auth.cache.max_entries", "can't be negative")
 	}
+	if a.PasswordCheckQueue < 0 {
+		e.add("auth.password_check_queue", "can't be negative (0 turns away every check that would wait)")
+	}
 	if a.PasswordCheckConcurrency < 0 {
-		e.add("auth.password_check_concurrency", "can't be negative (0 means the number of CPUs)")
+		e.add("auth.password_check_concurrency", "can't be negative (0 means the CPUs aigw may use)")
 	}
 	if a.Anonymous != nil && c.client(a.Anonymous.Client) == nil {
 		e.add("auth.anonymous.client", "no client is named %q; name an entry in clients", a.Anonymous.Client)

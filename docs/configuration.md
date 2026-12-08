@@ -75,7 +75,8 @@ A client is a name and one or both credentials. The name labels metrics, spans a
 | `auth.realm` | `aigw` | The realm in `WWW-Authenticate` on 401s. |
 | `auth.cache.ttl` | `5m` | How long a successful Basic-auth check is remembered, so the next request doesn't pay for argon2id. `0` turns the cache off. |
 | `auth.cache.max_entries` | `10000` | The cache's size; the least recently used entry goes first. |
-| `auth.password_check_concurrency` | `0` (CPUs) | How many argon2id checks run at once; others wait, so a flood of attempts can't exhaust memory. |
+| `auth.password_check_concurrency` | `0` (the CPUs aigw may use) | How many argon2id checks run at once, each in each realm (API and `/metrics`). A check holds argon2id's memory while it runs, 19 MiB with `aigw hash`'s parameters, so this bounds what a flood of attempts can use: 4 checks at once are under 80 MiB a realm. `0` takes `GOMAXPROCS`, the CPUs aigw may use, which follows a container's CPU limit. |
+| `auth.password_check_queue` | `64` | How many checks may wait for a slot, per realm. One more is turned away at once with a 503 and `Retry-After` (`result="busy"`), instead of queuing without bound. With a check taking some 50 ms, 64 waiting keep a login's wait under a second on four cores. A flood still delays Basic-auth clients whose credentials aren't cached; bearer tokens never wait, so they suit automated clients. |
 | `auth.anonymous.client` | off | A client in `clients` that requests without any credentials act as. Requests with wrong credentials still get 401. A security relaxation: logged at startup and shown in `aigw_config_relaxed_security`. |
 
 Bearer tokens are high-entropy, so they're checked by SHA-256; Basic-auth passwords may not be, so they're checked

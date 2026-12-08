@@ -66,8 +66,9 @@ let a client grow the series without bound. The SERVER span's name and `http.req
 ## Authentication
 
 `realm` is `api` or `metrics`; `scheme` is `bearer`, `basic` or `none`; `result` is `ok`, `missing`, `malformed`,
-`unknown` (no such token or user), `wrong_secret`, `unsupported_scheme` or `anonymous` (a request without
-credentials served as the anonymous client).
+`unknown` (no such token or user), `wrong_secret`, `unsupported_scheme`, `anonymous` (a request without
+credentials served as the anonymous client) or `busy` (a password check turned away because
+`auth.password_check_queue` checks were already waiting).
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|

@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Scrin/aigw/internal/clock"
@@ -33,10 +34,16 @@ const (
 	ResultWrongSecret = "wrong_secret"
 	ResultUnsupported = "unsupported_scheme"
 	ResultAnonymous   = "anonymous"
+	// ResultBusy is a password check turned away because too many were already waiting for a slot.
+	ResultBusy = "busy"
 )
 
 // Results lists every result, for metrics that start every series at zero.
-var Results = []string{ResultOK, ResultMissing, ResultMalformed, ResultUnknown, ResultWrongSecret, ResultUnsupported, ResultAnonymous}
+var Results = []string{ResultOK, ResultMissing, ResultMalformed, ResultUnknown, ResultWrongSecret, ResultUnsupported, ResultAnonymous, ResultBusy}
+
+// RetryAfter is what a client turned away as busy is told to wait, in seconds: a check takes tens of milliseconds,
+// so a second lets the queue drain.
+const RetryAfter = "1"
 
 // Schemes lists every scheme.
 var Schemes = []string{SchemeBearer, SchemeBasic, SchemeNone}
@@ -121,8 +128,10 @@ type Options struct {
 	CacheTTL    time.Duration
 	CacheSize   int
 	Concurrency int
-	Observer    observe.Auth
-	Clock       clock.Clock
+	// Queue bounds the checks waiting for a slot; one more is turned away as ResultBusy.
+	Queue    int
+	Observer observe.Auth
+	Clock    clock.Clock
 }
 
 // Authenticator checks credentials for one realm.
@@ -134,6 +143,8 @@ type Authenticator struct {
 	open      bool
 	cache     *cache
 	sem       chan struct{}
+	queue     int64
+	waiting   atomic.Int64
 	obs       observe.Auth
 	clk       clock.Clock
 	dummy     *Hash
@@ -153,11 +164,13 @@ func New(o Options) (*Authenticator, error) {
 		o.Clock = clock.Real{}
 	}
 	if o.Concurrency <= 0 {
-		o.Concurrency = runtime.NumCPU()
+		// The CPUs aigw may use, which follows a container's CPU limit, unlike NumCPU: each check holds argon2id's
+		// memory (19 MiB with aigw hash's parameters) while it runs.
+		o.Concurrency = runtime.GOMAXPROCS(0)
 	}
 	a := &Authenticator{
 		realm: o.Realm, tokens: map[[32]byte]string{}, users: map[string]user{}, anonymous: o.Anonymous, open: o.Open,
-		sem: make(chan struct{}, o.Concurrency), obs: o.Observer, clk: o.Clock,
+		sem: make(chan struct{}, o.Concurrency), queue: int64(o.Queue), obs: o.Observer, clk: o.Clock,
 	}
 	if o.CacheTTL > 0 && o.CacheSize > 0 {
 		a.cache = newCache(o.CacheSize, o.CacheTTL, o.Clock, o.Observer)
@@ -236,14 +249,26 @@ func (a *Authenticator) checkBasic(ctx context.Context, c Credential) Outcome {
 		return o
 	}
 	start := a.clk.Now()
-	a.obs.PasswordChecksWaiting(1)
 	select {
 	case a.sem <- struct{}{}:
-		a.obs.PasswordChecksWaiting(-1)
-	case <-ctx.Done():
-		a.obs.PasswordChecksWaiting(-1)
-		o.Result = ResultWrongSecret
-		return o
+	default:
+		// No slot free: wait, unless too many already do.
+		if a.waiting.Add(1) > a.queue {
+			a.waiting.Add(-1)
+			o.Result = ResultBusy
+			return o
+		}
+		a.obs.PasswordChecksWaiting(1)
+		select {
+		case a.sem <- struct{}{}:
+			a.waiting.Add(-1)
+			a.obs.PasswordChecksWaiting(-1)
+		case <-ctx.Done():
+			a.waiting.Add(-1)
+			a.obs.PasswordChecksWaiting(-1)
+			o.Result = ResultWrongSecret
+			return o
+		}
 	}
 	o.Wait = a.clk.Now().Sub(start)
 	a.obs.PasswordCheckWait(o.Wait)
@@ -280,6 +305,7 @@ func ForAPI(cfg *config.Config, obs observe.Auth, clk clock.Clock) (*Authenticat
 	return New(Options{
 		Realm: RealmAPI, Identities: ids, Anonymous: cfg.AnonymousClient(),
 		CacheTTL: cfg.Auth.Cache.TTL.D(), CacheSize: cfg.Auth.Cache.MaxEntries, Concurrency: cfg.Auth.PasswordCheckConcurrency,
+		Queue:    cfg.Auth.PasswordCheckQueue,
 		Observer: obs, Clock: clk,
 	})
 }
@@ -294,6 +320,7 @@ func ForMetrics(cfg *config.Config, obs observe.Auth, clk clock.Clock) (*Authent
 		Realm: RealmMetrics, Open: m.None,
 		Identities: []Identity{{Name: MetricsClient, TokenHashes: m.BearerTokenHashes, Basic: m.Basic}},
 		CacheTTL:   cfg.Auth.Cache.TTL.D(), CacheSize: cfg.Auth.Cache.MaxEntries, Concurrency: cfg.Auth.PasswordCheckConcurrency,
+		Queue:    cfg.Auth.PasswordCheckQueue,
 		Observer: obs, Clock: clk,
 	})
 }

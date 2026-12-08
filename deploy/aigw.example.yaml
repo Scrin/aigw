@@ -22,7 +22,8 @@ server:
 auth:
   realm: aigw
   cache: { ttl: 5m, max_entries: 10000 }
-  password_check_concurrency: 0    # 0 = the number of CPUs
+  password_check_concurrency: 0    # 0 = the CPUs aigw may use (GOMAXPROCS, which follows a container's CPU limit)
+  password_check_queue: 64         # checks waiting for a slot at most; past it, 503 busy
   # anonymous: { client: guest }   # requests without credentials act as client "guest", an entry in clients
 
 headers:                           # extra headers for every backend; a backend's own lists add to these

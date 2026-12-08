@@ -245,6 +245,11 @@ func (s *Server) metricsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.o.MetricsAuth != nil {
 			o := s.o.MetricsAuth.Check(r.Context(), auth.FromAuthorization(r.Header.Get("Authorization")))
+			if o.Result == auth.ResultBusy {
+				w.Header().Set("Retry-After", auth.RetryAfter)
+				http.Error(w, "too many password checks are waiting; try again shortly", http.StatusServiceUnavailable)
+				return
+			}
 			if !o.OK() {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="`+s.cfg.Auth.Realm+`", Basic realm="`+s.cfg.Auth.Realm+`"`)
 				http.Error(w, "unauthorised: /metrics needs its own credential", http.StatusUnauthorized)

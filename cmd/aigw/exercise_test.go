@@ -109,6 +109,8 @@ func newExercise(t *testing.T) *exercise {
 server: { listen: "127.0.0.1:0", shutdown_grace: 300ms, cors: { allowed_origins: ["https://app.example.com"] } }
 auth:
   cache: { ttl: 300ms, max_entries: 1 }
+  password_check_concurrency: 1
+  password_check_queue: 1
   anonymous: { client: guest }
 clients:
   - { name: agent, bearer_token_hashes: [%q] }
@@ -280,6 +282,20 @@ func (x *exercise) authentication() {
 	time.Sleep(350 * time.Millisecond)
 	c, _ = x.do("GET", "/v1/models", basic("bob", "pw-bob"), "", nil) // bob's entry has expired
 	x.expect("bob again", c, 200)
+	// A burst of password checks: one runs, one waits, the rest are turned away as busy.
+	codes := make(chan int, 8)
+	for range 8 {
+		go func() { c, _ := x.do("GET", "/v1/models", basic("alice", "nope"), "", nil); codes <- c }()
+	}
+	busy := 0
+	for range 8 {
+		if <-codes == http.StatusServiceUnavailable {
+			busy++
+		}
+	}
+	if busy == 0 {
+		x.t.Error("a burst of password checks past the queue turned none away")
+	}
 }
 
 func (x *exercise) rejections() {

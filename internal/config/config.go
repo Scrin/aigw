@@ -93,6 +93,7 @@ type Auth struct {
 	Realm                    string     `yaml:"realm"`
 	Cache                    AuthCache  `yaml:"cache"`
 	PasswordCheckConcurrency int        `yaml:"password_check_concurrency"`
+	PasswordCheckQueue       int        `yaml:"password_check_queue"`
 	Anonymous                *Anonymous `yaml:"anonymous"`
 }
 
@@ -468,7 +469,12 @@ func Default() *Config {
 			TraceHeaders:  TraceHeaders{TraceResponse: true, XTraceID: true},
 			CORS:          CORS{AllowedOrigins: []string{"*"}, MaxAge: Duration(10 * time.Minute)},
 		},
-		Auth: Auth{Realm: "aigw", Cache: AuthCache{TTL: Duration(5 * time.Minute), MaxEntries: 10000}},
+		Auth: Auth{
+			Realm: "aigw", Cache: AuthCache{TTL: Duration(5 * time.Minute), MaxEntries: 10000},
+			// Checks waiting for a slot, at most: past it, a flood is turned away instead of queuing without bound.
+			// With a check taking some 50 ms, 64 waiting keep a login's wait under a second on four cores.
+			PasswordCheckQueue: 64,
+		},
 		Timeouts: Timeouts{
 			Connect: Dur(10 * time.Second), Request: Dur(10 * time.Minute), StreamIdle: Dur(2 * time.Minute),
 		},

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -184,7 +185,7 @@ func TestOpen(t *testing.T) {
 }
 
 func TestConcurrencyBoundGivesUpWithTheRequest(t *testing.T) {
-	a, rec := newTestAuth(t, Options{Concurrency: 1})
+	a, rec := newTestAuth(t, Options{Concurrency: 1, Queue: 1})
 	a.sem <- struct{}{} // the only slot is taken
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
@@ -228,5 +229,37 @@ func TestHashes(t *testing.T) {
 		if _, err := ParseHash(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+func TestQueueBoundTurnsAway(t *testing.T) {
+	a, rec := newTestAuth(t, Options{Concurrency: 1, Queue: 1})
+	a.sem <- struct{}{} // the only slot is taken
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	waiting := make(chan Outcome)
+	go func() { waiting <- a.Check(ctx, FromAuthorization(basicHeader("ui", "hunter2"))) }()
+	for a.waiting.Load() != 1 {
+		time.Sleep(time.Millisecond)
+	}
+	// One check waits; the next is turned away at once, instead of queuing without bound.
+	if o := a.Check(context.Background(), FromAuthorization(basicHeader("ui", "hunter2"))); o.Result != ResultBusy {
+		t.Errorf("past the queue: %+v", o)
+	}
+	<-a.sem
+	if o := <-waiting; !o.OK() {
+		t.Errorf("the waiting check, once a slot freed: %+v", o)
+	}
+	rec.mu.Lock()
+	busy := slices.Contains(rec.attempts, "api/basic/busy")
+	rec.mu.Unlock()
+	if !busy {
+		t.Errorf("busy not counted: %v", rec.attempts)
+	}
+	// Bearer tokens never wait.
+	b, _ := newTestAuth(t, Options{Concurrency: 1})
+	b.sem <- struct{}{}
+	if o := b.Check(context.Background(), FromAuthorization("Bearer aigw_token1")); !o.OK() {
+		t.Errorf("bearer behind a full queue: %+v", o)
 	}
 }
