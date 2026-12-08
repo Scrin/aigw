@@ -51,6 +51,9 @@ at the backend (load, a cold model); rising token counts per operation point at 
 ## HTTP
 
 Every request aigw serves, on every route: the API, probes, `/metrics`, and unmatched paths (`http_route="unmatched"`).
+`http_request_method` is the request's method when it's one of the standard nine (`GET`, `HEAD`, `POST`, `PUT`,
+`PATCH`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE`), else `_OTHER`, as the HTTP conventions say: any other value would
+let a client grow the series without bound. The SERVER span's name and `http.request.method` use the same value.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|

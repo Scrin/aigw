@@ -21,6 +21,7 @@ import (
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/metrics"
 	"github.com/Scrin/aigw/internal/observe"
+	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/testutil"
 )
 
@@ -297,7 +298,9 @@ func (x *exercise) rejections() {
 		c, _ := x.do("POST", r.path, r.authz, r.body, nil)
 		x.expect(r.what, c, r.status)
 	}
-	c, _ := x.do("GET", "/v1/responses/resp_1", agent, "", nil)
+	c, _ := x.do("BREW", "/v1/models", "", "", nil) // an invented method, recorded as _OTHER
+	x.expect("an unknown method", c, 404)
+	c, _ = x.do("GET", "/v1/responses/resp_1", agent, "", nil)
 	x.expect("unsupported_endpoint", c, 404)
 	c, _ = x.do("POST", "/echo/v1/say", "", `{"model":"main/m1"}`, map[string]string{"X-Echo-Key": "aigw_agent"})
 	x.expect("no_translator", c, 400)
@@ -488,6 +491,7 @@ func (x *exercise) shutdown() {
 func labelSets() map[string]map[string][]string {
 	return map[string]map[string][]string{
 		"aigw_requests_total":                    {"outcome": observe.RequestOutcomes},
+		"http_server_request_duration_seconds":   {"http_request_method": {"GET", "POST", "OPTIONS", server.Other}},
 		"aigw_cost_decisions_total":              {"decision": observe.CostDecisions},
 		"aigw_cost_total":                        {"source": observe.CostSources},
 		"aigw_request_rejections_total":          {"reason": observe.RejectionReasons},

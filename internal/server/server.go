@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -290,6 +291,24 @@ func (s *Server) isTrusted(a netip.Addr) bool {
 	return false
 }
 
+// Methods are the HTTP methods a request is recorded under; any other is Other. net/http accepts any token as a
+// method, so taking it as it came would let anyone, before authentication, grow the metrics without bound.
+var Methods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+	http.MethodConnect, http.MethodOptions, http.MethodTrace,
+}
+
+// Other is the method of a request whose method isn't one of Methods, as the HTTP conventions name it.
+const Other = "_OTHER"
+
+// Method is the method a request is recorded under: its own when it's a known one, else Other.
+func Method(m string) string {
+	if slices.Contains(Methods, m) {
+		return m
+	}
+	return Other
+}
+
 func (s *Server) middleware(route string, h http.Handler, traced, counted bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -310,12 +329,13 @@ func (s *Server) middleware(route string, h http.Handler, traced, counted bool) 
 		r.Body = body
 
 		var span trace.Span
+		method := Method(r.Method)
 		if traced && s.o.Telemetry != nil {
 			ctx = s.o.Telemetry.Propagator.Extract(ctx, propagation.HeaderCarrier(r.Header))
-			name := r.Method + " " + route
+			name := method + " " + route
 			ctx, span = s.o.Telemetry.Tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer),
 				trace.WithAttributes(
-					attribute.String("http.request.method", r.Method),
+					attribute.String("http.request.method", method),
 					attribute.String("http.route", route),
 					attribute.String("url.path", r.URL.Path),
 					attribute.String("client.address", clientAddr),
@@ -344,7 +364,7 @@ func (s *Server) middleware(route string, h http.Handler, traced, counted bool) 
 			span.End()
 		}
 		s.o.Observer.HTTPActive(route, -1)
-		s.o.Observer.HTTPRequest(r.Method, route, status, time.Since(start), body.n, rw.n)
+		s.o.Observer.HTTPRequest(method, route, status, time.Since(start), body.n, rw.n)
 	})
 }
 
