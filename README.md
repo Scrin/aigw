@@ -33,7 +33,7 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
 Make a client token and a `/metrics` token, and write the config:
 
 ```sh
-docker run --rm ghcr.io/scrin/aigw:edge token   # twice: once for the client, once for /metrics
+docker run --rm ghcr.io/scrin/aigw:0.1 token   # twice: once for the client, once for /metrics
 ```
 
 ```yaml
@@ -51,7 +51,7 @@ backends:
 ```
 
 ```sh
-docker run -d -p 8080:8080 -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:edge
+docker run -d -p 8080:8080 -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.1
 curl -H "Authorization: Bearer aigw_…" http://localhost:8080/v1/models
 ```
 
@@ -68,7 +68,7 @@ at the backend. The [metrics](docs/metrics.md) and [tracing](docs/tracing.md) re
 ## Documentation
 
 [`docs/`](docs/README.md) has the configuration reference, the metrics reference, tracing and content capture,
-operations, and how aigw is built.
+operations, and how aigw is built. [`CHANGELOG.md`](CHANGELOG.md) has what each release changed.
 
 ## Licence
 

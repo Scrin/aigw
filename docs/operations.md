@@ -3,17 +3,27 @@
 ## The image
 
 The image is `ghcr.io/scrin/aigw`: a static binary on distroless (`static-debian13:nonroot`), running as UID 65532,
-with no shell. It reads `/etc/aigw/aigw.yaml` unless `--config` or `AIGW_CONFIG` says otherwise, and listens on
-`:8080`. Tags: `edge` from the main branch, `sha-<commit>`, and `v<version>` and `<major>.<minor>` for releases.
+with no shell, for `linux/amd64` and `linux/arm64`. It reads `/etc/aigw/aigw.yaml` unless `--config` or
+`AIGW_CONFIG` says otherwise, and listens on `:8080`. Tags:
+
+| Tag | Is | Use it for |
+|---|---|---|
+| `v<version>`, e.g. `v0.1.0` | one release, never moved | pinning exactly |
+| `<major>.<minor>`, e.g. `0.1` | the newest release of that minor version | following fixes within it |
+| `latest` | the newest release | trying aigw out |
+| `edge` | the main branch, rebuilt on every change | testing what's next; not for production |
+| `sha-<commit>` | one commit of the main branch | pinning a build of `edge` |
+
+Each image carries an SBOM and build provenance.
 
 ```sh
 docker run -d --name aigw -p 8080:8080 \
   -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro \
   -v /srv/aigw/secrets:/run/secrets:ro \
-  ghcr.io/scrin/aigw:edge
+  ghcr.io/scrin/aigw:0.1
 ```
 
-Check a config before deploying it: `docker run --rm -v …:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:edge check-config`.
+Check a config before deploying it: `docker run --rm -v …:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.1 check-config`.
 The licence and third-party notices are in `/usr/share/doc/aigw/`; `aigw version --notices` prints the notices.
 
 ## Backends
