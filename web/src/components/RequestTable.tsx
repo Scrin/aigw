@@ -21,7 +21,17 @@ export function firstChunk(v: RequestView): number | undefined {
   return v.first_chunk ? (Date.parse(v.first_chunk) - Date.parse(v.arrived)) / 1000 : undefined
 }
 
-const Row = memo(function Row({ v, now, onPick }: { v: RequestView; now: number; onPick: (id: string) => void }) {
+const Row = memo(function Row({
+  v,
+  now,
+  onPick,
+  ended,
+}: {
+  v: RequestView
+  now: number
+  onPick: (id: string) => void
+  ended: boolean
+}) {
   const m = modelOf(v)
   const live = v.phase !== 'done' && v.phase !== 'rejected'
   return (
@@ -33,7 +43,9 @@ const Row = memo(function Row({ v, now, onPick }: { v: RequestView; now: number;
         if (e.key === 'Enter') onPick(v.id)
       }}
     >
-      <td className="py-1.5 pr-3 font-mono text-zinc-400 tabular-nums">{formatClock(v.arrived)}</td>
+      <td className="py-1.5 pr-3 font-mono text-zinc-400 tabular-nums">
+        {formatClock(ended && v.ended ? v.ended : v.arrived)}
+      </td>
       <td className="pr-3">{v.client}</td>
       <td className="pr-3 font-mono text-xs text-zinc-400">{v.client_address}</td>
       <td className="max-w-80 truncate pr-3" title={m.real ? `${m.named} → ${m.real}` : m.named}>
@@ -57,17 +69,20 @@ const Row = memo(function Row({ v, now, onPick }: { v: RequestView; now: number;
   )
 })
 
-/** Requests, one a row; a row opens the request. */
+/** Requests, one a row; a row opens the request. Finished ones show when they ended, the order they come in; those in
+ * flight when they arrived, and their time so far. */
 export function RequestTable({
   requests,
   now,
   onPick,
   empty,
+  ended = false,
 }: {
   requests: RequestView[]
   now: number
   onPick: (id: string) => void
   empty: string
+  ended?: boolean
 }) {
   if (requests.length === 0) return <p className="py-3 text-zinc-500">{empty}</p>
   return (
@@ -75,7 +90,7 @@ export function RequestTable({
       <table className="w-full text-left text-sm">
         <thead className="text-xs text-zinc-500">
           <tr>
-            <th className="pb-1 font-normal">Arrived</th>
+            <th className="pb-1 font-normal">{ended ? 'Ended' : 'Arrived'}</th>
             <th className="pb-1 font-normal">Client</th>
             <th className="pb-1 font-normal">Address</th>
             <th className="pb-1 font-normal">Model</th>
@@ -91,9 +106,11 @@ export function RequestTable({
           </tr>
         </thead>
         <tbody>
-          {requests.map((v) => (
-            <Row key={v.id} v={v} now={now} onPick={onPick} />
-          ))}
+          {requests.map((v) => {
+            // A finished request's row doesn't change with the time, so it isn't drawn again as the clock ticks.
+            const finished = v.phase === 'done' || v.phase === 'rejected'
+            return <Row key={v.id} v={v} now={finished ? 0 : now} onPick={onPick} ended={ended} />
+          })}
         </tbody>
       </table>
     </div>

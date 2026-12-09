@@ -2197,6 +2197,199 @@
         }
       ],
       "id": 32
+    },
+    {
+      "type": "row",
+      "title": "Web UI",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 148,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 47
+    },
+    {
+      "type": "timeseries",
+      "title": "Streams and sessions",
+      "description": "Pages following the live view, and logins in force.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 149,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(aigw_ui_streams)",
+          "legendFormat": "streams open",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(aigw_ui_sessions)",
+          "legendFormat": "sessions",
+          "refId": "B"
+        }
+      ],
+      "id": 48
+    },
+    {
+      "type": "timeseries",
+      "title": "Streams ended and refused",
+      "description": "Why streams ended: slow means a page or proxy can't keep up; limit means ui.stream.max_streams were open.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 149,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (reason) (rate(aigw_ui_stream_ends_total[$__rate_interval]))",
+          "legendFormat": "ended: {{reason}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (reason) (rate(aigw_ui_streams_refused_total[$__rate_interval]))",
+          "legendFormat": "refused: {{reason}}",
+          "refId": "B"
+        }
+      ],
+      "id": 49
+    },
+    {
+      "type": "timeseries",
+      "title": "Refused UI requests",
+      "description": "UI requests refused before their handler: unknown_host and cross_site are other sites trying; unauthenticated with wrong UI passwords is guessing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 149,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (reason) (rate(aigw_ui_refused_total[$__rate_interval]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (result) (rate(aigw_auth_attempts_total{realm=\"ui\",result!=\"ok\"}[$__rate_interval]))",
+          "legendFormat": "login: {{result}}",
+          "refId": "B"
+        }
+      ],
+      "id": 50
     }
   ]
 }

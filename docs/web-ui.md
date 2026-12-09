@@ -13,6 +13,8 @@ ui:
         basic: { username: alice, password_hash: "$argon2id$…" }   # from `aigw hash`
 ```
 
+![The overview: requests in flight and per second, errors, refusals, output tokens and chunks per second, p95 latency and time to first chunk; totals since startup; charts of requests, tokens and requests in flight; the requests in flight and the latest finished](images/web-ui-overview.png)
+
 ## Serving it
 
 The UI is part of the binary in the image. A binary built from source without `-tags embed` has no UI, and refuses
@@ -40,6 +42,8 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
   outcome, and searchable by ID, trace ID (paste a client's `X-Trace-Id`), model, client or address. A request opens
   beside the list with everything aigw knows of it: its user agent, what its model resolved to, its attempts and
   retries, time to first chunk, usage, cost, and its trace ID, a link with `ui.links.trace`.
+![A request opened beside the list: when it arrived and ended, its client, address and user agent, the alias it named and the model it was routed to, its status and outcome, duration, time to first chunk, chunks, attempts, tokens, cost and trace](images/web-ui-request.png)
+
 - **Backends:** each backend's state and last discovery poll, requests in flight, rates, failures, p50 and p95
   latency, retries, tokens and cost; a backend opens to its chart, its attempts by outcome and retries by what
   failed, its models with their figures, and the aliases that point at it.

@@ -52,7 +52,7 @@ What to look for with a new backend:
 
 [`deploy/grafana/aigw.json`](../deploy/grafana/aigw.json) is a Grafana dashboard: requests by outcome and refusal
 reason, latency and time to first chunk, tokens by client and model, aliases, costs, attempts, retries, backends and
-discovery, connections, authentication, and aigw's own telemetry. Import it and pick the Prometheus data source.
+discovery, connections, authentication, aigw's own telemetry, and the web UI's streams, sessions and refusals. Import it and pick the Prometheus data source.
 
 [`deploy/prometheus/aigw-rules.yaml`](../deploy/prometheus/aigw-rules.yaml) holds alert rules: aigw or a backend not
 ready, a backend failing its polls or its model list going stale, an alias whose target is missing, calls to a
@@ -104,6 +104,32 @@ that terminates TLS in front of it (Traefik, Caddy, nginx, an ingress), and bind
 reaches. List the proxy in `server.trusted_proxies`, so logs and spans record clients' addresses from
 `X-Forwarded-For`; a header from anyone else is ignored. Connections from aigw to backends and OTLP endpoints can use
 TLS (`tls` blocks).
+
+## The web UI behind a proxy
+
+The web UI ([web UI](web-ui.md)) goes through the same reverse proxy as the API, at `/ui/` under the base path, or
+on `ui.listen` to keep it off a public API port. Three things matter:
+
+- **The stream mustn't be buffered.** aigw sends `X-Accel-Buffering: no`, which nginx honours, and a ping every
+  `ui.stream.ping` (15 s), well inside nginx's default 60-second read timeout. Another proxy needs buffering off for
+  `{ui}/api/stream`; a page whose stream is held back shows "reconnecting", and `aigw_ui_stream_ends_total{reason="slow"}`
+  grows.
+- **HTTP/2 to browsers.** Over HTTP/1.1 a browser opens at most six connections to one host, and each open page
+  holds one for its stream.
+- **`X-Forwarded-Proto: https`** from a proxy listed in `server.trusted_proxies`, so the session cookie is `Secure`.
+
+aigw doesn't throttle failed logins. On a UI reachable from beyond a trusted network, put rate limits or a firewall
+in front of it, or an authenticating proxy with `ui.auth: none` behind it.
+
+```nginx
+location /ui/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;   # the stream is a long response; aigw turns buffering off with X-Accel-Buffering
+}
+```
 
 ## Browsers and CORS
 

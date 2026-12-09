@@ -3,6 +3,52 @@
 What each release of aigw changed. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor
 version may change configuration or metrics, and its entry here says how.
 
+## 0.2.0 (unreleased)
+
+A web UI: a live, read-only view of what aigw is doing, served from the binary, with its own users. It's off by
+default, so an upgrade changes nothing until `ui.enabled` is set; no existing setting or metric changes.
+
+### The web UI
+
+- **Live:** requests in flight with their phase, attempts, retries and chunks so far, and the last
+  `ui.recent_requests` (1000) finished with outcome, time to first chunk, duration, tokens, cost and trace ID;
+  totals since startup for the gateway and by backend, client, model and alias; rates over 10 s, 1 min and 5 min;
+  p50, p95 and p99 latency; charts over `ui.history.window` (15 min); backends, aliases, readiness, and aigw's
+  internals. No prompts or outputs, whatever the capture mode.
+- **Pages:** overview, requests (filters, search by trace ID, a drawer with everything known), backends, clients,
+  models and aliases, status, and settings (the effective settings, as `check-config` prints them).
+- **One stream per page:** server-sent events, a snapshot then every change, at most every `ui.stream.interval`
+  (100 ms), encoded once for every page; a page that falls behind is cut off and reconnects, never waited for; at
+  most `ui.stream.max_streams`; streams end as shutdown begins. `X-Accel-Buffering: no` for nginx.
+- **Trace links:** `ui.links.trace`, a URL template into your trace viewer.
+- **Where:** `/ui/` under the base path, or `ui.listen` for a listener of its own. A browser opening the API
+  listener's root is sent there; API clients still get the 404.
+
+### Its users
+
+- UI users in `ui.auth.users`, separate from the API's clients, with argon2id passwords (`aigw hash`) and, for
+  scripts, tokens (`aigw token`). Every user is a `viewer`; write access will come with a role given on purpose.
+- A login page and sessions in memory, in an `HttpOnly`, `SameSite=Strict` cookie, `Secure` over HTTPS as a trusted
+  proxy says; they end at logout, when idle (8 h), after a lifetime (a week), or at a cap (1000). A restart logs
+  everyone out. aigw doesn't throttle failed logins: strong passwords, and rate limits or a firewall in front of a
+  public UI, are the operator's.
+- Other sites are kept out: no CORS on the UI, writes only as same-origin JSON, no Basic challenge, a strict CSP,
+  and with `ui.auth: none` (a security relaxation) only aigw's own host names.
+
+### Measured
+
+- `aigw_ui_sessions`, `aigw_ui_session_ends_total`, `aigw_ui_refused_total`, `aigw_ui_streams`,
+  `aigw_ui_streams_refused_total`, `aigw_ui_stream_ends_total`, `aigw_ui_stream_events_total`,
+  `aigw_ui_stream_bytes_total`, `aigw_ui_frame_duration_seconds`, `aigw_ui_recent_requests`; the `ui` realm in
+  `aigw_auth_attempts_total`; the relaxations `ui_auth_none` and `ui_insecure_cookie`; the logging component `ui`;
+  `telemetry.traces.ui`. The dashboard has a Web UI row.
+
+### Building
+
+- The image builds the UI in a Node stage and embeds it. A binary built without `-tags embed` has no UI, needs no
+  Node, and refuses to start with `ui.enabled`. `aigw version --notices` adds the UI's packages in a build that has
+  them.
+
 ## 0.1.0 (2026-12-08)
 
 The first release: a self-hosted, OpenAI-compatible AI gateway in front of self-hosted and hosted backends, with

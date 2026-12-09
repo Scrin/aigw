@@ -160,6 +160,7 @@ export default function BackendsPage() {
                       </div>
                       <div>
                         <h3 className="mb-1 text-xs text-zinc-500">Aliases to it</h3>
+                        {!aliases.some((a) => a.backend === b.name) && <p className="text-sm text-zinc-500">none</p>}
                         <ul className="text-sm">
                           {aliases
                             .filter((a) => a.backend === b.name)

@@ -24,7 +24,7 @@ export default function RequestsPage() {
   const activeMap = useLive((s) => s.active)
   const recent = useLive((s) => s.recent)
   const server = useLive((s) => s.server)
-  const now = useNow()
+  const now = useNow(250)
   const [q, setQ] = useState('')
   const view = params.get('view') === 'finished' ? 'finished' : 'active'
   const client = params.get('client') ?? ''
@@ -125,6 +125,7 @@ export default function RequestsPage() {
           requests={shown}
           now={now}
           onPick={(pid) => set('id', pid)}
+          ended={view === 'finished'}
           empty={all.length ? 'No request matches.' : view === 'finished' ? 'None finished yet.' : 'Nothing in flight.'}
         />
         {view === 'finished' && server && (

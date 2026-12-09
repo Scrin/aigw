@@ -27,7 +27,7 @@ export default function OverviewPage() {
   const activeMap = useLive((s) => s.active)
   const recent = useLive((s) => s.recent)
   const backends = useLive((s) => s.backends)
-  const now = useNow()
+  const now = useNow(250)
   const navigate = useNavigate()
   const active = useMemo(
     () => Object.values(activeMap).sort((a, b) => Date.parse(b.arrived) - Date.parse(a.arrived)),
@@ -145,7 +145,7 @@ export default function OverviewPage() {
           </Link>
         }
       >
-        <RequestTable requests={recent.slice(0, latest)} now={now} onPick={pick} empty="None yet." />
+        <RequestTable requests={recent.slice(0, latest)} now={now} onPick={pick} empty="None yet." ended />
       </Panel>
 
       <Panel title="Backends">

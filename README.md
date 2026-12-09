@@ -23,6 +23,8 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
 - **Traced end to end.** OTLP traces (HTTP or gRPC) to Tempo or any collector, following the GenAI conventions. A
   client's W3C trace context is continued and passed to the backend, and every response carries its trace ID.
   Prompts and responses can be captured, by the operator's decision only.
+- **A live web UI.** Requests in flight and just finished, tokens, rates, latency, costs, backends and clients, as
+  they happen, over one stream per page; read-only, with its own users, off by default ([web UI](docs/web-ui.md)).
 - **Configurable, with sane defaults.** A ten-line config works and is secure; nearly every limit, timeout, retry and
   switch can be changed, per backend or per client where it makes sense.
 - **Room to grow.** The core doesn't depend on any one API: Anthropic-compatible clients and backends, with
@@ -57,6 +59,15 @@ curl -H "Authorization: Bearer aigw_…" http://localhost:8080/v1/models
 
 Then point a client at `http://localhost:8080/v1` with the token, and pick a model such as `ollama/gemma4:e2b`. Put a
 TLS-terminating reverse proxy in front before exposing it ([operations](docs/operations.md)).
+
+To watch it live, add a UI user and open `http://localhost:8080/ui/` ([web UI](docs/web-ui.md)):
+
+```yaml
+ui:
+  enabled: true
+  auth:
+    users: [{ name: you, basic: { username: you, password_hash: "$argon2id$…" } }]   # from `aigw hash`
+```
 
 ## Observability
 
