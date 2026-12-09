@@ -108,6 +108,11 @@ type Metrics struct {
 	// Logs.
 	logLines *prometheus.CounterVec
 
+	// The web UI.
+	uiSessions    prometheus.Gauge
+	uiSessionEnds *prometheus.CounterVec
+	uiRefused     *prometheus.CounterVec
+
 	// Config, build and lifecycle.
 	buildInfo      *prometheus.GaugeVec
 	configInfo     *prometheus.GaugeVec
@@ -160,7 +165,7 @@ func New(cfg *config.Config) *Metrics {
 	m.httpResp = m.histogram("http_server_response_body_size_bytes", "Response body sizes (semconv http.server.response.body.size).", sizeBuckets, "http_route")
 	m.cors = m.counter("aigw_cors_requests_total", "Cross-origin decisions, by kind (preflight, request) and result (allowed, denied).", "kind", "result")
 
-	m.authAttempts = m.counter("aigw_auth_attempts_total", "Every credential check, by realm (api, metrics), scheme and result.", "realm", "scheme", "result")
+	m.authAttempts = m.counter("aigw_auth_attempts_total", "Every credential check, by realm (api, metrics, ui), scheme and result.", "realm", "scheme", "result")
 	m.authCacheLookups = m.counter("aigw_auth_cache_lookups_total", "Lookups in the Basic-auth verification cache, by result (hit, miss).", "result")
 	m.authCacheEntries = m.gauge1("aigw_auth_cache_entries", "Entries in the Basic-auth verification cache.")
 	m.authCacheEvict = m.counter("aigw_auth_cache_evictions_total", "Entries dropped from the Basic-auth verification cache, by reason (expired, capacity).", "reason")
@@ -210,6 +215,10 @@ func New(cfg *config.Config) *Metrics {
 	m.queue = m.gauge("aigw_telemetry_queue_items", "Spans and log records waiting for export, by signal.", "signal")
 
 	m.logLines = m.counter("aigw_log_messages_total", "Log lines written, by level and component.", "level", "component")
+
+	m.uiSessions = m.gauge1("aigw_ui_sessions", "Web UI sessions now.")
+	m.uiSessionEnds = m.counter("aigw_ui_session_ends_total", "Web UI sessions ended, by reason (logout, idle, lifetime, capacity).", "reason")
+	m.uiRefused = m.counter("aigw_ui_refused_total", "Web UI requests refused before their handler, by reason (unknown_host, cross_site, not_json, unauthenticated).", "reason")
 
 	m.buildInfo = m.gauge("aigw_build_info", "Build metadata; always 1.", "version", "revision", "goversion")
 	m.configInfo = m.gauge("aigw_config_info", "The config in force, as a hash of the effective config without secrets; always 1.", "hash")

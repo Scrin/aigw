@@ -172,7 +172,7 @@ func (r *resolver) resolve() error {
 	for _, l := range []struct {
 		key string
 		on  bool
-	}{{"telemetry.traces.discovery", t.Traces.Discovery}, {"telemetry.traces.probes", t.Traces.Probes}, {"telemetry.traces.metrics_scrapes", t.Traces.MetricsScrapes}} {
+	}{{"telemetry.traces.discovery", t.Traces.Discovery}, {"telemetry.traces.probes", t.Traces.Probes}, {"telemetry.traces.metrics_scrapes", t.Traces.MetricsScrapes}, {"telemetry.traces.ui", t.Traces.UI}} {
 		def := l.key == "telemetry.traces.discovery"
 		r.line(l.key, strconv.FormatBool(l.on), sourceOf(l.on, def))
 	}

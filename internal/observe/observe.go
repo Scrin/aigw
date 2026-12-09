@@ -17,6 +17,7 @@ type All interface {
 	Discovery
 	Aliases
 	Lifecycle
+	UI
 }
 
 // Auth is told about credential checks.
@@ -166,6 +167,16 @@ type Lifecycle interface {
 	ShutdownCut(n int)
 }
 
+// UI is told about the web UI's own work.
+type UI interface {
+	// UISessions is the number of UI sessions now.
+	UISessions(n int)
+	// UISessionEnded is a session ended, for one of UISessionEndReasons.
+	UISessionEnded(reason string)
+	// UIRefused is a UI request refused before its handler, for one of UIRefusals.
+	UIRefused(reason string)
+}
+
 // Nop implements every interface in this package and records nothing.
 type Nop struct{}
 
@@ -224,6 +235,10 @@ func (Nop) Ready(bool)        {}
 func (Nop) ShuttingDown(bool) {}
 func (Nop) ShutdownCut(int)   {}
 
+func (Nop) UISessions(int)        {}
+func (Nop) UISessionEnded(string) {}
+func (Nop) UIRefused(string)      {}
+
 var _ All = Nop{}
 
 // The fixed sets of label values. Metrics create every series from them at startup, and the docs list them.
@@ -250,5 +265,11 @@ var (
 	// CostSources are where a known cost came from.
 	CostSources = []string{"local", "provider"}
 	// RelaxedSettings are the security relaxations aigw reports.
-	RelaxedSettings = []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "otlp_insecure_skip_verify", "content_capture", "trace_logging"}
+	RelaxedSettings = []string{"metrics_auth_none", "anonymous_access", "insecure_skip_verify", "otlp_insecure_skip_verify", "content_capture", "trace_logging", "ui_auth_none", "ui_insecure_cookie"}
+	// UISessionEndReasons are why a UI session ended: logged out, idle too long, past its lifetime, or evicted as the
+	// oldest when the cap was reached.
+	UISessionEndReasons = []string{"logout", "idle", "lifetime", "capacity"}
+	// UIRefusals are why a UI request was refused before its handler: a host name not aigw's (without auth), a write
+	// from another site, a body that isn't JSON, or no valid session or credential.
+	UIRefusals = []string{"unknown_host", "cross_site", "not_json", "unauthenticated"}
 )

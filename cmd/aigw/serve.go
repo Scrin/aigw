@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -27,6 +28,8 @@ import (
 	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/telemetry"
 	"github.com/Scrin/aigw/internal/version"
+	"github.com/Scrin/aigw/internal/webapi"
+	"github.com/Scrin/aigw/internal/webui"
 )
 
 func serve(args []string, stderr io.Writer) error {
@@ -44,11 +47,13 @@ func serve(args []string, stderr io.Writer) error {
 // hooks let tests watch and extend a server run.
 type hooks struct {
 	// listening is told the listeners' addresses once they're up.
-	listening func(apiAddr, metricsAddr string)
+	listening func(server.Addrs)
 	// metrics is given the metrics once they exist, to read after the run.
 	metrics func(*metrics.Metrics)
 	// modules are API modules wired in besides the shipped ones.
 	modules []api.Module
+	// uiFiles stand in for the embedded web UI, so tests can serve one without -tags embed.
+	uiFiles fs.FS
 }
 
 // runServer is serve's body, with the environment and output as parameters for tests.
@@ -161,9 +166,27 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 			"value", tel.CaptureContentInvalid)
 	}
 
+	var ui *server.UI
+	if cfg.UI.Enabled {
+		web, err := webUI(cfg, h.uiFiles, m, clk, root.Component(logging.UI))
+		if err != nil {
+			return err
+		}
+		ui = &server.UI{Routes: web.Routes()}
+		uiCtx, stopUI := context.WithCancel(ctx)
+		defer stopUI()
+		go web.Run(uiCtx)
+		how := "users"
+		if cfg.UI.Auth.None {
+			how = "none"
+		}
+		log.Log(ctx, logging.LevelNotice, "web ui", "path", cfg.UIMount()+"/", "listen", cfg.UI.Listen, "auth", how,
+			"users", len(cfg.UI.Auth.Users))
+	}
+
 	srv, err := server.New(server.Options{
 		Config: cfg, Telemetry: provider, Observer: m, Metrics: m.Handler(), MetricsAuth: metricsAuth,
-		Ready: ready, Routes: gw.Routes(), Log: root.Component(logging.Server),
+		Ready: ready, Routes: gw.Routes(), UI: ui, Log: root.Component(logging.Server),
 	})
 	if err != nil {
 		return err
@@ -181,6 +204,27 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	return nil
 }
 
+// webUI builds the web UI's API over its files: the embedded build, or files a test gives.
+func webUI(cfg *config.Config, files fs.FS, m *metrics.Metrics, clk clock.Clock, log *slog.Logger) (*webapi.API, error) {
+	if files == nil {
+		files = webui.Files()
+	}
+	if files == nil {
+		return nil, webapi.ErrNoUI
+	}
+	fh, err := webui.NewHandler(files, cfg.UIMount())
+	if err != nil {
+		return nil, err
+	}
+	uiAuth, err := auth.ForUI(cfg, m, clk)
+	if err != nil {
+		return nil, err
+	}
+	s := cfg.UI.Auth.Session
+	sessions := webapi.NewSessions(clk, m, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions)
+	return webapi.New(webapi.Options{Config: cfg, Auth: uiAuth, Sessions: sessions, Observer: m, Clock: clk, Files: fh, Log: log}), nil
+}
+
 func resolveSecrets(cfg *config.Config, env config.Env) (map[string]backend.Secrets, error) {
 	s, err := backend.ResolveSecrets(cfg, env)
 	if err != nil {
@@ -194,7 +238,10 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 	b := metrics.Bounds{
 		Clients: map[string][]string{}, APIs: gateway.APIs(modules), InferenceAPIs: gateway.InferenceAPIs(modules),
 		ModelAPIs: gateway.ModelAPIs(modules), Realms: []string{auth.RealmAPI, auth.RealmMetrics},
-		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components,
+		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components, UI: cfg.UI.Enabled,
+	}
+	if cfg.UI.Enabled {
+		b.Realms = append(b.Realms, auth.RealmUI)
 	}
 	for _, a := range cfg.Aliases {
 		backendName, _, _ := a.Split()
@@ -266,6 +313,12 @@ func relaxations(cfg *config.Config, tel *telemetry.Settings, levels logging.Lev
 	if levels.Lowest() <= logging.LevelTrace {
 		out["trace_logging"] = nil
 	}
+	if cfg.UI.Enabled && cfg.UI.Auth.None {
+		out["ui_auth_none"] = nil
+	}
+	if cfg.UI.Enabled && !cfg.UI.Auth.None && cfg.UI.Auth.Session.SecureCookie == config.SecureCookieNever {
+		out["ui_insecure_cookie"] = nil
+	}
 	return out
 }
 
@@ -277,6 +330,8 @@ func warnRelaxations(ctx context.Context, log *slog.Logger, relaxed map[string][
 		"otlp_insecure_skip_verify": "TLS verification is off for the OTLP endpoint: its headers and any captured content go to an unchecked server",
 		"content_capture":           "content capture is on: prompts and responses go to the telemetry backends",
 		"trace_logging":             "TRACE logging is on: request and response bodies go to the log",
+		"ui_auth_none":              "the web UI is open: ui.auth is none, so anyone who reaches it sees every request and the settings",
+		"ui_insecure_cookie":        "the web UI's session cookie is never Secure (ui.auth.session.secure_cookie: never), so it travels over plain HTTP too",
 	}
 	for _, s := range observe.RelaxedSettings {
 		backends, ok := relaxed[s]

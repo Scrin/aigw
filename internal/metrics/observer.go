@@ -30,6 +30,8 @@ type Bounds struct {
 	// Realms, Schemes, AuthResults and LogLevels, Components come from the packages that use them.
 	Realms, Schemes, AuthResults []string
 	LogLevels, Components        []string
+	// UI is set when the web UI is on, so its series exist.
+	UI bool
 }
 
 // AliasBound is an alias and its target's backend.
@@ -150,6 +152,14 @@ func (m *Metrics) Init(b Bounds) {
 	for _, l := range b.LogLevels {
 		for _, c := range append([]string{""}, b.Components...) {
 			m.logLines.WithLabelValues(l, c)
+		}
+	}
+	if b.UI {
+		for _, r := range observe.UISessionEndReasons {
+			m.uiSessionEnds.WithLabelValues(r)
+		}
+		for _, r := range observe.UIRefusals {
+			m.uiRefused.WithLabelValues(r)
 		}
 	}
 }
@@ -402,3 +412,7 @@ func b2f(b bool) float64 {
 	}
 	return 0
 }
+
+func (m *Metrics) UISessions(n int)             { m.uiSessions.Set(float64(n)) }
+func (m *Metrics) UISessionEnded(reason string) { m.uiSessionEnds.WithLabelValues(reason).Inc() }
+func (m *Metrics) UIRefused(reason string)      { m.uiRefused.WithLabelValues(reason).Inc() }

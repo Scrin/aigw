@@ -48,10 +48,11 @@ const RetryAfter = "1"
 // Schemes lists every scheme.
 var Schemes = []string{SchemeBearer, SchemeBasic, SchemeNone}
 
-// The realms: the API, and /metrics.
+// The realms: the API, /metrics, and the web UI.
 const (
 	RealmAPI     = "api"
 	RealmMetrics = "metrics"
+	RealmUI      = "ui"
 )
 
 // Credential is what a request presented, as an API's inbound side found it.
@@ -304,6 +305,22 @@ func ForAPI(cfg *config.Config, obs observe.Auth, clk clock.Clock) (*Authenticat
 	}
 	return New(Options{
 		Realm: RealmAPI, Identities: ids, Anonymous: cfg.AnonymousClient(),
+		CacheTTL: cfg.Auth.Cache.TTL.D(), CacheSize: cfg.Auth.Cache.MaxEntries, Concurrency: cfg.Auth.PasswordCheckConcurrency,
+		Queue:    cfg.Auth.PasswordCheckQueue,
+		Observer: obs, Clock: clk,
+	})
+}
+
+// ForUI builds the web UI realm's Authenticator from the UI users, or an open one with ui.auth: none. UI users are
+// their own realm: an API client's token doesn't open the UI, nor a UI password the API.
+func ForUI(cfg *config.Config, obs observe.Auth, clk clock.Clock) (*Authenticator, error) {
+	a := cfg.UI.Auth
+	ids := make([]Identity, 0, len(a.Users))
+	for _, u := range a.Users {
+		ids = append(ids, Identity{Name: u.Name, TokenHashes: u.BearerTokenHashes, Basic: u.Basic})
+	}
+	return New(Options{
+		Realm: RealmUI, Open: a.None, Identities: ids,
 		CacheTTL: cfg.Auth.Cache.TTL.D(), CacheSize: cfg.Auth.Cache.MaxEntries, Concurrency: cfg.Auth.PasswordCheckConcurrency,
 		Queue:    cfg.Auth.PasswordCheckQueue,
 		Observer: obs, Clock: clk,

@@ -8,6 +8,7 @@
   GenAI events, content capture, and the `OTEL_*` variables.
 - [Operations](operations.md): the image and its tags, backends, the dashboard and alerts, aliases, costs, TLS and the
   network, CORS, probes, shutdown, secrets, security relaxations, content capture, logs.
+- [The web UI](web-ui.md): the live view, serving it, logging in, and how it keeps other sites out.
 - [How aigw is built](architecture.md): the API-neutral core, API modules and translators, a request's way through,
   and how to add an API.
 

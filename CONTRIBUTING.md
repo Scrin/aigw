@@ -10,6 +10,10 @@ golangci-lint fmt
 go tool govulncheck ./...
 go tool -modfile=tools/go.mod actionlint   # after changing .github/workflows
 go run ./internal/tools/notices     # after changing dependencies
+
+cd web && npm ci && npm run check && npm test   # the web UI
+npm run notices                     # after changing its dependencies
+npm run build && cd .. && go test -tags embed ./internal/webui ./internal/webapi ./internal/server ./cmd/aigw
 ```
 
 CI runs the same commands. [`CLAUDE.md`](CLAUDE.md) lists the conventions the code follows; the most important:

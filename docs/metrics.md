@@ -50,7 +50,9 @@ at the backend (load, a cold model); rising token counts per operation point at 
 
 ## HTTP
 
-Every request aigw serves, on every route: the API, probes, `/metrics`, and unmatched paths (`http_route="unmatched"`).
+Every request aigw serves, on every route: the API, probes, `/metrics`, the web UI (its files as `/ui/`, its API by
+path, such as `/ui/api/login`), the root (`/`, where a browser is sent to the UI), and unmatched paths
+(`http_route="unmatched"`).
 `http_request_method` is the request's method when it's one of the standard nine (`GET`, `HEAD`, `POST`, `PUT`,
 `PATCH`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE`), else `_OTHER`, as the HTTP conventions say: any other value would
 let a client grow the series without bound. The SERVER span's name and `http.request.method` use the same value.
@@ -65,14 +67,14 @@ let a client grow the series without bound. The SERVER span's name and `http.req
 
 ## Authentication
 
-`realm` is `api` or `metrics`; `scheme` is `bearer`, `basic` or `none`; `result` is `ok`, `missing`, `malformed`,
+`realm` is `api`, `metrics` or `ui` (the web UI's logins and scripts); `scheme` is `bearer`, `basic` or `none`; `result` is `ok`, `missing`, `malformed`,
 `unknown` (no such token or user), `wrong_secret`, `unsupported_scheme`, `anonymous` (a request without
 credentials served as the anonymous client) or `busy` (a password check turned away because
 `auth.password_check_queue` checks were already waiting).
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
-| `aigw_auth_attempts_total` | counter | `realm`, `scheme`, `result` | Every credential check, by realm (api, metrics), scheme and result. |
+| `aigw_auth_attempts_total` | counter | `realm`, `scheme`, `result` | Every credential check, by realm (api, metrics, ui), scheme and result. |
 | `aigw_auth_cache_lookups_total` | counter | `result` | Lookups in the Basic-auth verification cache, by result (hit, miss). |
 | `aigw_auth_cache_entries` | gauge |  | Entries in the Basic-auth verification cache. |
 | `aigw_auth_cache_evictions_total` | counter | `reason` | Entries dropped from the Basic-auth verification cache, by reason (expired, capacity). |
@@ -256,10 +258,32 @@ components.
 |---|---|---|---|
 | `aigw_log_messages_total` | counter | `level`, `component` | Log lines written, by level and component. |
 
+## Web UI
+
+The web UI's own work ([web UI](web-ui.md)); its routes are in the [HTTP](#http) metrics too, and its logins in
+`aigw_auth_attempts_total{realm="ui"}`. Its series exist only with `ui.enabled`.
+
+`reason` on `aigw_ui_session_ends_total` is `logout`, `idle` (unused for `ui.auth.session.idle_timeout`), `lifetime`
+(past `max_lifetime`) or `capacity` (the oldest, pushed out at `max_sessions`). On `aigw_ui_refused_total` it's
+`unknown_host` (without auth, a host name not aigw's), `cross_site` (a write from another site's page), `not_json`
+(a write whose body isn't JSON) or `unauthenticated` (no session, or a wrong credential).
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_ui_sessions` | gauge |  | Web UI sessions now. |
+| `aigw_ui_session_ends_total` | counter | `reason` | Web UI sessions ended, by reason (logout, idle, lifetime, capacity). |
+| `aigw_ui_refused_total` | counter | `reason` | Web UI requests refused before their handler, by reason (unknown_host, cross_site, not_json, unauthenticated). |
+
+What a change means: `unknown_host` means someone reaches an open UI by a name it doesn't know (add it to
+`ui.allowed_hosts`) or a page tries to (DNS rebinding); `cross_site` is a page on another site trying to act through
+someone's browser; a run of `unauthenticated` with `aigw_auth_attempts_total{realm="ui",result="wrong_secret"}` is
+someone guessing passwords.
+
 ## Config, build and lifecycle
 
 `setting` is `metrics_auth_none`, `anonymous_access`, `insecure_skip_verify` (with its backend),
-`otlp_insecure_skip_verify`, `content_capture` or `trace_logging`.
+`otlp_insecure_skip_verify`, `content_capture`, `trace_logging`, `ui_auth_none` (the web UI is open) or
+`ui_insecure_cookie` (its session cookie is never `Secure`).
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|

@@ -35,6 +35,7 @@ type Config struct {
 	Streaming         Streaming        `yaml:"streaming"`
 	Clients           []Client         `yaml:"clients"`
 	Metrics           Metrics          `yaml:"metrics"`
+	UI                UI               `yaml:"ui"`
 	Backends          []Backend        `yaml:"backends"`
 	Aliases           []Alias          `yaml:"aliases"`
 	Costs             Costs            `yaml:"costs"`
@@ -234,6 +235,104 @@ func (m MetricsAuth) MarshalYAML() (any, error) {
 	return plain(m), nil
 }
 
+// UI is the web UI: whether it's served, where, and who may use it.
+type UI struct {
+	Enabled bool `yaml:"enabled"`
+	// Path is where the UI is served: under the base path on the API listener, or at the root of its own listener.
+	Path string `yaml:"path"`
+	// Listen is a listener of the UI's own; "" serves it on the API listener.
+	Listen string `yaml:"listen"`
+	// RootRedirect sends a browser that opens the API listener's root to the UI.
+	RootRedirect bool `yaml:"root_redirect"`
+	// AllowedHosts are the host names a UI without auth answers besides IP addresses, localhost and dotless names.
+	AllowedHosts []string `yaml:"allowed_hosts"`
+	Auth         UIAuth   `yaml:"auth"`
+}
+
+// UIMount is the path the UI is served at: ui.path under the base path on the API listener, or ui.path itself on the
+// UI's own listener.
+func (c *Config) UIMount() string {
+	if c.UI.Listen != "" {
+		return c.UI.Path
+	}
+	return c.Server.BasePath + c.UI.Path
+}
+
+// UIAuth is who may use the UI: named users, or `none` for an explicit opt-out.
+type UIAuth struct {
+	Users   []UIUser  `yaml:"users"`
+	Session UISession `yaml:"session"`
+	// None is set by `auth: none`.
+	None bool `yaml:"-"`
+}
+
+// UnmarshalYAML takes `none` or a block of users and session settings, keeping the defaults the block leaves out. It
+// uses the function form, which keeps the decoder strict.
+func (a *UIAuth) UnmarshalYAML(unmarshal func(any) error) error {
+	var s string
+	if err := unmarshal(&s); err == nil {
+		if s != "none" {
+			return fmt.Errorf("ui.auth is a block of users or `none`, not %q", s)
+		}
+		a.None, a.Users = true, nil
+		return nil
+	}
+	type plain UIAuth
+	p := plain(*a)
+	if err := unmarshal(&p); err != nil {
+		return err
+	}
+	*a = UIAuth(p)
+	return nil
+}
+
+// MarshalYAML writes `none` for the opt-out.
+func (a UIAuth) MarshalYAML() (any, error) {
+	if a.None {
+		return "none", nil
+	}
+	type plain UIAuth
+	return plain(a), nil
+}
+
+// UIUser is one person who may use the UI: a name, a password and optionally tokens, and a role.
+type UIUser struct {
+	Name              string   `yaml:"name"`
+	Basic             *Basic   `yaml:"basic"`
+	BearerTokenHashes []string `yaml:"bearer_token_hashes"`
+	// Role is what the user may do; "" is RoleViewer.
+	Role string `yaml:"role"`
+}
+
+// The UI roles. A viewer sees everything and changes nothing; write access will come with a role given on purpose.
+const RoleViewer = "viewer"
+
+// UIRoles lists the roles.
+var UIRoles = []string{RoleViewer}
+
+// EffectiveRole is the user's role, the default filled in.
+func (u UIUser) EffectiveRole() string {
+	if u.Role == "" {
+		return RoleViewer
+	}
+	return u.Role
+}
+
+// UISession is how long a login lasts and how its cookie is set.
+type UISession struct {
+	IdleTimeout  Duration `yaml:"idle_timeout"`
+	MaxLifetime  Duration `yaml:"max_lifetime"`
+	MaxSessions  int      `yaml:"max_sessions"`
+	SecureCookie string   `yaml:"secure_cookie"`
+}
+
+// The secure_cookie choices.
+const (
+	SecureCookieAuto   = "auto"
+	SecureCookieAlways = "always"
+	SecureCookieNever  = "never"
+)
+
 // MetricLabels switch the labels that drive cardinality. A label switched off is left empty, which Prometheus treats
 // as absent.
 type MetricLabels struct {
@@ -402,6 +501,7 @@ type Traces struct {
 	Discovery      bool    `yaml:"discovery"`
 	Probes         bool    `yaml:"probes"`
 	MetricsScrapes bool    `yaml:"metrics_scrapes"`
+	UI             bool    `yaml:"ui"`
 	Batch          Batch   `yaml:"batch"`
 	OTLP           *OTLP   `yaml:"otlp"`
 }
@@ -499,6 +599,19 @@ func Default() *Config {
 				// A hundredth of a cent to ten units of the currency per call, a decade apart.
 				Cost: []float64{0.00001, 0.0001, 0.001, 0.01, 0.1, 1, 10},
 			},
+		},
+		UI: UI{
+			Path: "/ui", RootRedirect: true,
+			Auth: UIAuth{Session: UISession{
+				// A working day without logging in again.
+				IdleTimeout: Duration(8 * time.Hour),
+				// A week: bounds how long a stolen cookie works, even while its page stays open.
+				MaxLifetime: Duration(7 * 24 * time.Hour),
+				// Bounds the memory logins can take, far above any team's number of open browsers.
+				MaxSessions: 1000,
+				// Secure behind an HTTPS proxy, still usable over plain HTTP on a trusted network.
+				SecureCookie: SecureCookieAuto,
+			}},
 		},
 		Telemetry: Telemetry{
 			Traces:                 Traces{Discovery: true},

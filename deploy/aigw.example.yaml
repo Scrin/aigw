@@ -77,6 +77,21 @@ metrics:
     tokens: [16, 64, 256, 1024, 4096, 16384, 65536, 262144]
     cost: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1, 10]   # per call, in the cost's currency
 
+ui:                                # the read-only web UI, live; off by default
+  enabled: false
+  path: /ui                        # under server.base_path, or as is on ui.listen
+  # listen: "127.0.0.1:9100"       # a listener of its own, off the API's port
+  root_redirect: true              # a browser at the API listener's root is sent to the UI
+  auth:
+    users:                         # separate from clients: their tokens don't open the UI
+      - name: alice
+        basic: { username: alice, password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$Zb1q7o3m0iFqCkOH4tE6m8j6v1hJk0bW8gq0b2m4kXc" }
+        bearer_token_hashes: ["sha256:5d7e1a3c9b0f2e4d6c8a0b2d4f6e8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b0d2f"]   # for scripts
+        role: viewer               # the only role for now: sees everything, changes nothing
+    session: { idle_timeout: 8h, max_lifetime: 168h, max_sessions: 1000, secure_cookie: auto }
+  # auth: none                     # an open UI: a security relaxation
+  # allowed_hosts: [aigw.example.com]   # with auth: none, the host names it answers besides IPs and localhost
+
 backends:
   - name: ollama                   # no auth: Ollama has none of its own
     apis:

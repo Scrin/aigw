@@ -35,6 +35,8 @@ handles every request; API modules know the wire formats.
 | `internal/observe` | The observer interfaces the core reports through, and the fixed label value sets. |
 | `internal/metrics` | The Prometheus implementation of the observers. |
 | `internal/telemetry` | Settings, the tracer, sampler, propagation, OTLP export with its own batching, GenAI events. |
+| `internal/webapi` | The web UI's HTTP API: logging in and out, sessions, and the checks that keep other sites out. |
+| `internal/webui` | The web UI's build, embedded with `-tags embed`, served with `<base href>` written into its page. |
 
 A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module and no Prometheus.
 

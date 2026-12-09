@@ -17,6 +17,7 @@ import (
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/metrics"
+	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/testutil"
 )
 
@@ -131,7 +132,7 @@ func TestSettingLabelsAndNativeHistograms(t *testing.T) {
 	addrs, mch, done := make(chan string, 1), make(chan *metrics.Metrics, 1), make(chan error, 1)
 	go func() {
 		done <- runServer(ctx, file, config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}, io.Discard, hooks{
-			listening: func(a, _ string) { addrs <- a }, metrics: func(m *metrics.Metrics) { mch <- m },
+			listening: func(a server.Addrs) { addrs <- a.API }, metrics: func(m *metrics.Metrics) { mch <- m },
 		})
 	}()
 	var m *metrics.Metrics

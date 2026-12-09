@@ -4,3 +4,6 @@
 docs
 *.md
 !LICENSE
+# Built inside the image; a local install or build would only slow the context down.
+web/node_modules
+internal/webui/dist

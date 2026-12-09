@@ -10,6 +10,8 @@ import (
 
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/telemetry"
+	"github.com/Scrin/aigw/internal/webapi"
+	"github.com/Scrin/aigw/internal/webui"
 )
 
 // checkConfig validates the config as serve would, secrets and telemetry included, and prints every effective setting
@@ -33,6 +35,9 @@ func checkConfig(args []string, stdout io.Writer) error {
 	}
 	if _, err := resolveSecrets(cfg, env); err != nil {
 		return err
+	}
+	if cfg.UI.Enabled && webui.Files() == nil {
+		return webapi.ErrNoUI
 	}
 	settings, err := config.Effective(cfg, raw)
 	if err != nil {

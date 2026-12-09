@@ -2,6 +2,9 @@ module github.com/Scrin/aigw
 
 go 1.27.4
 
+// The web UI's npm packages: some ship Go files, which aren't aigw's to build, test or lint.
+ignore ./web/node_modules
+
 require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3

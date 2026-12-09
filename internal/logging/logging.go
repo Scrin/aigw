@@ -57,10 +57,11 @@ const (
 	Backend   = "backend"
 	Discovery = "discovery"
 	Telemetry = "telemetry"
+	UI        = "ui"
 )
 
 // Components lists every component.
-var Components = []string{Main, Config, Server, Auth, Gateway, Backend, Discovery, Telemetry}
+var Components = []string{Main, Config, Server, Auth, Gateway, Backend, Discovery, Telemetry, UI}
 
 // Levels is a level for everything, and levels for single components that override it.
 type Levels struct {

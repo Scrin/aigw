@@ -153,6 +153,8 @@ These weaken security; each is off by default, has to be set by name, is logged 
 | `otlp_insecure_skip_verify` | The OTLP endpoint's TLS certificate isn't verified: its headers, and any captured content, go to a server nobody checked. |
 | `content_capture` | Prompts and responses go to the telemetry backends. |
 | `trace_logging` | `logging.level: trace` (or a component at trace) writes request and response bodies to the log. |
+| `ui_auth_none` | `ui.auth: none` leaves the web UI open to anyone who reaches it ([web UI](web-ui.md#without-auth)). |
+| `ui_insecure_cookie` | `ui.auth.session.secure_cookie: never`: the web UI's session cookie travels over plain HTTP too. |
 
 ## Content capture and personal data
 

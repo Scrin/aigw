@@ -13,9 +13,16 @@ golangci-lint fmt            # gofumpt + goimports
 go tool govulncheck ./...
 go tool -modfile=tools/go.mod actionlint   # after editing .github/workflows
 go run ./internal/tools/notices   # after changing dependencies; a test checks the file is current
+
+cd web && npm ci             # the web UI; Node's version is in web/.nvmrc
+npm run check                # eslint, prettier --check, tsc, notices current
+npm test                     # vitest
+npm run notices              # after changing the web UI's dependencies
+npm run build                # into internal/webui/dist, for go build -tags embed
+go test -tags embed ./internal/webui ./internal/webapi ./internal/server ./cmd/aigw   # from the root, after the build
 ```
 
-CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI.
+CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, always with the web UI.
 
 ## Layout
 
@@ -37,7 +44,12 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI.
 - `internal/telemetry`: settings from config and `OTEL_*`, the tracer, sampler, propagation, OTLP export of spans and
   log records with aigw's own batching, GenAI names, app logs over OTLP.
 - `internal/server`: listeners, routes under the base path, middleware (SERVER span, trace headers, HTTP metrics,
-  client address), probes, `/metrics`, graceful shutdown.
+  client address, the client's scheme), probes, `/metrics`, the web UI's mount and root redirect, graceful shutdown.
+- `internal/webapi`: the web UI's HTTP API under its mount: login, logout, the session, sessions in memory, and the
+  checks that keep other sites out (same-origin JSON writes, no Basic challenge, without auth only aigw's own names).
+- `internal/webui`: serves the web UI's build, embedded with `-tags embed`, with `<base href>` written into its page;
+  without the tag there's no UI and no need for Node. It also embeds the web packages' notices.
+- `web`: the web UI, a Vite project with React, TypeScript, Tailwind and React Router.
 - `internal/logging`: levels (TRACE to CRITICAL, with NOTICE), component loggers.
 - `internal/clock`: real and manual clocks.
 - `internal/notices`, `internal/tools/notices`: the third-party notices the binary embeds and the tool that writes them.
@@ -74,3 +86,7 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI.
   fixed label set, was never touched: a new metric or outcome needs a scenario there.
 - Error and report text says what failed and what to change, in plain words. British spelling in comments and
   user-facing text.
+- The web UI renders text that comes from requests (model names, user agents, client names) as text only, never as
+  HTML, and makes no links from it.
+- Node's version in `web/.nvmrc` and the Dockerfile's Node image move together. npm packages are pinned exactly,
+  install no scripts, and must be under a licence compatible with GPL-3.0 (`npm run check` fails otherwise).

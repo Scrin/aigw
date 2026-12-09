@@ -53,10 +53,42 @@ jobs:
       - name: Vulnerabilities
         run: go tool govulncheck ./...
 
+  # The web UI: lint, types, notices, tests and the build, which Go then embeds and tests with -tags embed.
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - name: Install
+        run: npm ci
+      - name: Lint, format, types and notices
+        run: npm run check
+      - name: Test
+        run: npm test
+      - name: Check the bundled dependencies for vulnerabilities
+        run: npm audit --omit=dev --audit-level=high
+      - name: Build
+        run: npm run build
+      - name: Test the embedded build
+        working-directory: .
+        run: go test -race -tags embed ./internal/webui ./internal/webapi ./internal/server ./cmd/aigw
+
   # Images are built only for main and tags.
   image:
     if: github.event_name == 'push'
-    needs: [lint, test]
+    needs: [lint, test, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

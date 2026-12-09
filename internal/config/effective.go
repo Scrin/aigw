@@ -45,11 +45,27 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 	}
 	flatten(reflect.ValueOf(cfg).Elem(), "", func(key string, v reflect.Value) {
 		switch key {
-		case "clients", "backends", "aliases":
+		case "clients", "backends", "aliases", "ui.auth.users":
 			return
 		}
 		add(key, format(key, v))
 	})
+	if cfg.UI.Auth.None {
+		add("ui.auth", "none")
+	}
+	for i := range cfg.UI.Auth.Users {
+		u := &cfg.UI.Auth.Users[i]
+		prefix := "ui.auth.users[" + u.Name + "]."
+		rawPrefix := fmt.Sprintf("ui.auth.users[%d].", i)
+		flatten(reflect.ValueOf(u).Elem(), "", func(key string, v reflect.Value) {
+			src := FromDefault
+			if set[rawPrefix+key] {
+				src = FromConfig
+			}
+			out = append(out, Setting{Key: prefix + key, Value: format(key, v), Source: src})
+		})
+		out = append(out, Setting{Key: prefix + "effective.role", Value: u.EffectiveRole(), Source: inherited(u.Role != "", "the default, viewer")})
+	}
 	for i := range cfg.Clients {
 		c := &cfg.Clients[i]
 		prefix := "clients[" + c.Name + "]."

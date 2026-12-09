@@ -2,3 +2,5 @@
 /dist/
 *.test
 *.out
+# The web UI's build, embedded with -tags embed
+/internal/webui/dist/

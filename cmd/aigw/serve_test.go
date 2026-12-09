@@ -14,6 +14,7 @@ import (
 
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/server"
 )
 
 type syncBuffer struct {
@@ -36,22 +37,30 @@ func (s *syncBuffer) String() string {
 // startServer runs aigw serve with the config yaml, and returns its addresses and a stop function.
 func startServer(t *testing.T, yaml string) (apiAddr, metricsAddr string, logs *syncBuffer, stop func() error) {
 	t.Helper()
+	a, logs, stop := startServerWith(t, yaml, hooks{})
+	return a.API, a.Metrics, logs, stop
+}
+
+// startServerWith runs aigw serve with the config yaml and hooks, and returns its addresses and a stop function.
+func startServerWith(t *testing.T, yaml string, h hooks) (server.Addrs, *syncBuffer, func() error) {
+	t.Helper()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "aigw.yaml")
 	if err := os.WriteFile(file, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	logs = &syncBuffer{}
-	addrs := make(chan [2]string, 1)
+	logs := &syncBuffer{}
+	addrs := make(chan server.Addrs, 1)
 	done := make(chan error, 1)
 	e := config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}
+	h.listening = func(a server.Addrs) { addrs <- a }
 	go func() {
-		done <- runServer(ctx, file, e, logs, hooks{listening: func(a, m string) { addrs <- [2]string{a, m} }})
+		done <- runServer(ctx, file, e, logs, h)
 	}()
+	var got server.Addrs
 	select {
-	case a := <-addrs:
-		apiAddr, metricsAddr = a[0], a[1]
+	case got = <-addrs:
 	case err := <-done:
 		cancel()
 		t.Fatalf("server stopped: %v\n%s", err, logs)
@@ -59,7 +68,7 @@ func startServer(t *testing.T, yaml string) (apiAddr, metricsAddr string, logs *
 		cancel()
 		t.Fatal("server didn't start")
 	}
-	return apiAddr, metricsAddr, logs, func() error {
+	return got, logs, func() error {
 		cancel()
 		select {
 		case err := <-done:

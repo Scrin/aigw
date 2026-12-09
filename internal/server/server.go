@@ -37,6 +37,23 @@ type Route struct {
 	Handler      http.Handler
 }
 
+// UIRoute is one route of the web UI, its path relative to where the UI is mounted.
+type UIRoute struct {
+	Method, Path string
+	Handler      http.Handler
+	// Files marks the UI's static files, which are never traced.
+	Files bool
+}
+
+// UI is the web UI the server mounts: at ui.path under the base path on the API listener, or at ui.path on its own
+// listener.
+type UI struct {
+	Routes []UIRoute
+	// OnShutdown is called as shutdown begins, to end the UI's streams, which would otherwise hold the shutdown for its
+	// whole grace.
+	OnShutdown func()
+}
+
 // Options are what the server needs.
 type Options struct {
 	Config      *config.Config
@@ -47,7 +64,14 @@ type Options struct {
 	// Ready reports whether aigw is ready, by the configured readiness rule.
 	Ready  func() bool
 	Routes []Route
-	Log    *slog.Logger
+	// UI is the web UI, or nil when it's off.
+	UI  *UI
+	Log *slog.Logger
+}
+
+// Addrs are the addresses the listeners are up on; Metrics and UI are "" when they share the API's.
+type Addrs struct {
+	API, Metrics, UI string
 }
 
 // Server is the running HTTP side.
@@ -58,6 +82,7 @@ type Server struct {
 	trusted  []netip.Prefix
 	api      *http.Server
 	metrics  *http.Server
+	ui       *http.Server
 	cancel   context.CancelCauseFunc
 	baseCtx  context.Context
 	inflight atomic.Int64
@@ -108,9 +133,87 @@ func New(o Options) (*Server, error) {
 	for _, r := range o.Routes {
 		s.handle(apiMux, r.Method, base+r.Path, r.Handler, true, true)
 	}
+	if o.UI != nil {
+		ui := o.Config.UI
+		if ui.Listen == "" {
+			s.mountUI(apiMux, o.Config.UIMount())
+			if ui.RootRedirect {
+				s.handle(apiMux, http.MethodGet, base+"/{$}", rootRedirect(o.Config.UIMount()+"/", false), true, false)
+			}
+		} else {
+			um := http.NewServeMux()
+			s.mountUI(um, o.Config.UIMount())
+			s.handle(um, http.MethodGet, "/{$}", rootRedirect(o.Config.UIMount()+"/", true), false, false)
+			s.handle(um, "", "/", uiNotFound(o.Config.UIMount()), false, false)
+			s.ui = s.httpServer(ui.Listen, um)
+		}
+	}
 	s.handle(apiMux, "", "/", http.HandlerFunc(notFound), true, false)
 	s.api = s.httpServer(o.Config.Server.Listen, apiMux)
 	return s, nil
+}
+
+// mountUI registers the web UI's routes under mount. They get the middleware's metrics and client address, but no
+// CORS (a page on another origin must not read the UI) and no place among the requests shutdown waits for and cuts.
+// Spans only with telemetry.traces.ui, and never for the files.
+func (s *Server) mountUI(mux *http.ServeMux, mount string) {
+	traced := s.cfg.Telemetry.Traces.UI
+	// The mount without its slash leads to the UI.
+	s.handle(mux, http.MethodGet, mount, http.RedirectHandler(mount+"/", http.StatusMovedPermanently), false, false)
+	for _, r := range s.o.UI.Routes {
+		s.handle(mux, r.Method, mount+r.Path, r.Handler, traced && !r.Files, false)
+	}
+}
+
+// rootRedirect answers the root: a browser loading a page is sent to the UI at target with a temporary redirect,
+// anything else (API clients, scripts, probes) gets the 404 it always got. On the UI's own listener everyone is sent.
+func rootRedirect(target string, always bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The answer depends on these headers, so no cache may hand one client's answer to another.
+		w.Header().Set("Vary", "Accept, Sec-Fetch-Mode")
+		w.Header().Set("Cache-Control", "no-store")
+		if !always && !BrowserNavigation(r) {
+			notFound(w, r)
+			return
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	})
+}
+
+// BrowserNavigation reports whether a request is a browser loading a page: Sec-Fetch-Mode: navigate, which every
+// current browser sends then, or, for a browser without Fetch Metadata, an Accept header that names text/html itself.
+// curl's */* and an SDK's application/json don't.
+func BrowserNavigation(r *http.Request) bool {
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Mode"), "navigate") {
+		return true
+	}
+	for _, v := range r.Header.Values("Accept") {
+		for part := range strings.SplitSeq(v, ",") {
+			params := strings.Split(part, ";")
+			if !strings.EqualFold(strings.TrimSpace(params[0]), "text/html") {
+				continue
+			}
+			refused := false
+			for _, p := range params[1:] {
+				// q=0 says "not this type".
+				if q, ok := strings.CutPrefix(strings.TrimSpace(p), "q="); ok && strings.Trim(q, "0.") == "" {
+					refused = true
+				}
+			}
+			if !refused {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func uiNotFound(mount string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, "404 page not found: this listener serves aigw's web UI under "+mount+"/\n")
+	})
 }
 
 func (s *Server) httpServer(addr string, h http.Handler) *http.Server {
@@ -137,7 +240,8 @@ func (s *Server) handle(mux *http.ServeMux, method, path string, h http.Handler,
 	if method != "" {
 		pattern = method + " " + path
 	}
-	route := path
+	// The route label is the path as written, without the {$} that pins a pattern to its exact path.
+	route := strings.TrimSuffix(path, "{$}")
 	if path == "/" && method == "" {
 		route = unmatchedRoute
 	}
@@ -151,29 +255,42 @@ func (s *Server) handle(mux *http.ServeMux, method, path string, h http.Handler,
 
 // Run serves until ctx is done, then shuts down gracefully: it stops accepting, lets requests finish for the shutdown
 // grace, then cancels what's left and counts it.
-func (s *Server) Run(ctx context.Context, ready func(apiAddr, metricsAddr string)) error {
+func (s *Server) Run(ctx context.Context, ready func(Addrs)) error {
 	var lc net.ListenConfig
 	apiLn, err := lc.Listen(ctx, "tcp", s.api.Addr)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", s.api.Addr, err)
 	}
-	var metricsLn net.Listener
+	var metricsLn, uiLn net.Listener
 	if s.metrics != nil {
 		if metricsLn, err = lc.Listen(ctx, "tcp", s.metrics.Addr); err != nil {
 			_ = apiLn.Close()
 			return fmt.Errorf("listening on %s for /metrics: %w", s.metrics.Addr, err)
 		}
 	}
-	errs := make(chan error, 2)
+	if s.ui != nil {
+		if uiLn, err = lc.Listen(ctx, "tcp", s.ui.Addr); err != nil {
+			_ = apiLn.Close()
+			if metricsLn != nil {
+				_ = metricsLn.Close()
+			}
+			return fmt.Errorf("listening on %s for the web UI: %w", s.ui.Addr, err)
+		}
+	}
+	errs := make(chan error, 3)
 	go func() { errs <- serve(s.api, apiLn) }()
-	metricsAddr := ""
+	addrs := Addrs{API: apiLn.Addr().String()}
 	if metricsLn != nil {
-		metricsAddr = metricsLn.Addr().String()
+		addrs.Metrics = metricsLn.Addr().String()
 		go func() { errs <- serve(s.metrics, metricsLn) }()
 	}
-	s.log.Log(ctx, logging.LevelNotice, "listening", "address", apiLn.Addr().String(), "metrics_address", metricsAddr)
+	if uiLn != nil {
+		addrs.UI = uiLn.Addr().String()
+		go func() { errs <- serve(s.ui, uiLn) }()
+	}
+	s.log.Log(ctx, logging.LevelNotice, "listening", "address", addrs.API, "metrics_address", addrs.Metrics, "ui_address", addrs.UI)
 	if ready != nil {
-		ready(apiLn.Addr().String(), metricsAddr)
+		ready(addrs)
 	}
 	select {
 	case err := <-errs:
@@ -196,12 +313,22 @@ func (s *Server) shutdown() error {
 	s.o.Observer.Ready(false)
 	grace := s.cfg.Server.ShutdownGrace.D()
 	s.log.Log(context.Background(), logging.LevelNotice, "shutting down", "grace", grace, "inflight", s.inflight.Load())
+	if s.o.UI != nil && s.o.UI.OnShutdown != nil {
+		// The UI's streams never end by themselves; ended now, they don't hold the drain for its whole grace.
+		s.o.UI.OnShutdown()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
 	var err error
 	if s.metrics != nil {
 		// /metrics stays up until the API has drained, so the drain itself can be scraped.
 		defer func() { _ = s.metrics.Close() }()
+	}
+	if s.ui != nil {
+		defer func() {
+			_ = s.ui.Shutdown(ctx)
+			_ = s.ui.Close()
+		}()
 	}
 	if err = s.api.Shutdown(ctx); err != nil {
 		cut := s.inflight.Load()
@@ -286,6 +413,37 @@ func (s *Server) clientAddress(r *http.Request) string {
 	return host
 }
 
+type schemeKey struct{}
+
+// Scheme is the scheme the client reached aigw by: https when the connection is TLS, or when a trusted proxy says so
+// in X-Forwarded-Proto; http otherwise.
+func Scheme(ctx context.Context) string {
+	if v, ok := ctx.Value(schemeKey{}).(string); ok {
+		return v
+	}
+	return "http"
+}
+
+func (s *Server) scheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !s.isTrusted(addr) {
+		return "http"
+	}
+	// The first value is the one the outermost proxy, the one the client reached, wrote.
+	first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	if strings.EqualFold(strings.TrimSpace(first), "https") {
+		return "https"
+	}
+	return "http"
+}
+
 func (s *Server) isTrusted(a netip.Addr) bool {
 	a = a.Unmap()
 	for _, p := range s.trusted {
@@ -340,6 +498,7 @@ func (s *Server) middleware(route string, h http.Handler, traced, counted bool) 
 		}
 		clientAddr := s.clientAddress(r)
 		ctx := api.WithClientAddress(r.Context(), clientAddr)
+		ctx = context.WithValue(ctx, schemeKey{}, s.scheme(r))
 		rw := &responseWriter{ResponseWriter: w}
 		body := &countingBody{ReadCloser: r.Body}
 		r.Body = body

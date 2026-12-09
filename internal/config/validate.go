@@ -66,6 +66,7 @@ func (c *Config) Validate() error {
 	validateForwardUsage(&e, "streaming.forward_usage", c.Streaming.ForwardUsage, false)
 	c.validateClients(&e)
 	c.validateMetrics(&e)
+	c.validateUI(&e)
 	c.validateBackends(&e)
 	c.validateAliases(&e)
 	validateCurrency(&e, "costs.currency", c.Costs.Currency, true)
@@ -384,6 +385,102 @@ func (c *Config) validateMetrics(e *errs) {
 	validateBuckets(e, "metrics.buckets.duration", m.Buckets.Duration)
 	validateBuckets(e, "metrics.buckets.tokens", m.Buckets.Tokens)
 	validateBuckets(e, "metrics.buckets.cost", m.Buckets.Cost)
+}
+
+var hostNameRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+
+// overlaps reports whether one path is the other or under it.
+func overlaps(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func (c *Config) validateUI(e *errs) {
+	u := c.UI
+	validatePath(e, "ui.path", u.Path)
+	if u.Path == "/" || strings.HasSuffix(u.Path, "/") {
+		e.add("ui.path", "%q must not be / or end with one, e.g. /ui", u.Path)
+	}
+	if u.Listen == "" {
+		for _, p := range []struct{ key, path string }{
+			{"server.paths.healthz", c.Server.Paths.Healthz}, {"server.paths.readyz", c.Server.Paths.Readyz},
+		} {
+			if overlaps(u.Path, p.path) {
+				e.add("ui.path", "%q overlaps %s (%q) on the API listener", u.Path, p.key, p.path)
+			}
+		}
+		if c.Metrics.Listen == "" && overlaps(u.Path, c.Metrics.Path) {
+			e.add("ui.path", "%q overlaps metrics.path (%q) on the API listener", u.Path, c.Metrics.Path)
+		}
+	} else {
+		validateListen(e, "ui.listen", u.Listen)
+		_, port, _ := net.SplitHostPort(u.Listen)
+		if port != "0" && (u.Listen == c.Server.Listen || u.Listen == c.Metrics.Listen) {
+			e.add("ui.listen", "is server.listen or metrics.listen too; leave it out to serve the UI on the API listener")
+		}
+	}
+	for i, h := range u.AllowedHosts {
+		if h != "*" && !hostNameRE.MatchString(h) {
+			e.add(fmt.Sprintf("ui.allowed_hosts[%d]", i), "%q isn't a host name such as aigw.example.com, or *", h)
+		}
+	}
+	a := u.Auth
+	if len(u.AllowedHosts) > 0 && !a.None {
+		e.add("ui.allowed_hosts", "applies only with `auth: none`: with users, the UI answers any host name, as logging in is what keeps other sites out")
+	}
+	if u.Enabled && !a.None && len(a.Users) == 0 {
+		e.add("ui.auth", "set users, each with basic or bearer_token_hashes, or `auth: none` to leave the UI open")
+	}
+	names, tokens, users := map[string]bool{}, map[string]string{}, map[string]string{}
+	for i := range a.Users {
+		us := &a.Users[i]
+		key := fmt.Sprintf("ui.auth.users[%d]", i)
+		if !clientNameRE.MatchString(us.Name) {
+			e.add(key+".name", "%q must be letters, digits, '.', '_' or '-', starting with a letter or digit", us.Name)
+		} else {
+			key = fmt.Sprintf("ui.auth.users[%s]", us.Name)
+		}
+		if names[us.Name] {
+			e.add(key+".name", "two UI users are named %q", us.Name)
+		}
+		names[us.Name] = true
+		if len(us.BearerTokenHashes) == 0 && us.Basic == nil {
+			e.add(key, "has no credential: set basic (to log in) or bearer_token_hashes (for scripts)")
+		}
+		for j, h := range us.BearerTokenHashes {
+			k := fmt.Sprintf("%s.bearer_token_hashes[%d]", key, j)
+			if !tokenHashRE.MatchString(h) {
+				e.add(k, "isn't sha256:<64 lowercase hex digits>; make one with `aigw token`")
+				continue
+			}
+			if other, ok := tokens[h]; ok {
+				e.add(k, "is the same token hash as UI user %s's", other)
+			}
+			tokens[h] = us.Name
+		}
+		if us.Basic != nil {
+			validateBasic(e, key+".basic", us.Basic)
+			if other, ok := users[us.Basic.Username]; ok {
+				e.add(key+".basic.username", "%q is UI user %s's username too", us.Basic.Username, other)
+			}
+			users[us.Basic.Username] = us.Name
+		}
+		if us.Role != "" && !slices.Contains(UIRoles, us.Role) {
+			e.add(key+".role", "%q isn't one of %s", us.Role, strings.Join(UIRoles, ", "))
+		}
+	}
+	s := a.Session
+	if s.IdleTimeout <= 0 {
+		e.add("ui.auth.session.idle_timeout", "must be more than 0")
+	}
+	if s.MaxLifetime <= 0 {
+		e.add("ui.auth.session.max_lifetime", "must be more than 0")
+	}
+	if s.MaxSessions <= 0 {
+		e.add("ui.auth.session.max_sessions", "must be more than 0")
+	}
+	if !slices.Contains([]string{SecureCookieAuto, SecureCookieAlways, SecureCookieNever}, s.SecureCookie) {
+		e.add("ui.auth.session.secure_cookie", "%q isn't one of auto, always, never", s.SecureCookie)
+	}
 }
 
 func validateBuckets(e *errs, key string, b []float64) {

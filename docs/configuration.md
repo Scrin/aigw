@@ -75,7 +75,7 @@ A client is a name and one or both credentials. The name labels metrics, spans a
 | `auth.realm` | `aigw` | The realm in `WWW-Authenticate` on 401s. |
 | `auth.cache.ttl` | `5m` | How long a successful Basic-auth check is remembered, so the next request doesn't pay for argon2id. `0` turns the cache off. |
 | `auth.cache.max_entries` | `10000` | The cache's size; the least recently used entry goes first. |
-| `auth.password_check_concurrency` | `0` (the CPUs aigw may use) | How many argon2id checks run at once, each in each realm (API and `/metrics`). A check holds argon2id's memory while it runs, 19 MiB with `aigw hash`'s parameters, so this bounds what a flood of attempts can use: 4 checks at once are under 80 MiB a realm. `0` takes `GOMAXPROCS`, the CPUs aigw may use, which follows a container's CPU limit. |
+| `auth.password_check_concurrency` | `0` (the CPUs aigw may use) | How many argon2id checks run at once, each in each realm (API, `/metrics` and the web UI). A check holds argon2id's memory while it runs, 19 MiB with `aigw hash`'s parameters, so this bounds what a flood of attempts can use: 4 checks at once are under 80 MiB a realm. `0` takes `GOMAXPROCS`, the CPUs aigw may use, which follows a container's CPU limit. |
 | `auth.password_check_queue` | `64` | How many checks may wait for a slot, per realm. One more is turned away at once with a 503 and `Retry-After` (`result="busy"`), instead of queuing without bound. With a check taking some 50 ms, 64 waiting keep a login's wait under a second on four cores. A flood still delays Basic-auth clients whose credentials aren't cached; bearer tokens never wait, so they suit automated clients. |
 | `auth.anonymous.client` | off | A client in `clients` that requests without any credentials act as. Requests with wrong credentials still get 401. A security relaxation: logged at startup and shown in `aigw_config_relaxed_security`. |
 
@@ -102,6 +102,32 @@ as a wrong password.
 | `metrics.buckets.cost` | 0.00001 to 10 | Buckets for the cost per call, in the cost's currency: a hundredth of a cent to ten units, a decade apart. One set serves every currency, so a currency with much smaller units (yen, say) wants its own buckets here. |
 
 Metrics can't be switched off: they are the complete record of what aigw does ([metrics](metrics.md)).
+
+## Web UI
+
+A read-only, live view of what aigw is doing, served from the binary, with its own users ([web UI](web-ui.md)). Off by
+default.
+
+| Key | Default | Description |
+|---|---|---|
+| `ui.enabled` | `false` | Serve the web UI. The image has it; a binary built without `-tags embed` refuses to start with it on. |
+| `ui.path` | `/ui` | Where the UI is served: under `server.base_path` on the API listener, or as it is on `ui.listen`. Not `/`, not ending in `/`, and on the API listener clear of `/v1`, the probes and `/metrics`. |
+| `ui.listen` | the API listener | A listener of the UI's own, e.g. `127.0.0.1:9100`, to keep it off a publicly reachable API port. The base path doesn't apply there, and its root redirects to the UI. |
+| `ui.root_redirect` | `true` | A browser that opens the API listener's root (`server.base_path` + `/`) is sent to the UI with a temporary redirect (307); anything else there, such as an API client, curl or a probe, gets the same 404 as before. Only when the UI is on the API listener: with `ui.listen`, the API listener's root is the 404 for everyone. |
+| `ui.allowed_hosts` | none | Only with `auth: none`: host names the UI answers besides IP addresses, `localhost` and names without a dot, so a page someone opens can't reach it by a name of its own (DNS rebinding). `*` answers every name. With users it's an error: logging in is what keeps other sites out. |
+| `ui.auth` | (required with `ui.enabled`) | `users` below, or `none` to leave the UI open to anyone who reaches it: a security relaxation (`ui_auth_none`). UI users are their own realm: an API client's token doesn't open the UI, nor a UI password the API. |
+| `ui.auth.users[].name` | (required) | Letters, digits, `.`, `_` or `-`. It names the user in logs and spans. |
+| `ui.auth.users[].basic.username` | none | The username to log in with, unique among UI users. |
+| `ui.auth.users[].basic.password_hash` | none | The argon2id hash of the password, from `aigw hash`. People choose these, and aigw doesn't throttle failed logins: choose strong passwords (a token from `aigw token` makes a good one), and put rate limits or a firewall in front of a UI served publicly. |
+| `ui.auth.users[].bearer_token_hashes` | none | Hashes of tokens a script sends as `Authorization: Bearer <token>` to the UI's API, from `aigw token`. A user needs a password, a token, or both. |
+| `ui.auth.users[].role` | `viewer` | What the user may do. `viewer`, the only role for now, sees everything and changes nothing; write access will come with a role given on purpose, so no existing user gains it by an upgrade. |
+| `ui.auth.session.idle_timeout` | `8h` | A login ends after this long unused, so a working day needs one. An open page keeps it in use. |
+| `ui.auth.session.max_lifetime` | `168h` | A login ends after this long whatever its use (a week), which bounds how long a stolen cookie works. |
+| `ui.auth.session.max_sessions` | `1000` | The most logins at once, far above any team's open browsers; past it the one used longest ago ends. It bounds the memory logins take. Sessions live in memory: a restart logs everyone out. |
+| `ui.auth.session.secure_cookie` | `auto` | When the session cookie is `Secure` (and named `__Secure-aigw_ui_session`): `auto` when the client reached aigw over HTTPS, as a TLS connection or a proxy in `server.trusted_proxies` says in `X-Forwarded-Proto`; `always`; or `never`, a security relaxation (`ui_insecure_cookie`). `auto` keeps the UI usable over plain HTTP on a trusted network. |
+
+The session cookie is `HttpOnly` and `SameSite=Strict`, on the UI's path. The UI's API answers no CORS, takes
+writes only as JSON from its own pages, and never sends a Basic challenge a browser would cache.
 
 ## Backends
 
@@ -349,6 +375,7 @@ Traces and logs are exported over OTLP. [Tracing](tracing.md) describes the span
 | `telemetry.traces.discovery` | `true` | Trace discovery polls. |
 | `telemetry.traces.probes` | `false` | Trace `/healthz` and `/readyz`. |
 | `telemetry.traces.metrics_scrapes` | `false` | Trace `/metrics`. |
+| `telemetry.traces.ui` | `false` | Trace the web UI's API requests (its files never are). |
 | `telemetry.<signal>.batch.max_queue_size` | `2048` | Items waiting for export at most; more are dropped and counted. `telemetry.traces.batch` and `telemetry.logs.batch` take the same keys. |
 | `telemetry.<signal>.batch.max_export_batch_size` | `512` | Items per export at most. |
 | `telemetry.<signal>.batch.schedule_delay` | `5s` (traces), `1s` (logs) | The longest an item waits before its batch is sent. |

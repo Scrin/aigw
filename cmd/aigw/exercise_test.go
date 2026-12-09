@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/Scrin/aigw/internal/api"
@@ -45,6 +46,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.costs()
 	x.sampling()
 	x.cors()
+	x.ui()
 	x.scrapes()
 	x.shutdown()
 
@@ -160,9 +162,14 @@ aliases:
   - { name: chat, target: main/m1 }
   - { name: slowpoke, target: slow/m1 }
   - { name: vanishing, target: flaky/f1 }
+ui:
+  enabled: true
+  auth:
+    users: [{ name: carol, basic: { username: carol, password_hash: %q }, bearer_token_hashes: [%q] }]
+    session: { idle_timeout: 300ms, max_lifetime: 600ms, max_sessions: 1 }
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
 		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
-		closedPort(t), closedPort(t), x.priced.BaseURL())
+		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"))
 	file := filepath.Join(dir, "aigw.yaml")
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
@@ -174,9 +181,10 @@ aliases:
 	done := make(chan error, 1)
 	go func() {
 		done <- runServer(ctx, file, config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}, x.logs, hooks{
-			listening: func(a, _ string) { addrs <- a },
+			listening: func(a server.Addrs) { addrs <- a.API },
 			metrics:   func(m *metrics.Metrics) { mch <- m },
 			modules:   []api.Module{echoModule{}},
+			uiFiles:   testUI,
 		})
 	}()
 	x.m = <-mch
@@ -482,6 +490,79 @@ func (x *exercise) cors() {
 	x.expect("denied cross-origin request", c, 200)
 }
 
+// testUI stands in for the web UI's build, which a test binary built without -tags embed doesn't carry.
+var testUI = fstest.MapFS{
+	"index.html":         {Data: []byte(`<!doctype html><html><head><title>aigw</title></head><body><div id="root"></div></body></html>`)},
+	"assets/app-1a2b.js": {Data: []byte("console.log('aigw')")},
+}
+
+// uiDo sends a request to the web UI; it returns the response, its body read and closed.
+func (x *exercise) uiDo(method, path, body string, headers map[string]string, cookie *http.Cookie) *http.Response {
+	x.t.Helper()
+	req, _ := http.NewRequest(method, x.base+path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp
+}
+
+// uiLogin logs carol in and returns her session cookie.
+func (x *exercise) uiLogin(password string) (int, *http.Cookie) {
+	x.t.Helper()
+	resp := x.uiDo("POST", "/ui/api/login", `{"username":"carol","password":"`+password+`"}`,
+		map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}, nil)
+	if len(resp.Cookies()) == 0 {
+		return resp.StatusCode, nil
+	}
+	return resp.StatusCode, resp.Cookies()[0]
+}
+
+func (x *exercise) ui() {
+	session := func(c *http.Cookie) int { return x.uiDo("GET", "/ui/api/session", "", nil, c).StatusCode }
+	x.expect("the UI's page", x.uiDo("GET", "/ui/", "", nil, nil).StatusCode, 200)
+	x.expect("a browser at the root", x.uiDo("GET", "/", "", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil).StatusCode, 307)
+	code, _ := x.uiLogin("nope")
+	x.expect("a wrong UI password", code, 401)
+	code, c := x.uiLogin("pw-alice")
+	x.expect("a UI login", code, 200)
+	x.expect("the session", session(c), 200)
+	x.expect("a script's token", x.uiDo("GET", "/ui/api/session", "", map[string]string{"Authorization": bearer("aigw_ui_carol")}, nil).StatusCode, 200)
+	x.expect("logout", x.uiDo("POST", "/ui/api/logout", "{}", map[string]string{"Content-Type": "application/json"}, c).StatusCode, 204)
+	x.expect("no session", session(c), 401)
+	x.expect("a login from another site", x.uiDo("POST", "/ui/api/login", "{}", map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, nil).StatusCode, 403)
+	x.expect("a login as a form", x.uiDo("POST", "/ui/api/login", "username=carol", map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, nil).StatusCode, 415)
+	// Idle past ui.auth.session.idle_timeout (300ms).
+	_, c = x.uiLogin("pw-alice")
+	time.Sleep(400 * time.Millisecond)
+	x.expect("an idle session", session(c), 401)
+	// Used every 50ms until it ends at max_lifetime (600ms). On a loaded machine a gap past the idle timeout can end it
+	// as idle first, so it's tried until a lifetime's end is counted.
+	for try := 0; x.metric("aigw_ui_session_ends_total", map[string]string{"reason": "lifetime"}) < 1; try++ {
+		if try == 5 {
+			x.t.Error("no session reached its lifetime")
+			break
+		}
+		_, c = x.uiLogin("pw-alice")
+		for deadline := time.Now().Add(2 * time.Second); session(c) == 200 && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	// max_sessions is 1: a second login ends the first.
+	_, c1 := x.uiLogin("pw-alice")
+	_, c2 := x.uiLogin("pw-alice")
+	x.expect("the session pushed out", session(c1), 401)
+	x.expect("the newer session", session(c2), 200)
+}
+
 func (x *exercise) scrapes() {
 	c, _ := x.do("GET", "/metrics", bearer("aigw_metrics"), "", nil)
 	x.expect("metrics", c, 200)
@@ -520,21 +601,25 @@ func (x *exercise) shutdown() {
 // labelSets are the fixed label value sets every value of which must have been seen, by metric and label.
 func labelSets() map[string]map[string][]string {
 	return map[string]map[string][]string{
-		"aigw_requests_total":                    {"outcome": observe.RequestOutcomes},
-		"http_server_request_duration_seconds":   {"http_request_method": {"GET", "POST", "OPTIONS", server.Other}},
-		"aigw_cost_decisions_total":              {"decision": observe.CostDecisions},
-		"aigw_cost_total":                        {"source": observe.CostSources},
-		"aigw_request_rejections_total":          {"reason": observe.RejectionReasons},
-		"aigw_upstream_attempts_total":           {"outcome": observe.AttemptOutcomes},
-		"aigw_upstream_retries_total":            {"reason": observe.RetryReasons},
-		"aigw_discovery_polls_total":             {"outcome": observe.PollOutcomes},
-		"aigw_telemetry_exports_total":           {"signal": observe.Signals, "outcome": {"ok", "error"}},
-		"aigw_telemetry_dropped_items_total":     {"signal": observe.Signals},
-		"aigw_content_captured_total":            {"signal": observe.ContentSignals},
-		"aigw_content_truncated_total":           {"signal": observe.ContentSignals},
-		"aigw_genai_events_total":                {"event": observe.GenAIEvents},
-		"aigw_trace_sampling_decisions_total":    {"decision": {"record", "drop"}, "parent": {"none", "sampled", "not_sampled"}},
-		"aigw_auth_attempts_total":               {"result": auth.Results, "scheme": auth.Schemes, "realm": {auth.RealmAPI, auth.RealmMetrics}},
+		"aigw_requests_total":                  {"outcome": observe.RequestOutcomes},
+		"http_server_request_duration_seconds": {"http_request_method": {"GET", "POST", "OPTIONS", server.Other}, "http_route": {"/", "/ui/", "/ui/api/login", "/ui/api/session", "/ui/api/logout"}},
+		"aigw_cost_decisions_total":            {"decision": observe.CostDecisions},
+		"aigw_cost_total":                      {"source": observe.CostSources},
+		"aigw_request_rejections_total":        {"reason": observe.RejectionReasons},
+		"aigw_upstream_attempts_total":         {"outcome": observe.AttemptOutcomes},
+		"aigw_upstream_retries_total":          {"reason": observe.RetryReasons},
+		"aigw_discovery_polls_total":           {"outcome": observe.PollOutcomes},
+		"aigw_telemetry_exports_total":         {"signal": observe.Signals, "outcome": {"ok", "error"}},
+		"aigw_telemetry_dropped_items_total":   {"signal": observe.Signals},
+		"aigw_content_captured_total":          {"signal": observe.ContentSignals},
+		"aigw_content_truncated_total":         {"signal": observe.ContentSignals},
+		"aigw_genai_events_total":              {"event": observe.GenAIEvents},
+		"aigw_trace_sampling_decisions_total":  {"decision": {"record", "drop"}, "parent": {"none", "sampled", "not_sampled"}},
+		"aigw_auth_attempts_total":             {"result": auth.Results, "scheme": auth.Schemes, "realm": {auth.RealmAPI, auth.RealmMetrics, auth.RealmUI}},
+		"aigw_ui_session_ends_total":           {"reason": observe.UISessionEndReasons},
+		// unknown_host needs a UI without auth, which this config can't have beside its users: internal/webapi's tests
+		// cover it.
+		"aigw_ui_refused_total":                  {"reason": {"cross_site", "not_json", "unauthenticated"}},
 		"aigw_auth_cache_lookups_total":          {"result": {"hit", "miss"}},
 		"aigw_auth_cache_evictions_total":        {"reason": {"expired", "capacity"}},
 		"aigw_upstream_connections_total":        {"reused": {"true", "false"}},
