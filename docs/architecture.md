@@ -35,10 +35,22 @@ handles every request; API modules know the wire formats.
 | `internal/observe` | The observer interfaces the core reports through, and the fixed label value sets. |
 | `internal/metrics` | The Prometheus implementation of the observers. |
 | `internal/telemetry` | Settings, the tracer, sampler, propagation, OTLP export with its own batching, GenAI events. |
-| `internal/webapi` | The web UI's HTTP API: logging in and out, sessions, and the checks that keep other sites out. |
+| `internal/live` | The web UI's live view: requests in flight and just finished, totals, history slots, rates and internals, kept in memory from the core's reports (a `Tee` beside the metrics, and the per-request `observe.Calls`), and turned into frames of server-sent events encoded once for every stream. |
+| `internal/webapi` | The web UI's HTTP API: logging in and out, sessions, the stream, and the checks that keep other sites out. |
 | `internal/webui` | The web UI's build, embedded with `-tags embed`, served with `<base href>` written into its page. |
 
-A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module and no Prometheus.
+A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module, no Prometheus, and
+nothing of the web UI.
+
+## The web UI's live view
+
+With `ui.enabled`, everything the core reports goes through `observe.Tee` to the metrics and to `internal/live`'s
+hub, and the gateway tells the hub each inference request's steps through `observe.Calls` (started, routed, attempt,
+retrying, responding, chunk, usage, finished or rejected). A chunk is an atomic add; every other step takes the hub's
+lock briefly. A broadcaster turns what changed into a frame at most every `ui.stream.interval`, and once a slot adds
+the stats; each frame is encoded once and handed to every stream's queue, and a stream whose queue is full is
+dropped rather than waited for. A new stream gets a snapshot taken at the same point in that sequence, so it misses
+nothing and gets nothing twice. The UI being off costs nothing: no hub, no tee, and the tracker is a no-op.
 
 ## A request's way through
 

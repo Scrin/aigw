@@ -1,0 +1,2616 @@
+{
+  "seq": 0,
+  "now": "2026-12-09T10:00:02.25Z",
+  "epoch": "2026-12-09T10:00:00Z",
+  "server": {
+    "version": "1.2.3",
+    "go_version": "go1.27.4",
+    "started": "2026-12-09T10:00:00Z",
+    "ready": true,
+    "shutting_down": false,
+    "readiness": "any_backend",
+    "relaxations": [
+      {
+        "setting": "metrics_auth_none",
+        "what": "/metrics is open: metrics.auth is none"
+      }
+    ],
+    "costs": true,
+    "recent_limit": 3,
+    "resolution": 1,
+    "window": 60
+  },
+  "clients": [
+    {
+      "name": "agent",
+      "backends": null,
+      "capture_content": "inherit"
+    },
+    {
+      "name": "restricted",
+      "backends": [
+        "ollama"
+      ],
+      "capture_content": "SPAN_ONLY"
+    }
+  ],
+  "backends": [
+    {
+      "name": "ollama",
+      "ready": true,
+      "up": true,
+      "static": true,
+      "forward_unknown": false,
+      "models": [
+        "bge-m3:567m",
+        "gemma4:e2b"
+      ],
+      "last_poll": {
+        "at": "2026-12-09T10:00:00Z",
+        "outcome": "ok",
+        "duration": 0.012
+      }
+    },
+    {
+      "name": "vllm",
+      "ready": true,
+      "up": true,
+      "static": true,
+      "forward_unknown": true,
+      "models": []
+    }
+  ],
+  "aliases": [
+    {
+      "name": "chat",
+      "backend": "ollama",
+      "model": "gemma4:e2b",
+      "available": true
+    }
+  ],
+  "active": [],
+  "recent": [
+    {
+      "id": "2",
+      "arrived": "2026-12-09T10:00:01.25Z",
+      "api": "openai_embeddings",
+      "client": "restricted",
+      "client_address": "192.0.2.11",
+      "model": "vllm/Qwen/Qwen3-Embedding",
+      "stream": false,
+      "phase": "rejected",
+      "attempts": 0,
+      "status": 404,
+      "outcome": "backend_not_allowed",
+      "chunks": 0,
+      "ended": "2026-12-09T10:00:01.25Z"
+    },
+    {
+      "id": "1",
+      "arrived": "2026-12-09T10:00:00Z",
+      "api": "openai_chat_completions",
+      "client": "agent",
+      "client_address": "192.0.2.10",
+      "user_agent": "test/1",
+      "model": "chat",
+      "backend": "ollama",
+      "backend_model": "gemma4:e2b",
+      "stream": true,
+      "phase": "done",
+      "attempts": 1,
+      "status": 200,
+      "outcome": "ok",
+      "chunks": 1,
+      "first_chunk": "2026-12-09T10:00:00.25Z",
+      "ttfc": 0.3125,
+      "duration": 1.25,
+      "usage": {
+        "input": 100,
+        "output": 20,
+        "cache_read": 40,
+        "cache_write": 0,
+        "reasoning": 5
+      },
+      "cost": {
+        "amount": 0.002,
+        "currency": "USD",
+        "source": "local"
+      },
+      "finish_reasons": [
+        "stop"
+      ],
+      "response_model": "gemma4:e2b",
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "ended": "2026-12-09T10:00:01.25Z"
+    }
+  ],
+  "groups": {
+    "global": {
+      "requests": 1,
+      "outcomes": {
+        "ok": 1
+      },
+      "rejected": {
+        "backend_not_allowed": 1
+      },
+      "tokens": {
+        "input": 100,
+        "output": 20,
+        "cache_read": 40,
+        "cache_write": 0,
+        "reasoning": 5
+      },
+      "cost": {
+        "USD": 0.002
+      },
+      "chunks": 1,
+      "duration_sum": 1.25,
+      "ttfc_sum": 0.3125,
+      "ttfc_count": 1,
+      "last_seen": "2026-12-09T10:00:01.25Z",
+      "active": 0,
+      "streams": 0,
+      "rates": {
+        "10s": {
+          "requests": 0.1,
+          "errors": 0,
+          "rejected": 0.1,
+          "input": 10,
+          "output": 2,
+          "chunks": 0.1
+        },
+        "1m": {
+          "requests": 0.016666666666666666,
+          "errors": 0,
+          "rejected": 0.016666666666666666,
+          "input": 1.6666666666666667,
+          "output": 0.3333333333333333,
+          "chunks": 0.016666666666666666
+        },
+        "5m": {
+          "requests": 0.016666666666666666,
+          "errors": 0,
+          "rejected": 0.016666666666666666,
+          "input": 1.6666666666666667,
+          "output": 0.3333333333333333,
+          "chunks": 0.016666666666666666
+        }
+      },
+      "latency": {
+        "duration_1m": {
+          "n": 1,
+          "p50": 1.25,
+          "p95": 1.25,
+          "p99": 1.25
+        },
+        "duration_5m": {
+          "n": 1,
+          "p50": 1.25,
+          "p95": 1.25,
+          "p99": 1.25
+        },
+        "ttfc_1m": {
+          "n": 1,
+          "p50": 0.3125,
+          "p95": 0.3125,
+          "p99": 0.3125
+        },
+        "ttfc_5m": {
+          "n": 1,
+          "p50": 0.3125,
+          "p95": 0.3125,
+          "p99": 0.3125
+        }
+      }
+    },
+    "backends": {
+      "ollama": {
+        "requests": 1,
+        "outcomes": {
+          "ok": 1
+        },
+        "rejected": {},
+        "tokens": {
+          "input": 100,
+          "output": 20,
+          "cache_read": 40,
+          "cache_write": 0,
+          "reasoning": 5
+        },
+        "cost": {
+          "USD": 0.002
+        },
+        "chunks": 1,
+        "duration_sum": 1.25,
+        "ttfc_sum": 0.3125,
+        "ttfc_count": 1,
+        "attempts": {
+          "ok": 1
+        },
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 0,
+        "streams": 0,
+        "rates": {
+          "10s": {
+            "requests": 0.1,
+            "errors": 0,
+            "rejected": 0,
+            "input": 10,
+            "output": 2,
+            "chunks": 0.1
+          },
+          "1m": {
+            "requests": 0.016666666666666666,
+            "errors": 0,
+            "rejected": 0,
+            "input": 1.6666666666666667,
+            "output": 0.3333333333333333,
+            "chunks": 0.016666666666666666
+          },
+          "5m": {
+            "requests": 0.016666666666666666,
+            "errors": 0,
+            "rejected": 0,
+            "input": 1.6666666666666667,
+            "output": 0.3333333333333333,
+            "chunks": 0.016666666666666666
+          }
+        },
+        "latency": {
+          "duration_1m": {
+            "n": 1,
+            "p50": 1.25,
+            "p95": 1.25,
+            "p99": 1.25
+          },
+          "duration_5m": {
+            "n": 1,
+            "p50": 1.25,
+            "p95": 1.25,
+            "p99": 1.25
+          },
+          "ttfc_1m": {
+            "n": 1,
+            "p50": 0.3125,
+            "p95": 0.3125,
+            "p99": 0.3125
+          },
+          "ttfc_5m": {
+            "n": 1,
+            "p50": 0.3125,
+            "p95": 0.3125,
+            "p99": 0.3125
+          }
+        }
+      },
+      "vllm": {
+        "requests": 0,
+        "outcomes": {},
+        "rejected": {},
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0,
+          "cache_write": 0,
+          "reasoning": 0
+        },
+        "cost": {},
+        "chunks": 0,
+        "duration_sum": 0,
+        "ttfc_sum": 0,
+        "ttfc_count": 0,
+        "active": 0,
+        "streams": 0,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        },
+        "latency": {
+          "duration_1m": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0
+          },
+          "duration_5m": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0
+          },
+          "ttfc_1m": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0
+          },
+          "ttfc_5m": {
+            "n": 0,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0
+          }
+        }
+      }
+    },
+    "clients": {
+      "agent": {
+        "requests": 1,
+        "outcomes": {
+          "ok": 1
+        },
+        "rejected": {},
+        "tokens": {
+          "input": 100,
+          "output": 20,
+          "cache_read": 40,
+          "cache_write": 0,
+          "reasoning": 5
+        },
+        "cost": {
+          "USD": 0.002
+        },
+        "chunks": 1,
+        "duration_sum": 1.25,
+        "ttfc_sum": 0.3125,
+        "ttfc_count": 1,
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 0,
+        "streams": 0,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        }
+      },
+      "restricted": {
+        "requests": 0,
+        "outcomes": {},
+        "rejected": {
+          "backend_not_allowed": 1
+        },
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0,
+          "cache_write": 0,
+          "reasoning": 0
+        },
+        "cost": {},
+        "chunks": 0,
+        "duration_sum": 0,
+        "ttfc_sum": 0,
+        "ttfc_count": 0,
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 0,
+        "streams": 0,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        }
+      }
+    },
+    "models": {
+      "ollama/gemma4:e2b": {
+        "requests": 1,
+        "outcomes": {
+          "ok": 1
+        },
+        "rejected": {},
+        "tokens": {
+          "input": 100,
+          "output": 20,
+          "cache_read": 40,
+          "cache_write": 0,
+          "reasoning": 5
+        },
+        "cost": {
+          "USD": 0.002
+        },
+        "chunks": 1,
+        "duration_sum": 1.25,
+        "ttfc_sum": 0.3125,
+        "ttfc_count": 1,
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 0,
+        "streams": 0,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        }
+      }
+    },
+    "aliases": {
+      "chat": {
+        "requests": 0,
+        "outcomes": {},
+        "rejected": {},
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0,
+          "cache_write": 0,
+          "reasoning": 0
+        },
+        "cost": {},
+        "chunks": 0,
+        "duration_sum": 0,
+        "ttfc_sum": 0,
+        "ttfc_count": 0,
+        "active": 0,
+        "streams": 0,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        }
+      }
+    }
+  },
+  "history": {
+    "global": [
+      {
+        "at": "2026-12-09T09:59:02Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:03Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:04Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:05Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:06Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:07Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:08Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:09Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:10Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:11Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:12Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:13Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:14Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:15Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:16Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:17Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:18Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:19Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:20Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:21Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:22Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:23Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:24Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:25Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:26Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:27Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:28Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:29Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:30Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:31Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:32Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:33Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:34Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:35Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:36Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:37Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:38Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:39Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:40Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:41Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:42Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:43Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:44Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:45Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:46Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:47Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:48Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:49Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:50Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:51Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:52Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:53Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:54Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:55Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:56Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:57Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:58Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T09:59:59Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T10:00:00Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T10:00:01Z",
+        "requests": 1,
+        "errors": 0,
+        "rejected": 1,
+        "input": 100,
+        "output": 20,
+        "chunks": 1,
+        "cost": {
+          "USD": 0.002
+        },
+        "active": 0,
+        "streams": 0
+      },
+      {
+        "at": "2026-12-09T10:00:02Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 0,
+        "streams": 0
+      }
+    ],
+    "backends": {
+      "ollama": [
+        {
+          "at": "2026-12-09T09:59:02Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:03Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:04Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:05Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:06Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:07Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:08Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:09Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:10Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:11Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:12Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:13Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:14Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:15Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:16Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:17Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:18Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:19Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:20Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:21Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:22Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:23Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:24Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:25Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:26Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:27Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:28Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:29Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:30Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:31Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:32Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:33Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:34Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:35Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:36Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:37Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:38Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:39Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:40Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:41Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:42Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:43Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:44Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:45Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:46Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:47Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:48Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:49Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:50Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:51Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:52Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:53Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:54Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:55Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:56Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:57Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:58Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:59Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T10:00:00Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T10:00:01Z",
+          "requests": 1,
+          "errors": 0,
+          "rejected": 0,
+          "input": 100,
+          "output": 20,
+          "chunks": 1,
+          "cost": {
+            "USD": 0.002
+          },
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T10:00:02Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        }
+      ],
+      "vllm": [
+        {
+          "at": "2026-12-09T09:59:02Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:03Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:04Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:05Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:06Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:07Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:08Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:09Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:10Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:11Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:12Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:13Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:14Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:15Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:16Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:17Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:18Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:19Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:20Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:21Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:22Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:23Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:24Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:25Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:26Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:27Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:28Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:29Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:30Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:31Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:32Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:33Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:34Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:35Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:36Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:37Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:38Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:39Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:40Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:41Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:42Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:43Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:44Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:45Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:46Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:47Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:48Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:49Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:50Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:51Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:52Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:53Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:54Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:55Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:56Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:57Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:58Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T09:59:59Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T10:00:00Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T10:00:01Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        },
+        {
+          "at": "2026-12-09T10:00:02Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        }
+      ]
+    }
+  },
+  "internals": {
+    "auth": {
+      "api": {
+        "ok": 1
+      }
+    },
+    "auth_cache": 0,
+    "password_checks_waiting": 0,
+    "telemetry": {
+      "logs": {
+        "queue": 0,
+        "dropped": 0,
+        "exports_ok": 0,
+        "exports_failed": 0
+      },
+      "traces": {
+        "queue": 0,
+        "dropped": 0,
+        "exports_ok": 1,
+        "exports_failed": 0
+      }
+    },
+    "http_active": {},
+    "runtime": {
+      "goroutines": 42,
+      "heap_bytes": 8388608,
+      "gc_cycles": 7
+    }
+  }
+}

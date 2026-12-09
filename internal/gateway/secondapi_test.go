@@ -205,7 +205,7 @@ func TestSecondAPIThroughATranslator(t *testing.T) {
 }
 
 // TestCoreImportsNoModule keeps the core API-neutral: gateway, router, backend and auth may import no API module, and
-// the core never imports Prometheus.
+// the core never imports Prometheus, nor the web UI's live view or API: it reports to them through internal/observe.
 func TestCoreImportsNoModule(t *testing.T) {
 	for _, dir := range []string{"../gateway", "../router", "../backend", "../auth", "../api"} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -228,6 +228,11 @@ func TestCoreImportsNoModule(t *testing.T) {
 				}
 				if strings.HasPrefix(path, "github.com/prometheus/") {
 					t.Errorf("%s imports Prometheus (%s); report through internal/observe", f, path)
+				}
+				for _, ui := range []string{"internal/live", "internal/webapi", "internal/webui"} {
+					if path == "github.com/Scrin/aigw/"+ui {
+						t.Errorf("%s imports the web UI's %s; report through internal/observe", f, ui)
+					}
 				}
 			}
 		}

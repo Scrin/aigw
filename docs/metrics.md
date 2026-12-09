@@ -268,16 +268,29 @@ The web UI's own work ([web UI](web-ui.md)); its routes are in the [HTTP](#http)
 `unknown_host` (without auth, a host name not aigw's), `cross_site` (a write from another site's page), `not_json`
 (a write whose body isn't JSON) or `unauthenticated` (no session, or a wrong credential).
 
+A stream is refused for `limit` (`ui.stream.max_streams` open). It ends for `client_gone` (the page went),
+`slow` (it fell `ui.stream.buffer` frames behind), `session_ended` (logout or expiry), `shutdown`, or
+`write_timeout` (a write didn't complete within `server.write_timeout`). `event` is `snapshot`, `requests`,
+`stats`, `backends`, `aliases`, `server`, `ping` or `bye` ([the stream](web-ui.md#the-stream)).
+
 | Metric | Type | Labels | Records |
 |---|---|---|---|
 | `aigw_ui_sessions` | gauge |  | Web UI sessions now. |
 | `aigw_ui_session_ends_total` | counter | `reason` | Web UI sessions ended, by reason (logout, idle, lifetime, capacity). |
 | `aigw_ui_refused_total` | counter | `reason` | Web UI requests refused before their handler, by reason (unknown_host, cross_site, not_json, unauthenticated). |
+| `aigw_ui_streams` | gauge |  | Web UI streams open now: one per open page. |
+| `aigw_ui_streams_refused_total` | counter | `reason` | Web UI streams refused, by reason (limit: ui.stream.max_streams were open). |
+| `aigw_ui_stream_ends_total` | counter | `reason` | Web UI streams ended, by reason (client_gone, slow, session_ended, shutdown, write_timeout). |
+| `aigw_ui_stream_events_total` | counter | `event` | Events written to web UI streams, all streams together, by event. |
+| `aigw_ui_stream_bytes_total` | counter |  | Bytes written to web UI streams, all streams together. |
+| `aigw_ui_frame_duration_seconds` | histogram |  | Building and encoding one frame of the live view's changes, once for every stream. |
+| `aigw_ui_recent_requests` | gauge |  | Finished requests the live view keeps (up to ui.recent_requests). |
 
 What a change means: `unknown_host` means someone reaches an open UI by a name it doesn't know (add it to
 `ui.allowed_hosts`) or a page tries to (DNS rebinding); `cross_site` is a page on another site trying to act through
 someone's browser; a run of `unauthenticated` with `aigw_auth_attempts_total{realm="ui",result="wrong_secret"}` is
-someone guessing passwords.
+someone guessing passwords. `slow` ends mean pages that can't keep up (a slow link, or a reverse proxy buffering
+the stream); `aigw_ui_frame_duration_seconds` growing means the live view costs more CPU as traffic grows.
 
 ## Config, build and lifecycle
 

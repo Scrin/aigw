@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/gateway"
+	"github.com/Scrin/aigw/internal/live"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/metrics"
 	"github.com/Scrin/aigw/internal/observe"
@@ -54,6 +56,8 @@ type hooks struct {
 	modules []api.Module
 	// uiFiles stand in for the embedded web UI, so tests can serve one without -tags embed.
 	uiFiles fs.FS
+	// hub is given the web UI's live view once it exists.
+	hub func(*live.Hub)
 }
 
 // runServer is serve's body, with the environment and output as parameters for tests.
@@ -97,7 +101,25 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	root.CountLines(m.LogLine)
 	m.Init(bounds(cfg, modules))
 
-	provider, err := telemetry.Setup(ctx, tel, m, root.Component(logging.Telemetry))
+	// Everything the core reports goes to the metrics and, with the web UI, to its live view too.
+	clk := clock.Real{}
+	registry := backend.NewRegistry(cfg)
+	relaxed := relaxations(cfg, tel, levels)
+	var obs observe.All = m
+	var calls observe.Calls = observe.NopCalls{}
+	var hub *live.Hub
+	if cfg.UI.Enabled {
+		hub = live.New(live.Options{
+			Config: cfg, Registry: registry, Clock: clk, Observer: m, Version: version.String(), GoVersion: runtime.Version(),
+			Relaxations: relaxationViews(relaxed), Log: root.Component(logging.UI),
+		})
+		obs, calls = observe.Tee{A: m, B: hub}, hub
+		if h.hub != nil {
+			h.hub(hub)
+		}
+	}
+
+	provider, err := telemetry.Setup(ctx, tel, obs, root.Component(logging.Telemetry))
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
 	}
@@ -112,18 +134,17 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		root.AlsoTo(provider.AppLogs)
 	}
 
-	clk := clock.Real{}
-	apiAuth, err := auth.ForAPI(cfg, m, clk)
+	apiAuth, err := auth.ForAPI(cfg, obs, clk)
 	if err != nil {
 		return err
 	}
-	metricsAuth, err := auth.ForMetrics(cfg, m, clk)
+	metricsAuth, err := auth.ForMetrics(cfg, obs, clk)
 	if err != nil {
 		return err
 	}
 	backends := make([]*backend.Backend, 0, len(cfg.Backends))
 	for i := range cfg.Backends {
-		b, err := backend.New(cfg, &cfg.Backends[i], secrets[cfg.Backends[i].Name], m)
+		b, err := backend.New(cfg, &cfg.Backends[i], secrets[cfg.Backends[i].Name], obs)
 		if err != nil {
 			return err
 		}
@@ -134,19 +155,18 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 			b.CloseIdle()
 		}
 	}()
-	registry := backend.NewRegistry(cfg)
 	ready := func() bool { return registry.Ready(cfg.Server.Readiness) }
-	m.Ready(ready())
+	obs.Ready(ready())
 	gw := gateway.New(gateway.Options{
-		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: m,
+		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: obs, Calls: calls,
 		Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
 	})
 	aliases := router.NewAliasWatch(&router.Router{States: registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases,
-		m, root.Component(logging.Discovery))
+		obs, root.Component(logging.Discovery))
 	aliases.Start()
 	disc := &backend.Discoverer{
-		Backends: backends, Registry: registry, Modules: modules, Clock: clk, Observer: m,
-		Propagator: provider.Propagator, Log: root.Component(logging.Discovery), OnChange: func() { m.Ready(ready()) },
+		Backends: backends, Registry: registry, Modules: modules, Clock: clk, Observer: obs,
+		Propagator: provider.Propagator, Log: root.Component(logging.Discovery), OnChange: func() { obs.Ready(ready()) },
 		OnPoll: aliases.Polled,
 	}
 	if tel.TracesEnabled && cfg.Telemetry.Traces.Discovery {
@@ -154,7 +174,6 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	}
 
 	prices, currencies := priceSummary(cfg)
-	relaxed := relaxations(cfg, tel, levels)
 	m.ConfigLoaded(cfg, relaxed, time.Now())
 	log.Log(ctx, logging.LevelNotice, "starting", "version", version.String(), "config", file,
 		"clients", len(cfg.Clients), "backends", len(cfg.Backends), "aliases", len(cfg.Aliases),
@@ -168,14 +187,15 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 
 	var ui *server.UI
 	if cfg.UI.Enabled {
-		web, err := webUI(cfg, h.uiFiles, m, clk, root.Component(logging.UI))
+		web, err := webUI(cfg, h.uiFiles, hub, obs, clk, root.Component(logging.UI))
 		if err != nil {
 			return err
 		}
-		ui = &server.UI{Routes: web.Routes()}
+		ui = &server.UI{Routes: web.Routes(), OnShutdown: web.Shutdown}
 		uiCtx, stopUI := context.WithCancel(ctx)
 		defer stopUI()
 		go web.Run(uiCtx)
+		go hub.Run(uiCtx)
 		how := "users"
 		if cfg.UI.Auth.None {
 			how = "none"
@@ -185,7 +205,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	}
 
 	srv, err := server.New(server.Options{
-		Config: cfg, Telemetry: provider, Observer: m, Metrics: m.Handler(), MetricsAuth: metricsAuth,
+		Config: cfg, Telemetry: provider, Observer: obs, Metrics: m.Handler(), MetricsAuth: metricsAuth,
 		Ready: ready, Routes: gw.Routes(), UI: ui, Log: root.Component(logging.Server),
 	})
 	if err != nil {
@@ -204,8 +224,8 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	return nil
 }
 
-// webUI builds the web UI's API over its files: the embedded build, or files a test gives.
-func webUI(cfg *config.Config, files fs.FS, m *metrics.Metrics, clk clock.Clock, log *slog.Logger) (*webapi.API, error) {
+// webUI builds the web UI's API over its files (the embedded build, or files a test gives) and the live view.
+func webUI(cfg *config.Config, files fs.FS, hub *live.Hub, obs observe.All, clk clock.Clock, log *slog.Logger) (*webapi.API, error) {
 	if files == nil {
 		files = webui.Files()
 	}
@@ -216,13 +236,15 @@ func webUI(cfg *config.Config, files fs.FS, m *metrics.Metrics, clk clock.Clock,
 	if err != nil {
 		return nil, err
 	}
-	uiAuth, err := auth.ForUI(cfg, m, clk)
+	uiAuth, err := auth.ForUI(cfg, obs, clk)
 	if err != nil {
 		return nil, err
 	}
 	s := cfg.UI.Auth.Session
-	sessions := webapi.NewSessions(clk, m, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions)
-	return webapi.New(webapi.Options{Config: cfg, Auth: uiAuth, Sessions: sessions, Observer: m, Clock: clk, Files: fh, Log: log}), nil
+	sessions := webapi.NewSessions(clk, obs, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions)
+	return webapi.New(webapi.Options{
+		Config: cfg, Auth: uiAuth, Sessions: sessions, Observer: obs, Clock: clk, Files: fh, Hub: hub, Log: log,
+	}), nil
 }
 
 func resolveSecrets(cfg *config.Config, env config.Env) (map[string]backend.Secrets, error) {
@@ -322,17 +344,31 @@ func relaxations(cfg *config.Config, tel *telemetry.Settings, levels logging.Lev
 	return out
 }
 
-func warnRelaxations(ctx context.Context, log *slog.Logger, relaxed map[string][]string) {
-	msgs := map[string]string{
-		"metrics_auth_none":         "/metrics is open: metrics.auth is none",
-		"anonymous_access":          "anonymous access is on: requests without credentials are served",
-		"insecure_skip_verify":      "TLS verification is off for some backends",
-		"otlp_insecure_skip_verify": "TLS verification is off for the OTLP endpoint: its headers and any captured content go to an unchecked server",
-		"content_capture":           "content capture is on: prompts and responses go to the telemetry backends",
-		"trace_logging":             "TRACE logging is on: request and response bodies go to the log",
-		"ui_auth_none":              "the web UI is open: ui.auth is none, so anyone who reaches it sees every request and the settings",
-		"ui_insecure_cookie":        "the web UI's session cookie is never Secure (ui.auth.session.secure_cookie: never), so it travels over plain HTTP too",
+// relaxationViews are the relaxations in force as the web UI shows them, in their fixed order.
+func relaxationViews(relaxed map[string][]string) []live.Relaxation {
+	out := []live.Relaxation{}
+	for _, s := range observe.RelaxedSettings {
+		if backends, ok := relaxed[s]; ok {
+			out = append(out, live.Relaxation{Setting: s, What: relaxationMessages[s], Backends: backends})
+		}
 	}
+	return out
+}
+
+// relaxationMessages say what each relaxation means.
+var relaxationMessages = map[string]string{
+	"metrics_auth_none":         "/metrics is open: metrics.auth is none",
+	"anonymous_access":          "anonymous access is on: requests without credentials are served",
+	"insecure_skip_verify":      "TLS verification is off for some backends",
+	"otlp_insecure_skip_verify": "TLS verification is off for the OTLP endpoint: its headers and any captured content go to an unchecked server",
+	"content_capture":           "content capture is on: prompts and responses go to the telemetry backends",
+	"trace_logging":             "TRACE logging is on: request and response bodies go to the log",
+	"ui_auth_none":              "the web UI is open: ui.auth is none, so anyone who reaches it sees every request and the settings",
+	"ui_insecure_cookie":        "the web UI's session cookie is never Secure (ui.auth.session.secure_cookie: never), so it travels over plain HTTP too",
+}
+
+func warnRelaxations(ctx context.Context, log *slog.Logger, relaxed map[string][]string) {
+	msgs := relaxationMessages
 	for _, s := range observe.RelaxedSettings {
 		backends, ok := relaxed[s]
 		switch {

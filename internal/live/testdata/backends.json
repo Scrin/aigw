@@ -1,0 +1,22 @@
+{
+  "seq": 2,
+  "now": "2026-12-09T10:00:03.25Z",
+  "backends": [
+    {
+      "name": "ollama",
+      "ready": true,
+      "up": true,
+      "static": true,
+      "forward_unknown": false,
+      "models": [
+        "bge-m3:567m",
+        "gemma4:e2b"
+      ],
+      "last_poll": {
+        "at": "2026-12-09T10:00:03.25Z",
+        "outcome": "timeout",
+        "duration": 10
+      }
+    }
+  ]
+}

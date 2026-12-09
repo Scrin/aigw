@@ -161,6 +161,15 @@ func (m *Metrics) Init(b Bounds) {
 		for _, r := range observe.UIRefusals {
 			m.uiRefused.WithLabelValues(r)
 		}
+		for _, r := range observe.UIStreamRefusals {
+			m.uiStreamRefuse.WithLabelValues(r)
+		}
+		for _, r := range observe.UIStreamEndReasons {
+			m.uiStreamEnds.WithLabelValues(r)
+		}
+		for _, e := range observe.UIEvents {
+			m.uiStreamEvents.WithLabelValues(e)
+		}
 	}
 }
 
@@ -413,6 +422,15 @@ func b2f(b bool) float64 {
 	return 0
 }
 
-func (m *Metrics) UISessions(n int)             { m.uiSessions.Set(float64(n)) }
-func (m *Metrics) UISessionEnded(reason string) { m.uiSessionEnds.WithLabelValues(reason).Inc() }
-func (m *Metrics) UIRefused(reason string)      { m.uiRefused.WithLabelValues(reason).Inc() }
+func (m *Metrics) UISessions(n int)              { m.uiSessions.Set(float64(n)) }
+func (m *Metrics) UISessionEnded(reason string)  { m.uiSessionEnds.WithLabelValues(reason).Inc() }
+func (m *Metrics) UIRefused(reason string)       { m.uiRefused.WithLabelValues(reason).Inc() }
+func (m *Metrics) UIStreams(delta int)           { m.uiStreams.Add(float64(delta)) }
+func (m *Metrics) UIStreamRefused(reason string) { m.uiStreamRefuse.WithLabelValues(reason).Inc() }
+func (m *Metrics) UIStreamEnded(reason string)   { m.uiStreamEnds.WithLabelValues(reason).Inc() }
+func (m *Metrics) UIFrame(d time.Duration)       { m.uiFrame.Observe(d.Seconds()) }
+func (m *Metrics) UIRecentRequests(n int)        { m.uiRecent.Set(float64(n)) }
+func (m *Metrics) UIStreamEvent(event string, bytes int) {
+	m.uiStreamEvents.WithLabelValues(event).Inc()
+	m.uiStreamBytes.Add(float64(bytes))
+}

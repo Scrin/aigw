@@ -12,20 +12,40 @@ import (
 	"time"
 
 	"github.com/Scrin/aigw/internal/auth"
+	"github.com/Scrin/aigw/internal/backend"
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/live"
 	"github.com/Scrin/aigw/internal/observe"
 )
 
 // recorder records what the UI reports.
 type recorder struct {
 	observe.Nop
-	mu       sync.Mutex
-	sessions int
-	ended    []string
-	refused  []string
-	attempts []string
+	mu            sync.Mutex
+	sessions      int
+	ended         []string
+	refused       []string
+	attempts      []string
+	streams       int
+	streamRefused []string
+	streamEnds    []string
+	events        map[string]int
 }
+
+func (r *recorder) UIStreams(d int) { r.mu.Lock(); r.streams += d; r.mu.Unlock() }
+func (r *recorder) UIStreamRefused(s string) {
+	r.mu.Lock()
+	r.streamRefused = append(r.streamRefused, s)
+	r.mu.Unlock()
+}
+
+func (r *recorder) UIStreamEnded(s string) {
+	r.mu.Lock()
+	r.streamEnds = append(r.streamEnds, s)
+	r.mu.Unlock()
+}
+func (r *recorder) UIStreamEvent(e string, _ int) { r.mu.Lock(); r.events[e]++; r.mu.Unlock() }
 
 func (r *recorder) UISessions(n int)        { r.mu.Lock(); r.sessions = n; r.mu.Unlock() }
 func (r *recorder) UISessionEnded(s string) { r.mu.Lock(); r.ended = append(r.ended, s); r.mu.Unlock() }
@@ -48,6 +68,7 @@ type fixture struct {
 	t    *testing.T
 	clk  *clock.Manual
 	obs  *recorder
+	hub  *live.Hub
 	api  *API
 	srv  *httptest.Server
 	host string
@@ -70,15 +91,16 @@ func newFixture(t *testing.T, ui string) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, clk: clock.NewManual(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)), obs: &recorder{}}
+	f := &fixture{t: t, clk: clock.NewManual(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)), obs: &recorder{events: map[string]int{}}}
 	a, err := auth.ForUI(cfg, f.obs, f.clk)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := cfg.UI.Auth.Session
 	files := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>the UI</html>") })
+	f.hub = live.New(live.Options{Config: cfg, Registry: backend.NewRegistry(cfg), Clock: f.clk})
 	f.api = New(Options{
-		Config: cfg, Auth: a, Observer: f.obs, Clock: f.clk, Files: files,
+		Config: cfg, Auth: a, Observer: f.obs, Clock: f.clk, Files: files, Hub: f.hub,
 		Sessions: NewSessions(f.clk, f.obs, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions),
 	})
 	mux := http.NewServeMux()
@@ -95,10 +117,13 @@ func newFixture(t *testing.T, ui string) *fixture {
 	return f
 }
 
-const alice = "ui: { enabled: true, auth: { users: [{ name: alice, basic: { username: alice, password_hash: \"$PW\" }, bearer_token_hashes: [\"%TOKEN\"] }] } }\n"
+const alice = "ui: { enabled: true, %EXTRA auth: { users: [{ name: alice, basic: { username: alice, password_hash: \"$PW\" }, bearer_token_hashes: [\"%TOKEN\"] }] } }\n"
 
-func aliceConfig() string {
-	return strings.Replace(alice, "%TOKEN", auth.HashToken("aigw_ui_alice"), 1)
+func aliceConfig() string { return aliceWith("") }
+
+// aliceWith is alice's config with more ui settings, written as "key: value, ".
+func aliceWith(extra string) string {
+	return strings.NewReplacer("%TOKEN", auth.HashToken("aigw_ui_alice"), "%EXTRA", extra).Replace(alice)
 }
 
 // do sends a request; headers may set Host. It returns the status, the cookies set and the body.

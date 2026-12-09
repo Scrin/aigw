@@ -1,0 +1,26 @@
+{
+  "seq": 1,
+  "now": "2026-12-09T10:00:03.25Z",
+  "upsert": [
+    {
+      "id": "3",
+      "arrived": "2026-12-09T10:00:02.25Z",
+      "api": "openai_chat_completions",
+      "client": "restricted",
+      "client_address": "192.0.2.10",
+      "user_agent": "test/1",
+      "model": "ollama/gemma4:e2b",
+      "backend": "ollama",
+      "backend_model": "gemma4:e2b",
+      "stream": true,
+      "phase": "streaming",
+      "attempts": 1,
+      "status": 200,
+      "chunks": 2,
+      "first_chunk": "2026-12-09T10:00:02.65Z",
+      "trace_id": "0af7651916cd43dd8448eb211c80319c"
+    }
+  ],
+  "progress": [],
+  "ended": []
+}

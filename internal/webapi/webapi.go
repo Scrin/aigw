@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -24,6 +26,7 @@ import (
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/live"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/server"
@@ -46,7 +49,9 @@ type Options struct {
 	Clock    clock.Clock
 	// Files serves the UI's static files (webui.NewHandler).
 	Files http.Handler
-	Log   *slog.Logger
+	// Hub is the live view the stream sends.
+	Hub *live.Hub
+	Log *slog.Logger
 }
 
 // API is the web UI's HTTP API.
@@ -56,6 +61,10 @@ type API struct {
 	obs   observe.UI
 	log   *slog.Logger
 	hosts *hostCheck
+	// open counts the streams open, against ui.stream.max_streams; closing is closed as aigw shuts down.
+	open      atomic.Int64
+	closing   chan struct{}
+	closeOnce sync.Once
 }
 
 // New builds the UI's API.
@@ -66,7 +75,7 @@ func New(o Options) *API {
 	if o.Clock == nil {
 		o.Clock = clock.Real{}
 	}
-	return &API{o: o, cfg: o.Config, obs: o.Observer, log: logging.Or(o.Log), hosts: newHostCheck(o.Config)}
+	return &API{o: o, cfg: o.Config, obs: o.Observer, log: logging.Or(o.Log), hosts: newHostCheck(o.Config), closing: make(chan struct{})}
 }
 
 // Routes are the UI's routes, relative to its mount: the files, and the API under /api/.
@@ -77,6 +86,7 @@ func (a *API) Routes() []server.UIRoute {
 		{Method: http.MethodPost, Path: "/api/login", Handler: a.guard(a.write(http.HandlerFunc(a.login)))},
 		{Method: http.MethodPost, Path: "/api/logout", Handler: a.guard(a.write(a.authenticated(a.logout)))},
 		{Method: http.MethodGet, Path: "/api/session", Handler: a.guard(a.authenticated(a.session))},
+		{Method: http.MethodGet, Path: "/api/stream", Handler: a.guard(a.authenticated(a.stream))},
 		{Path: "/api/", Handler: a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("the web UI's API has no %s %s", server.Method(r.Method), r.URL.Path), http.StatusNotFound)
 		}))},

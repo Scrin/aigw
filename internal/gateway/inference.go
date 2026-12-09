@@ -103,6 +103,10 @@ func (rq *request) inference() {
 	}
 	route, reason := rq.g.router.Resolve(req.Model, rq.allowed())
 	rq.resolved(req.Model, route)
+	rq.live.Routed(observe.CallRoute{
+		Model: req.Model, Stream: req.Stream, Alias: route.Alias, Backend: route.Backend, BackendModel: route.Model,
+		ModelLabel: modelLabel(route),
+	})
 	if reason != "" {
 		rq.reject(reason, routeError(reason, req.Model))
 		return
@@ -225,12 +229,7 @@ func (c *call) startSpan() {
 	if c.be.Provider != "" {
 		provider = c.be.Provider
 	}
-	// A forwarded name a client made up shares the label "other"; an alias's target is bounded by the config, so it
-	// keeps its name.
-	model := c.route.Model
-	if c.route.Forwarded && c.route.Alias == "" {
-		model = "other"
-	}
+	model := modelLabel(c.route)
 	c.labels = observe.GenAILabels{
 		Operation: string(c.ep.Operation), Provider: provider, Model: model, ServerAddress: host,
 		Client: c.client, Backend: c.be.Name, API: c.ep.Name, Alias: c.route.Alias,
@@ -251,6 +250,15 @@ func (c *call) startSpan() {
 	attrs = append(attrs, c.out.SpanAttributes(c.upReq)...)
 	c.spanCtx, c.span = c.g.tracer.Start(c.ctx(), string(c.ep.Operation)+" "+c.route.Model,
 		trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
+}
+
+// modelLabel is a route's model as the metrics label it: a forwarded name a client made up shares "other"; an alias's
+// target is bounded by the config, so it keeps its name.
+func modelLabel(r router.Route) string {
+	if r.Forwarded && r.Alias == "" {
+		return "other"
+	}
+	return r.Model
 }
 
 func paramAttributes(p api.Params) []attribute.KeyValue {
@@ -310,6 +318,7 @@ func (c *call) exchange(ctx context.Context) {
 	s := c.be.Settings
 	var last *attempt
 	for n := 0; ; n++ {
+		c.live.Attempt(n + 1)
 		a := c.try(ctx, n)
 		last = a
 		c.attempts = n + 1
@@ -328,6 +337,7 @@ func (c *call) exchange(ctx context.Context) {
 		a.end()
 		c.retriedOn = reason
 		c.g.obs.UpstreamRetry(c.be.Name, reason, wait)
+		c.live.Retrying(reason, wait)
 		if err := c.g.clk.Sleep(ctx, wait); err != nil {
 			break
 		}
@@ -395,6 +405,7 @@ func (c *call) try(parent context.Context, n int) *attempt {
 		// The backend has answered, and has usually done (and billed) the work: whatever goes wrong now, the attempt
 		// isn't retried.
 		a.answered = true
+		c.live.Responding(resp.StatusCode)
 		a.body, err = readWhole(ctx, resp.Body, c.be.Settings.MaxResponseBody)
 		_ = resp.Body.Close()
 		switch {
@@ -621,6 +632,7 @@ func (c *call) relay(ctx context.Context, a *attempt) {
 	c.writeDeadline()
 	c.w.WriteHeader(a.status)
 	c.status, c.streamed = a.status, true
+	c.live.Responding(a.status)
 	rc := http.NewResponseController(c.w)
 	_ = rc.Flush()
 
@@ -639,8 +651,12 @@ func (c *call) relay(ctx context.Context, a *attempt) {
 		info := c.observer.Event(ev)
 		if info.Usage {
 			c.presentCost()
+			if u := c.observer.Result().Usage; u != nil {
+				c.live.Usage(*u)
+			}
 		}
 		if info.Content {
+			c.live.Chunk()
 			now := time.Now()
 			if c.ttfc == 0 {
 				c.ttfc = now.Sub(c.started)
@@ -824,6 +840,19 @@ func (c *call) finish() {
 	if c.g.cfg.Costs.Enabled {
 		c.recordCost()
 	}
+	end := observe.CallEnd{
+		Labels: c.labels, Outcome: c.outcome, ErrorType: errType, Status: c.status, Attempts: c.attempts,
+		Duration: inf.Duration, TimeToFirstChunk: c.ttfc, Usage: res.Usage, FinishReasons: res.FinishReasons,
+		ResponseModel: res.ResponseModel,
+	}
+	if c.g.cfg.Costs.Enabled {
+		if c.cost.Known {
+			end.Cost = &observe.CallCost{Amount: c.cost.Amount, Currency: c.cost.Currency, Source: c.cost.Source}
+		} else {
+			end.CostMissing = c.cost.Missing
+		}
+	}
+	c.live.Finished(end)
 	var extra []any
 	extra = append(extra, "stream", c.req.Stream, "attempts", c.attempts)
 	if u := res.Usage; u != nil {

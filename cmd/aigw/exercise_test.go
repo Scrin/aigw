@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -20,9 +22,11 @@ import (
 	"github.com/Scrin/aigw/internal/api"
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/live"
 	"github.com/Scrin/aigw/internal/metrics"
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/server"
+	"github.com/Scrin/aigw/internal/sse"
 	"github.com/Scrin/aigw/internal/testutil"
 )
 
@@ -51,12 +55,15 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.shutdown()
 
 	x.check()
+	x.consistent()
 }
 
 // exempt are metrics no scenario can touch, and why.
 var exempt = map[string]string{}
 
 type exercise struct {
+	hub      *live.Hub
+	watcher  *uiStream
 	t        *testing.T
 	main     *testutil.Fake
 	slow     *testutil.Fake
@@ -167,6 +174,7 @@ ui:
   auth:
     users: [{ name: carol, basic: { username: carol, password_hash: %q }, bearer_token_hashes: [%q] }]
     session: { idle_timeout: 300ms, max_lifetime: 600ms, max_sessions: 1 }
+  stream: { ping: 20ms, max_streams: 2 }   # discovery polls every 40ms: the streams go quiet for less
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
 		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
 		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"))
@@ -185,6 +193,7 @@ ui:
 			metrics:   func(m *metrics.Metrics) { mch <- m },
 			modules:   []api.Module{echoModule{}},
 			uiFiles:   testUI,
+			hub:       func(h *live.Hub) { x.hub = h },
 		})
 	}()
 	x.m = <-mch
@@ -209,6 +218,12 @@ ui:
 	x.waitMetric("main", "aigw_backend_ready", map[string]string{"aigw_backend": "main"})
 	x.waitMetric("slow", "aigw_backend_ready", map[string]string{"aigw_backend": "slow"})
 	x.waitMetric("priced", "aigw_backend_ready", map[string]string{"aigw_backend": "priced"})
+	// A page that watches the whole run, as a script with a UI user's token: it sees every kind of event, and the
+	// shutdown ends it.
+	x.watcher = x.openStream(map[string]string{"Authorization": bearer("aigw_ui_carol")}, nil)
+	if x.watcher.status != 200 {
+		t.Fatalf("the watching stream: %d", x.watcher.status)
+	}
 	return x
 }
 
@@ -526,6 +541,58 @@ func (x *exercise) uiLogin(password string) (int, *http.Cookie) {
 	return resp.StatusCode, resp.Cookies()[0]
 }
 
+// uiStream is a stream of the web UI's live view, read in the background.
+type uiStream struct {
+	status int
+	cancel context.CancelFunc
+	mu     sync.Mutex
+	events map[string]int
+	done   chan struct{}
+}
+
+func (x *exercise) openStream(headers map[string]string, cookie *http.Cookie) *uiStream {
+	x.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "GET", x.base+"/ui/api/stream", nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		x.t.Fatal(err)
+	}
+	s := &uiStream{status: resp.StatusCode, cancel: cancel, events: map[string]int{}, done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		defer resp.Body.Close()
+		r := sse.NewReader(resp.Body)
+		for {
+			ev, err := r.Next()
+			if err != nil {
+				return
+			}
+			s.mu.Lock()
+			s.events[ev.Name]++
+			s.mu.Unlock()
+		}
+	}()
+	return s
+}
+
+// ended waits for the stream to end.
+func (s *uiStream) ended(x *exercise, what string) {
+	x.t.Helper()
+	select {
+	case <-s.done:
+	case <-time.After(10 * time.Second):
+		x.t.Errorf("%s: the stream didn't end", what)
+	}
+}
+
 func (x *exercise) ui() {
 	session := func(c *http.Cookie) int { return x.uiDo("GET", "/ui/api/session", "", nil, c).StatusCode }
 	x.expect("the UI's page", x.uiDo("GET", "/ui/", "", nil, nil).StatusCode, 200)
@@ -561,6 +628,55 @@ func (x *exercise) ui() {
 	_, c2 := x.uiLogin("pw-alice")
 	x.expect("the session pushed out", session(c1), 401)
 	x.expect("the newer session", session(c2), 200)
+
+	// Streams: the watcher and this one make ui.stream.max_streams (2), so a third is refused. Logging out ends this
+	// one; another ends when its page goes.
+	s := x.openStream(nil, c2)
+	x.expect("a page's stream", s.status, 200)
+	x.expect("a stream past the cap", x.openStream(nil, c2).status, 503)
+	x.expect("logout", x.uiDo("POST", "/ui/api/logout", "{}", map[string]string{"Content-Type": "application/json"}, c2).StatusCode, 204)
+	s.ended(x, "the logged out stream")
+	s = x.openStream(map[string]string{"Authorization": bearer("aigw_ui_carol")}, nil)
+	time.Sleep(300 * time.Millisecond) // a ping or two
+	s.cancel()
+	s.ended(x, "the stream whose page went")
+	x.waitMetric("the page going", "aigw_ui_stream_ends_total", map[string]string{"reason": "client_gone"})
+}
+
+// consistent checks the live view's totals against the metrics': the same calls, counted twice over.
+func (x *exercise) consistent() {
+	t := x.t
+	tot := x.hub.Totals()
+	reg := x.m.Registry()
+	for _, o := range observe.RequestOutcomes {
+		if got, want := tot.Outcomes[o], int64(testutil.MetricValue(reg, "aigw_requests_total", map[string]string{"outcome": o})); got != want {
+			t.Errorf("the live view counts %d requests ending %s, the metrics %d", got, o, want)
+		}
+	}
+	for _, r := range observe.RejectionReasons {
+		if r == "unsupported_endpoint" {
+			continue // an endpoint that isn't inference, which the live view doesn't list
+		}
+		want := 0.0
+		for _, a := range []string{"openai_chat_completions", "openai_responses", "openai_embeddings", "echo_say"} {
+			want += max(0, testutil.MetricValue(reg, "aigw_request_rejections_total", map[string]string{"reason": r, "aigw_api": a}))
+		}
+		if got := tot.Rejected[r]; got != int64(want) {
+			t.Errorf("the live view counts %d inference requests refused for %s, the metrics %v", got, r, want)
+		}
+	}
+	// Embeddings' input tokens are in their own histogram.
+	in := testutil.MetricValue(reg, "gen_ai_client_inference_usage_input_tokens_total", nil) +
+		testutil.HistogramSum(reg, "gen_ai_client_embeddings_operation_input_tokens", nil)
+	out := testutil.MetricValue(reg, "gen_ai_client_inference_usage_output_tokens_total", nil)
+	if tot.Tokens.Input != int64(in) || tot.Tokens.Output != int64(out) {
+		t.Errorf("tokens: the live view %+v, the metrics input %v, output %v", tot.Tokens, in, out)
+	}
+	for cur, amount := range tot.Cost {
+		if want := testutil.MetricValue(reg, "aigw_cost_total", map[string]string{"currency": cur}); math.Abs(amount-want) > 1e-9 {
+			t.Errorf("cost in %s: the live view %v, the metrics %v", cur, amount, want)
+		}
+	}
 }
 
 func (x *exercise) scrapes() {
@@ -582,6 +698,7 @@ func (x *exercise) scrapes() {
 }
 
 func (x *exercise) shutdown() {
+	defer x.watcher.ended(x, "the watcher at shutdown")
 	x.main.Script(testutil.Step{StallAfter: 1, StallFor: 10 * time.Second})
 	req, _ := http.NewRequest("POST", x.base+"/v1/chat/completions", strings.NewReader(`{"model":"main/m1","stream":true,"messages":[]}`))
 	req.Header.Set("Authorization", bearer("aigw_agent"))
@@ -619,7 +736,12 @@ func labelSets() map[string]map[string][]string {
 		"aigw_ui_session_ends_total":           {"reason": observe.UISessionEndReasons},
 		// unknown_host needs a UI without auth, which this config can't have beside its users: internal/webapi's tests
 		// cover it.
-		"aigw_ui_refused_total":                  {"reason": {"cross_site", "not_json", "unauthenticated"}},
+		"aigw_ui_refused_total":         {"reason": {"cross_site", "not_json", "unauthenticated"}},
+		"aigw_ui_streams_refused_total": {"reason": observe.UIStreamRefusals},
+		// slow and write_timeout need a page that stops reading until the socket's buffers fill: internal/webapi's tests
+		// cover them.
+		"aigw_ui_stream_ends_total":              {"reason": {"client_gone", "session_ended", "shutdown"}},
+		"aigw_ui_stream_events_total":            {"event": observe.UIEvents},
 		"aigw_auth_cache_lookups_total":          {"result": {"hit", "miss"}},
 		"aigw_auth_cache_evictions_total":        {"reason": {"expired", "capacity"}},
 		"aigw_upstream_connections_total":        {"reused": {"true", "false"}},

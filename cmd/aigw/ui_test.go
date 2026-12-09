@@ -1,12 +1,18 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Scrin/aigw/internal/auth"
+	"github.com/Scrin/aigw/internal/live"
+	"github.com/Scrin/aigw/internal/sse"
 	"github.com/Scrin/aigw/internal/testutil"
 )
 
@@ -131,5 +137,83 @@ func TestSettingUIInsecureCookieIsARelaxation(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), `"setting":"ui_insecure_cookie"`) {
 		t.Error("no startup warning")
+	}
+}
+
+// TestUIStreamFollowsACall is the live view end to end: a script follows the stream while a streamed chat call runs,
+// and sees it start, stream and end with its usage.
+func TestUIStreamFollowsACall(t *testing.T) {
+	fake := testutil.NewFake("m1")
+	defer fake.Close()
+	fake.SetWords("one", "two", "three")
+	fake.Script(testutil.Step{StallAfter: 2, StallFor: 300 * time.Millisecond})
+	a, _, stop := startServerWith(t, settingsConfig(fake, `ui: { enabled: true, auth: { users: [`+uiUser(t)+`] } }`+"\n", ""), hooks{uiFiles: testUI})
+	defer func() { _ = stop() }()
+	base := "http://" + a.API
+	waitReady(t, base, "/readyz")
+	req, _ := http.NewRequest("GET", base+"/ui/api/stream", nil)
+	req.Header.Set("Authorization", "Bearer aigw_ui_carol")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	events := make(chan sse.Event, 256)
+	go func() {
+		r := sse.NewReader(resp.Body)
+		for {
+			ev, err := r.Next()
+			if err != nil {
+				close(events)
+				return
+			}
+			events <- ev
+		}
+	}()
+	if ev := <-events; ev.Name != "snapshot" {
+		t.Fatalf("first event: %s", ev.Name)
+	}
+	go func() {
+		req, _ := http.NewRequest("POST", base+"/v1/chat/completions", strings.NewReader(`{"model":"fake/m1","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer aigw_client")
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+	var phases []string
+	deadline := time.After(10 * time.Second)
+	for {
+		var ev sse.Event
+		select {
+		case ev = <-events:
+		case <-deadline:
+			t.Fatalf("the call never ended; phases seen: %v", phases)
+		}
+		if ev.Name != "requests" {
+			continue
+		}
+		var r live.RequestsEvent
+		if err := json.Unmarshal(ev.Data, &r); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range r.Upsert {
+			phases = append(phases, v.Phase)
+		}
+		for _, p := range r.Progress {
+			phases = append(phases, "progress:"+strconv.FormatInt(p.Chunks, 10))
+		}
+		if len(r.Ended) == 0 {
+			continue
+		}
+		v := r.Ended[0]
+		if v.Phase != "done" || v.Outcome != "ok" || v.Model != "fake/m1" || v.Client != "c" || !v.Stream || v.Usage == nil || v.Usage.Output != 3 || v.Chunks < 3 {
+			t.Errorf("the ended call: %+v", v)
+		}
+		if !slices.Contains(phases, "streaming") {
+			t.Errorf("never seen streaming: %v", phases)
+		}
+		return
 	}
 }

@@ -28,6 +28,53 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
 - **Behind a reverse proxy:** pass the UI's path to aigw like the API. For the session cookie to be `Secure`, the
   proxy must be in `server.trusted_proxies` and set `X-Forwarded-Proto` (below).
 
+## The live view
+
+The UI shows what aigw is doing as it happens, kept in aigw's memory, since aigw started:
+
+- **Requests:** those in flight, with their phase (routing, waiting for the backend, waiting to retry, streaming),
+  attempts and retries, and chunks so far; and the last `ui.recent_requests` (1000) that finished, with outcome,
+  status, time to first chunk, duration, tokens, cost and trace ID. Listed are the inference requests that passed
+  authentication, those refused before reaching a backend included. Failed logins and model-list requests are
+  counted, not listed, so neither a flood of wrong credentials nor an agent polling `/v1/models` pushes real calls
+  out of the list. No prompts or outputs, whatever the capture mode.
+- **Totals since startup**, for the gateway and by backend, client, model and alias: requests by outcome, refusals
+  by reason, tokens by class, cost by currency, chunks, mean duration and time to first chunk; a backend's attempts
+  and retries.
+- **Rates** over 10 s, 1 min and 5 min, and for the gateway and each backend **charts** over `ui.history.window`
+  (15 min) in slots of `ui.history.resolution` (1 s): requests and errors, tokens in and out, chunks, cost, requests
+  and streams in flight. Output tokens come with a call's usage, which most backends send at its end, so their rate
+  comes in bursts; chunks per second is the live measure beside it.
+- **Latency:** p50, p95 and p99 of duration and time to first chunk over the last minute and five minutes, for the
+  gateway and each backend, from the finished requests kept.
+- **Backends and aliases:** readiness, the last discovery poll, the model list; whether each alias routes now.
+- **Internals:** credential checks by realm and result, the auth cache and password-check queue, the OTLP export
+  queues, drops and failures, HTTP requests in flight by route, Go's goroutines, heap and GC.
+
+Models are counted as the metrics label them: names a backend forwards without listing them share `other`, so the
+counts stay bounded; a request's own record keeps the name as sent.
+
+### The stream
+
+A page gets all of it from one stream of server-sent events, `GET {ui}/api/stream`: first a `snapshot` of everything,
+then `requests` (requests that started, moved on, streamed more or ended) at most every `ui.stream.interval`
+(100 ms), `stats` once a slot (the slot that ended, and the totals and rates that changed), `backends`, `aliases`
+and `server` (readiness, shutdown) when they change, and a `ping` after `ui.stream.ping` (15 s) without any other.
+Before aigw ends a stream it says why in a `bye`. A page that falls `ui.stream.buffer` frames behind is cut off and
+reconnects for a fresh snapshot: aigw never waits for a page. The changes are encoded once, whatever the number of
+streams, and at most `ui.stream.max_streams` (32) are open at once.
+
+A script can follow the stream with a UI user's token:
+
+```sh
+curl -N -H "Authorization: Bearer aigw_…" https://aigw.example.com/ui/api/stream
+```
+
+Behind a reverse proxy, the stream needs the proxy not to buffer it: aigw sends `X-Accel-Buffering: no`, which turns
+nginx's buffering off, and a ping well inside nginx's 60-second read timeout. Other proxies need buffering off for
+`{ui}/api/stream`. Browsers open at most six connections to one host over HTTP/1.1, and each open page holds one;
+HTTP/2 between the browser and the proxy lifts that.
+
 ## Logging in
 
 UI users are configured in `ui.auth.users`, separate from the API's clients: an API client's token doesn't open the

@@ -247,6 +247,28 @@ type UI struct {
 	// AllowedHosts are the host names a UI without auth answers besides IP addresses, localhost and dotless names.
 	AllowedHosts []string `yaml:"allowed_hosts"`
 	Auth         UIAuth   `yaml:"auth"`
+	// RecentRequests is how many finished requests the live view keeps.
+	RecentRequests int       `yaml:"recent_requests"`
+	History        UIHistory `yaml:"history"`
+	Stream         UIStream  `yaml:"stream"`
+}
+
+// UIHistory is the window the live view's charts and rates cover, and its slots.
+type UIHistory struct {
+	Window     Duration `yaml:"window"`
+	Resolution Duration `yaml:"resolution"`
+}
+
+// UIStream is how the live view's stream paces itself and what it may cost.
+type UIStream struct {
+	// Interval is the most often a stream sends changes to requests.
+	Interval Duration `yaml:"interval"`
+	// Ping is how long a stream may say nothing before it sends a ping.
+	Ping Duration `yaml:"ping"`
+	// MaxStreams is the most streams open at once.
+	MaxStreams int `yaml:"max_streams"`
+	// Buffer is how many frames a stream may fall behind before it's ended.
+	Buffer int `yaml:"buffer"`
 }
 
 // UIMount is the path the UI is served at: ui.path under the base path on the API listener, or ui.path itself on the
@@ -612,6 +634,22 @@ func Default() *Config {
 				// Secure behind an HTTPS proxy, still usable over plain HTTP on a trusted network.
 				SecureCookie: SecureCookieAuto,
 			}},
+			// Minutes of a busy gateway's calls, some 0.5 MB, and a first frame a page loads quickly.
+			RecentRequests: 1000,
+			// Long enough to see a trend, short enough that Grafana is where longer questions go; charts that move every
+			// second, 900 slots a series.
+			History: UIHistory{Window: Duration(15 * time.Minute), Resolution: Duration(time.Second)},
+			Stream: UIStream{
+				// Changes show within a tenth of a second, while a gateway relaying thousands of chunks a second costs
+				// ten frames a second.
+				Interval: Duration(100 * time.Millisecond),
+				// Well inside nginx's 60-second read timeout, and the page sees the stream is alive.
+				Ping: Duration(15 * time.Second),
+				// A team's open pages, while bounding what a flood of streams costs in first frames and queues.
+				MaxStreams: 32,
+				// Over six seconds of frames at the interval: a page is cut off only when it's really behind.
+				Buffer: 64,
+			},
 		},
 		Telemetry: Telemetry{
 			Traces:                 Traces{Discovery: true},

@@ -481,6 +481,29 @@ func (c *Config) validateUI(e *errs) {
 	if !slices.Contains([]string{SecureCookieAuto, SecureCookieAlways, SecureCookieNever}, s.SecureCookie) {
 		e.add("ui.auth.session.secure_cookie", "%q isn't one of auto, always, never", s.SecureCookie)
 	}
+	if u.RecentRequests <= 0 {
+		e.add("ui.recent_requests", "must be more than 0")
+	}
+	h := u.History
+	if h.Resolution <= 0 {
+		e.add("ui.history.resolution", "must be more than 0")
+	}
+	if h.Window < h.Resolution {
+		e.add("ui.history.window", "must be at least the resolution (%s)", h.Resolution)
+	}
+	st := u.Stream
+	if st.Interval <= 0 {
+		e.add("ui.stream.interval", "must be more than 0")
+	}
+	if st.Ping <= 0 {
+		e.add("ui.stream.ping", "must be more than 0")
+	}
+	if st.MaxStreams <= 0 {
+		e.add("ui.stream.max_streams", "must be more than 0")
+	}
+	if st.Buffer <= 0 {
+		e.add("ui.stream.buffer", "must be more than 0")
+	}
 }
 
 func validateBuckets(e *errs, key string, b []float64) {

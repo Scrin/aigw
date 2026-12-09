@@ -45,8 +45,13 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
   log records with aigw's own batching, GenAI names, app logs over OTLP.
 - `internal/server`: listeners, routes under the base path, middleware (SERVER span, trace headers, HTTP metrics,
   client address, the client's scheme), probes, `/metrics`, the web UI's mount and root redirect, graceful shutdown.
-- `internal/webapi`: the web UI's HTTP API under its mount: login, logout, the session, sessions in memory, and the
-  checks that keep other sites out (same-origin JSON writes, no Basic challenge, without auth only aigw's own names).
+- `internal/live`: the web UI's live view: the hub the core reports to (through `observe.Tee` and `observe.Calls`),
+  keeping requests in flight and just finished, totals, history slots, rates and internals, and turning changes into
+  frames of server-sent events, encoded once for every stream. Its golden files in `testdata` are real events, which
+  the web UI's tests load.
+- `internal/webapi`: the web UI's HTTP API under its mount: login, logout, the session, the stream, sessions in
+  memory, and the checks that keep other sites out (same-origin JSON writes, no Basic challenge, without auth only
+  aigw's own names).
 - `internal/webui`: serves the web UI's build, embedded with `-tags embed`, with `<base href>` written into its page;
   without the tag there's no UI and no need for Node. It also embeds the web packages' notices.
 - `web`: the web UI, a Vite project with React, TypeScript, Tailwind and React Router.
@@ -63,7 +68,8 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
 - Generic product: no names, hosts or labels from any real deployment in code, docs, tests or examples. Use
   `example.com` hosts.
 - Stdlib first. No AGPL dependencies; every dependency under a GPL-3.0-compatible licence.
-- `gateway`, `router`, `backend` and `auth` never import an API module; a test checks the imports.
+- `gateway`, `router`, `backend` and `auth` never import an API module, nor the web UI's `live`, `webapi` or
+  `webui`; a test checks the imports.
 - Logic takes time from `internal/clock`, never `time.Now()`, so TTLs, intervals and retry waits are testable.
   Measuring latency is the exception.
 - Config decoding is strict (`KnownFields`). Custom `UnmarshalYAML` methods use the
@@ -86,6 +92,8 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
   fixed label set, was never touched: a new metric or outcome needs a scenario there.
 - Error and report text says what failed and what to change, in plain words. British spelling in comments and
   user-facing text.
+- A change to the live view's wire format updates its golden files (`go test ./internal/live -update`),
+  `web/src/api/types.ts` and the views that show it, in the same change.
 - The web UI renders text that comes from requests (model names, user agents, client names) as text only, never as
   HTML, and makes no links from it.
 - Node's version in `web/.nvmrc` and the Dockerfile's Node image move together. npm packages are pinned exactly,

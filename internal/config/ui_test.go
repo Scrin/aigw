@@ -21,6 +21,12 @@ func TestUIDefaults(t *testing.T) {
 	if cfg.Telemetry.Traces.UI {
 		t.Error("UI requests are traced by default")
 	}
+	if u.RecentRequests != 1000 || u.History.Window.D() != 15*time.Minute || u.History.Resolution.D() != time.Second {
+		t.Errorf("live view defaults: %d %s %s", u.RecentRequests, u.History.Window, u.History.Resolution)
+	}
+	if st := u.Stream; st.Interval.D() != 100*time.Millisecond || st.Ping.D() != 15*time.Second || st.MaxStreams != 32 || st.Buffer != 64 {
+		t.Errorf("stream defaults: %+v", st)
+	}
 }
 
 func TestUIAuthBlockKeepsSessionDefaults(t *testing.T) {
@@ -74,6 +80,13 @@ func TestUIValidation(t *testing.T) {
 		{"ui: { auth: { session: { max_lifetime: 0s } } }", "ui.auth.session.max_lifetime"},
 		{"ui: { auth: { session: { max_sessions: 0 } } }", "ui.auth.session.max_sessions"},
 		{"ui: { auth: { session: { secure_cookie: sometimes } } }", "ui.auth.session.secure_cookie"},
+		{"ui: { recent_requests: 0 }", "ui.recent_requests"},
+		{"ui: { history: { resolution: 0s } }", "ui.history.resolution"},
+		{"ui: { history: { window: 1s, resolution: 2s } }", "ui.history.window"},
+		{"ui: { stream: { interval: 0s } }", "ui.stream.interval"},
+		{"ui: { stream: { ping: 0s } }", "ui.stream.ping"},
+		{"ui: { stream: { max_streams: 0 } }", "ui.stream.max_streams"},
+		{"ui: { stream: { buffer: 0 } }", "ui.stream.buffer"},
 	} {
 		if err := parseErr(t, minimal+tc.yaml+"\n"); !strings.Contains(err, tc.want) {
 			t.Errorf("%s: %s, want %q", tc.yaml, err, tc.want)

@@ -125,6 +125,13 @@ default.
 | `ui.auth.session.max_lifetime` | `168h` | A login ends after this long whatever its use (a week), which bounds how long a stolen cookie works. |
 | `ui.auth.session.max_sessions` | `1000` | The most logins at once, far above any team's open browsers; past it the one used longest ago ends. It bounds the memory logins take. Sessions live in memory: a restart logs everyone out. |
 | `ui.auth.session.secure_cookie` | `auto` | When the session cookie is `Secure` (and named `__Secure-aigw_ui_session`): `auto` when the client reached aigw over HTTPS, as a TLS connection or a proxy in `server.trusted_proxies` says in `X-Forwarded-Proto`; `always`; or `never`, a security relaxation (`ui_insecure_cookie`). `auto` keeps the UI usable over plain HTTP on a trusted network. |
+| `ui.recent_requests` | `1000` | How many finished requests the live view keeps, newest first: minutes of a busy gateway's calls in some 0.5 MB, all of them in the first frame a page loads. Latency percentiles come from these too. |
+| `ui.history.window` | `15m` | How far back the charts reach, for the gateway and each backend: long enough to see a trend; Grafana is where longer questions go. At least the resolution. |
+| `ui.history.resolution` | `1s` | The history's slot: a chart that moves every second, 900 slots a series at the defaults. The stream sends the stats once a slot. |
+| `ui.stream.interval` | `100ms` | The most often a stream sends changes to requests: they show within a tenth of a second, while a gateway relaying thousands of chunks a second costs ten frames a second. |
+| `ui.stream.ping` | `15s` | A stream that sent nothing for this long sends a ping: well inside nginx's 60-second read timeout, and the page sees the stream is alive. |
+| `ui.stream.max_streams` | `32` | The most streams open at once, one per open page; past it a page gets a 503. It bounds what a flood of streams costs in first frames and queues. |
+| `ui.stream.buffer` | `64` | How many frames a stream may fall behind, some six seconds at the interval; past it aigw ends the stream and the page reconnects for a fresh first frame. aigw never waits for a slow page. |
 
 The session cookie is `HttpOnly` and `SameSite=Strict`, on the UI's path. The UI's API answers no CORS, takes
 writes only as JSON from its own pages, and never sends a Basic challenge a browser would cache.

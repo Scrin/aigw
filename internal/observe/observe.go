@@ -175,7 +175,103 @@ type UI interface {
 	UISessionEnded(reason string)
 	// UIRefused is a UI request refused before its handler, for one of UIRefusals.
 	UIRefused(reason string)
+	// UIStreams changes the number of the UI's streams open.
+	UIStreams(delta int)
+	// UIStreamRefused is a stream refused, for one of UIStreamRefusals.
+	UIStreamRefused(reason string)
+	// UIStreamEnded is a stream ended, for one of UIStreamEndReasons.
+	UIStreamEnded(reason string)
+	// UIStreamEvent is one event written to one stream, one of UIEvents, and its size.
+	UIStreamEvent(event string, bytes int)
+	// UIFrame is the time the live view took to build and encode one frame of changes.
+	UIFrame(d time.Duration)
+	// UIRecentRequests is the number of finished requests the live view keeps.
+	UIRecentRequests(n int)
 }
+
+// Calls is told about each inference request, from the moment it passed authentication to its end, for the web UI's
+// live view. The gateway keeps the Call it gets for the request's life.
+type Calls interface {
+	CallStarted(s CallStart) Call
+}
+
+// CallStart is a request that passed authentication.
+type CallStart struct {
+	// Arrived is when the request arrived, before authentication.
+	Arrived                                        time.Time
+	API, Client, ClientAddress, UserAgent, TraceID string
+}
+
+// CallRoute is what a request named and what that resolved to, as far as it did.
+type CallRoute struct {
+	// Model is the model as the client named it; Stream whether it asked for a stream.
+	Model  string
+	Stream bool
+	// Alias, Backend and BackendModel are what the name resolved to; "" where it didn't.
+	Alias, Backend, BackendModel string
+	// ModelLabel is the backend's model as the metrics label it: names a backend forwards without listing them share
+	// "other", so it's bounded.
+	ModelLabel string
+}
+
+// CallCost is a call's known cost.
+type CallCost struct {
+	Amount           float64
+	Currency, Source string
+}
+
+// CallEnd is how a call that reached a backend ended.
+type CallEnd struct {
+	Labels             GenAILabels
+	Outcome, ErrorType string
+	Status, Attempts   int
+	Duration           time.Duration
+	TimeToFirstChunk   time.Duration
+	// Usage is nil when the backend reported none; Cost nil when the cost isn't known, CostMissing then saying why.
+	Usage         *Usage
+	Cost          *CallCost
+	CostMissing   string
+	FinishReasons []string
+	ResponseModel string
+}
+
+// Call is told about one request's steps. Every method is cheap; Chunk, on the stream's path, is an atomic add.
+type Call interface {
+	// Routed is what the request named and resolved to.
+	Routed(r CallRoute)
+	// Rejected is the request refused before reaching a backend, for one of RejectionReasons; it ends the call.
+	Rejected(reason string, status int)
+	// Attempt is attempt n (from 1) at the backend starting.
+	Attempt(n int)
+	// Retrying is a wait before the next attempt, after what failed.
+	Retrying(reason string, wait time.Duration)
+	// Responding is the backend's answer arriving: the stream or body is on its way.
+	Responding(status int)
+	// Chunk is one output chunk relayed.
+	Chunk()
+	// Usage is the call's usage, as soon as it's known.
+	Usage(u Usage)
+	// Finished ends a call that reached a backend.
+	Finished(e CallEnd)
+}
+
+// NopCalls tracks nothing.
+type NopCalls struct{}
+
+// CallStarted returns a Call that records nothing.
+func (NopCalls) CallStarted(CallStart) Call { return NopCall{} }
+
+// NopCall records nothing.
+type NopCall struct{}
+
+func (NopCall) Routed(CallRoute)               {}
+func (NopCall) Rejected(string, int)           {}
+func (NopCall) Attempt(int)                    {}
+func (NopCall) Retrying(string, time.Duration) {}
+func (NopCall) Responding(int)                 {}
+func (NopCall) Chunk()                         {}
+func (NopCall) Usage(Usage)                    {}
+func (NopCall) Finished(CallEnd)               {}
 
 // Nop implements every interface in this package and records nothing.
 type Nop struct{}
@@ -235,9 +331,15 @@ func (Nop) Ready(bool)        {}
 func (Nop) ShuttingDown(bool) {}
 func (Nop) ShutdownCut(int)   {}
 
-func (Nop) UISessions(int)        {}
-func (Nop) UISessionEnded(string) {}
-func (Nop) UIRefused(string)      {}
+func (Nop) UISessions(int)            {}
+func (Nop) UISessionEnded(string)     {}
+func (Nop) UIRefused(string)          {}
+func (Nop) UIStreams(int)             {}
+func (Nop) UIStreamRefused(string)    {}
+func (Nop) UIStreamEnded(string)      {}
+func (Nop) UIStreamEvent(string, int) {}
+func (Nop) UIFrame(time.Duration)     {}
+func (Nop) UIRecentRequests(int)      {}
 
 var _ All = Nop{}
 
@@ -272,4 +374,11 @@ var (
 	// UIRefusals are why a UI request was refused before its handler: a host name not aigw's (without auth), a write
 	// from another site, a body that isn't JSON, or no valid session or credential.
 	UIRefusals = []string{"unknown_host", "cross_site", "not_json", "unauthenticated"}
+	// UIStreamRefusals are why a UI stream was refused: ui.stream.max_streams were open.
+	UIStreamRefusals = []string{"limit"}
+	// UIStreamEndReasons are how a UI stream ended: the page went, it fell behind, its session ended, aigw shut down,
+	// or a write to it didn't complete within server.write_timeout.
+	UIStreamEndReasons = []string{"client_gone", "slow", "session_ended", "shutdown", "write_timeout"}
+	// UIEvents are the events a UI stream sends.
+	UIEvents = []string{"snapshot", "requests", "stats", "backends", "aliases", "server", "ping", "bye"}
 )

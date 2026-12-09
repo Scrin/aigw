@@ -33,12 +33,14 @@ import (
 
 // Options are what the gateway needs.
 type Options struct {
-	Config    *config.Config
-	Modules   *api.Registry
-	Backends  []*backend.Backend
-	Registry  *backend.Registry
-	Auth      *auth.Authenticator
-	Observer  observe.All
+	Config   *config.Config
+	Modules  *api.Registry
+	Backends []*backend.Backend
+	Registry *backend.Registry
+	Auth     *auth.Authenticator
+	Observer observe.All
+	// Calls is told about each inference request's steps, for the web UI's live view; nil tracks nothing.
+	Calls     observe.Calls
 	Telemetry *telemetry.Provider
 	Clock     clock.Clock
 	Log       *slog.Logger
@@ -67,6 +69,9 @@ func New(o Options) *Gateway {
 	}
 	if o.Clock == nil {
 		o.Clock = clock.Real{}
+	}
+	if o.Calls == nil {
+		o.Calls = observe.NopCalls{}
 	}
 	g := &Gateway{
 		o: o, cfg: o.Config, backends: map[string]*backend.Backend{}, clients: map[string]config.ClientSettings{},
@@ -137,10 +142,20 @@ func (g *Gateway) Routes() []server.Route {
 
 func (g *Gateway) handler(m api.Module, ep api.Endpoint) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rq := &request{g: g, w: w, r: r, mod: m, in: m.Inbound(), ep: ep, start: time.Now()}
+		rq := &request{g: g, w: w, r: r, mod: m, in: m.Inbound(), ep: ep, start: time.Now(), live: observe.NopCall{}}
 		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("aigw.api", ep.Name))
 		if !rq.authenticate() {
 			return
+		}
+		if ep.Kind == api.KindInference {
+			traceID := ""
+			if sc := trace.SpanFromContext(r.Context()).SpanContext(); sc.IsSampled() {
+				traceID = sc.TraceID().String()
+			}
+			rq.live = g.o.Calls.CallStarted(observe.CallStart{
+				Arrived: rq.start, API: ep.Name, Client: rq.client, ClientAddress: api.ClientAddress(r.Context()),
+				UserAgent: r.UserAgent(), TraceID: traceID,
+			})
 		}
 		switch ep.Kind {
 		case api.KindInference:
@@ -172,6 +187,8 @@ type request struct {
 	backend string
 	// alias is the alias the request named, or "".
 	alias string
+	// live is told about the request's steps, for the web UI's live view.
+	live observe.Call
 }
 
 func (rq *request) ctx() context.Context { return rq.r.Context() }
@@ -229,6 +246,7 @@ func (rq *request) allowed() func(string) bool {
 // and the client told in its API's shape.
 func (rq *request) reject(reason string, e *api.Error) {
 	rq.g.obs.RequestRejected(rq.client, rq.ep.Name, reason, rq.alias)
+	rq.live.Rejected(reason, e.Status)
 	trace.SpanFromContext(rq.ctx()).SetAttributes(attribute.String("error.type", reason))
 	rq.in.WriteError(rq.w, e, "")
 	rq.logLine(e.Status, reason, nil)

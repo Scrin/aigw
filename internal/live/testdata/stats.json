@@ -1,0 +1,340 @@
+{
+  "seq": 1,
+  "now": "2026-12-09T10:00:03.25Z",
+  "slots": {
+    "global": [
+      {
+        "at": "2026-12-09T10:00:02Z",
+        "requests": 0,
+        "errors": 0,
+        "rejected": 0,
+        "input": 0,
+        "output": 0,
+        "chunks": 0,
+        "active": 1,
+        "streams": 1
+      }
+    ],
+    "backends": {
+      "ollama": [
+        {
+          "at": "2026-12-09T10:00:02Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 1,
+          "streams": 1
+        }
+      ],
+      "vllm": [
+        {
+          "at": "2026-12-09T10:00:02Z",
+          "requests": 0,
+          "errors": 0,
+          "rejected": 0,
+          "input": 0,
+          "output": 0,
+          "chunks": 0,
+          "active": 0,
+          "streams": 0
+        }
+      ]
+    }
+  },
+  "groups": {
+    "global": {
+      "requests": 1,
+      "outcomes": {
+        "ok": 1
+      },
+      "rejected": {
+        "backend_not_allowed": 1
+      },
+      "tokens": {
+        "input": 100,
+        "output": 20,
+        "cache_read": 40,
+        "cache_write": 0,
+        "reasoning": 5
+      },
+      "cost": {
+        "USD": 0.002
+      },
+      "chunks": 3,
+      "duration_sum": 1.25,
+      "ttfc_sum": 0.3125,
+      "ttfc_count": 1,
+      "last_seen": "2026-12-09T10:00:01.25Z",
+      "active": 1,
+      "streams": 1,
+      "rates": {
+        "10s": {
+          "requests": 0.1,
+          "errors": 0,
+          "rejected": 0.1,
+          "input": 10,
+          "output": 2,
+          "chunks": 0.1
+        },
+        "1m": {
+          "requests": 0.016666666666666666,
+          "errors": 0,
+          "rejected": 0.016666666666666666,
+          "input": 1.6666666666666667,
+          "output": 0.3333333333333333,
+          "chunks": 0.016666666666666666
+        },
+        "5m": {
+          "requests": 0.016666666666666666,
+          "errors": 0,
+          "rejected": 0.016666666666666666,
+          "input": 1.6666666666666667,
+          "output": 0.3333333333333333,
+          "chunks": 0.016666666666666666
+        }
+      },
+      "latency": {
+        "duration_1m": {
+          "n": 1,
+          "p50": 1.25,
+          "p95": 1.25,
+          "p99": 1.25
+        },
+        "duration_5m": {
+          "n": 1,
+          "p50": 1.25,
+          "p95": 1.25,
+          "p99": 1.25
+        },
+        "ttfc_1m": {
+          "n": 1,
+          "p50": 0.3125,
+          "p95": 0.3125,
+          "p99": 0.3125
+        },
+        "ttfc_5m": {
+          "n": 1,
+          "p50": 0.3125,
+          "p95": 0.3125,
+          "p99": 0.3125
+        }
+      }
+    },
+    "backends": {
+      "ollama": {
+        "requests": 1,
+        "outcomes": {
+          "ok": 1
+        },
+        "rejected": {},
+        "tokens": {
+          "input": 100,
+          "output": 20,
+          "cache_read": 40,
+          "cache_write": 0,
+          "reasoning": 5
+        },
+        "cost": {
+          "USD": 0.002
+        },
+        "chunks": 3,
+        "duration_sum": 1.25,
+        "ttfc_sum": 0.3125,
+        "ttfc_count": 1,
+        "attempts": {
+          "ok": 1
+        },
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 1,
+        "streams": 1,
+        "rates": {
+          "10s": {
+            "requests": 0.1,
+            "errors": 0,
+            "rejected": 0,
+            "input": 10,
+            "output": 2,
+            "chunks": 0.1
+          },
+          "1m": {
+            "requests": 0.016666666666666666,
+            "errors": 0,
+            "rejected": 0,
+            "input": 1.6666666666666667,
+            "output": 0.3333333333333333,
+            "chunks": 0.016666666666666666
+          },
+          "5m": {
+            "requests": 0.016666666666666666,
+            "errors": 0,
+            "rejected": 0,
+            "input": 1.6666666666666667,
+            "output": 0.3333333333333333,
+            "chunks": 0.016666666666666666
+          }
+        },
+        "latency": {
+          "duration_1m": {
+            "n": 1,
+            "p50": 1.25,
+            "p95": 1.25,
+            "p99": 1.25
+          },
+          "duration_5m": {
+            "n": 1,
+            "p50": 1.25,
+            "p95": 1.25,
+            "p99": 1.25
+          },
+          "ttfc_1m": {
+            "n": 1,
+            "p50": 0.3125,
+            "p95": 0.3125,
+            "p99": 0.3125
+          },
+          "ttfc_5m": {
+            "n": 1,
+            "p50": 0.3125,
+            "p95": 0.3125,
+            "p99": 0.3125
+          }
+        }
+      }
+    },
+    "clients": {
+      "restricted": {
+        "requests": 0,
+        "outcomes": {},
+        "rejected": {
+          "backend_not_allowed": 1
+        },
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "cache_read": 0,
+          "cache_write": 0,
+          "reasoning": 0
+        },
+        "cost": {},
+        "chunks": 2,
+        "duration_sum": 0,
+        "ttfc_sum": 0,
+        "ttfc_count": 0,
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 1,
+        "streams": 1,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        }
+      }
+    },
+    "models": {
+      "ollama/gemma4:e2b": {
+        "requests": 1,
+        "outcomes": {
+          "ok": 1
+        },
+        "rejected": {},
+        "tokens": {
+          "input": 100,
+          "output": 20,
+          "cache_read": 40,
+          "cache_write": 0,
+          "reasoning": 5
+        },
+        "cost": {
+          "USD": 0.002
+        },
+        "chunks": 3,
+        "duration_sum": 1.25,
+        "ttfc_sum": 0.3125,
+        "ttfc_count": 1,
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 1,
+        "streams": 1,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        }
+      }
+    },
+    "aliases": {}
+  },
+  "internals": {
+    "auth": {
+      "api": {
+        "ok": 1
+      }
+    },
+    "auth_cache": 0,
+    "password_checks_waiting": 0,
+    "telemetry": {
+      "logs": {
+        "queue": 0,
+        "dropped": 0,
+        "exports_ok": 0,
+        "exports_failed": 0
+      },
+      "traces": {
+        "queue": 0,
+        "dropped": 0,
+        "exports_ok": 1,
+        "exports_failed": 0
+      }
+    },
+    "http_active": {},
+    "runtime": {
+      "goroutines": 42,
+      "heap_bytes": 8388608,
+      "gc_cycles": 7
+    }
+  }
+}

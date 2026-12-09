@@ -91,6 +91,9 @@ ui:                                # the read-only web UI, live; off by default
     session: { idle_timeout: 8h, max_lifetime: 168h, max_sessions: 1000, secure_cookie: auto }
   # auth: none                     # an open UI: a security relaxation
   # allowed_hosts: [aigw.example.com]   # with auth: none, the host names it answers besides IPs and localhost
+  recent_requests: 1000            # finished requests the live view keeps
+  history: { window: 15m, resolution: 1s }   # the charts' reach and slot
+  stream: { interval: 100ms, ping: 15s, max_streams: 32, buffer: 64 }
 
 backends:
   - name: ollama                   # no auth: Ollama has none of its own

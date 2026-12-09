@@ -109,9 +109,16 @@ type Metrics struct {
 	logLines *prometheus.CounterVec
 
 	// The web UI.
-	uiSessions    prometheus.Gauge
-	uiSessionEnds *prometheus.CounterVec
-	uiRefused     *prometheus.CounterVec
+	uiSessions     prometheus.Gauge
+	uiSessionEnds  *prometheus.CounterVec
+	uiRefused      *prometheus.CounterVec
+	uiStreams      prometheus.Gauge
+	uiStreamRefuse *prometheus.CounterVec
+	uiStreamEnds   *prometheus.CounterVec
+	uiStreamEvents *prometheus.CounterVec
+	uiStreamBytes  prometheus.Counter
+	uiFrame        prometheus.Histogram
+	uiRecent       prometheus.Gauge
 
 	// Config, build and lifecycle.
 	buildInfo      *prometheus.GaugeVec
@@ -219,6 +226,13 @@ func New(cfg *config.Config) *Metrics {
 	m.uiSessions = m.gauge1("aigw_ui_sessions", "Web UI sessions now.")
 	m.uiSessionEnds = m.counter("aigw_ui_session_ends_total", "Web UI sessions ended, by reason (logout, idle, lifetime, capacity).", "reason")
 	m.uiRefused = m.counter("aigw_ui_refused_total", "Web UI requests refused before their handler, by reason (unknown_host, cross_site, not_json, unauthenticated).", "reason")
+	m.uiStreams = m.gauge1("aigw_ui_streams", "Web UI streams open now: one per open page.")
+	m.uiStreamRefuse = m.counter("aigw_ui_streams_refused_total", "Web UI streams refused, by reason (limit: ui.stream.max_streams were open).", "reason")
+	m.uiStreamEnds = m.counter("aigw_ui_stream_ends_total", "Web UI streams ended, by reason (client_gone, slow, session_ended, shutdown, write_timeout).", "reason")
+	m.uiStreamEvents = m.counter("aigw_ui_stream_events_total", "Events written to web UI streams, all streams together, by event.", "event")
+	m.uiStreamBytes = m.counter1("aigw_ui_stream_bytes_total", "Bytes written to web UI streams, all streams together.")
+	m.uiFrame = m.histogram1("aigw_ui_frame_duration_seconds", "Building and encoding one frame of the live view's changes, once for every stream.", pwBuckets)
+	m.uiRecent = m.gauge1("aigw_ui_recent_requests", "Finished requests the live view keeps (up to ui.recent_requests).")
 
 	m.buildInfo = m.gauge("aigw_build_info", "Build metadata; always 1.", "version", "revision", "goversion")
 	m.configInfo = m.gauge("aigw_config_info", "The config in force, as a hash of the effective config without secrets; always 1.", "hash")
