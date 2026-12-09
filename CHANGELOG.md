@@ -3,7 +3,7 @@
 What each release of aigw changed. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor
 version may change configuration or metrics, and its entry here says how.
 
-## 0.2.0 (unreleased)
+## 0.2.0
 
 A web UI: a live, read-only view of what aigw is doing, served from the binary, with its own users. It's off by
 default, so an upgrade changes nothing until `ui.enabled` is set; no existing setting or metric changes.
@@ -49,7 +49,7 @@ default, so an upgrade changes nothing until `ui.enabled` is set; no existing se
   Node, and refuses to start with `ui.enabled`. `aigw version --notices` adds the UI's packages in a build that has
   them.
 
-## 0.1.0 (2026-12-08)
+## 0.1.0
 
 The first release: a self-hosted, OpenAI-compatible AI gateway in front of self-hosted and hosted backends, with
 every request measured and traced.

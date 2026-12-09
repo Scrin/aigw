@@ -31,7 +31,8 @@ describe('the pages', () => {
     const finished = screen.getByRole('heading', { name: 'Latest finished' }).closest('section')!
     expect(within(finished).getByText('ok')).toBeInTheDocument()
     expect(within(finished).getByText('backend not allowed')).toBeInTheDocument()
-    expect(screen.getByText(/Security relaxations in force/)).toHaveTextContent('metrics_auth_none')
+    // The relaxations are the Settings page's alone.
+    expect(screen.queryByText(/Security relaxations in force/)).not.toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Requests per second/ })).toBeInTheDocument()
   })
 
@@ -46,6 +47,37 @@ describe('the pages', () => {
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closing a request keeps the tab and filters it was opened from', async () => {
+    // As a person goes: the page opens on In flight, then they switch to Finished, pick a client and open a request.
+    await live('/requests')
+    await userEvent.click(screen.getByRole('button', { name: /Finished/ }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Client' }), 'agent')
+    await userEvent.click(screen.getAllByRole('row')[1]!) // the one request of agent's
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Finished/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('combobox', { name: 'Client' })).toHaveValue('agent')
+  })
+
+  it('a click beside the drawer closes it', async () => {
+    await live('/requests')
+    await userEvent.click(screen.getByRole('button', { name: /Finished/ }))
+    await userEvent.click(screen.getAllByRole('row')[1]!)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('drawer-backdrop'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Finished/ })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('a finished request on the overview opens on the Finished tab', async () => {
+    await live('/')
+    const finished = screen.getByRole('heading', { name: 'Latest finished' }).closest('section')!
+    await userEvent.click(within(finished).getByText('ok').closest('tr')!)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Finished/ })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('the requests can be searched and filtered', async () => {
@@ -84,6 +116,7 @@ describe('the pages', () => {
   it('the settings, filtered', async () => {
     await live('/settings')
     expect(await screen.findByText('ui.enabled')).toBeInTheDocument()
+    expect(screen.getByText(/Security relaxations in force/)).toHaveTextContent('metrics_auth_none')
     await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'session.idle')
     expect(screen.getAllByRole('row')).toHaveLength(2)
   })

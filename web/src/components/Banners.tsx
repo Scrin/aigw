@@ -21,7 +21,8 @@ const byeText: Record<string, string> = {
   unsupported: "This browser can't follow the stream.",
 }
 
-/** What the page should know before reading it: the stream's state, a restart, and aigw's own state. */
+/** What the page should know before reading it: the stream's state, a restart, and aigw's own state. The security
+ * relaxations are the Settings page's alone: they don't change from day to day. */
 export default function Banners() {
   const connection = useLive((s) => s.connection)
   const bye = useLive((s) => s.bye)
@@ -45,19 +46,25 @@ export default function Banners() {
       {server && !server.ready && !server.shutting_down && (
         <Banner kind="warn">aigw isn't ready ({server.readiness.replaceAll('_', ' ')}): /readyz answers 503.</Banner>
       )}
-      {server && server.relaxations.length > 0 && (
-        <Banner kind="warn">
-          Security relaxations in force:{' '}
-          {server.relaxations.map((r, i) => (
-            <span key={r.setting}>
-              {i > 0 && '; '}
-              <code className="font-mono">{r.setting}</code> ({r.what}
-              {r.backends?.length ? `: ${r.backends.join(', ')}` : ''})
-            </span>
-          ))}
-          .
-        </Banner>
-      )}
     </>
+  )
+}
+
+/** The security relaxations in force, for the Settings page. */
+export function RelaxationsBanner() {
+  const server = useLive((s) => s.server)
+  if (!server || server.relaxations.length === 0) return null
+  return (
+    <Banner kind="warn">
+      Security relaxations in force:{' '}
+      {server.relaxations.map((r, i) => (
+        <span key={r.setting}>
+          {i > 0 && '; '}
+          <code className="font-mono">{r.setting}</code> ({r.what}
+          {r.backends?.length ? `: ${r.backends.join(', ')}` : ''})
+        </span>
+      ))}
+      .
+    </Banner>
   )
 }

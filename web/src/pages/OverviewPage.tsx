@@ -38,7 +38,9 @@ export default function OverviewPage() {
   const lat = g.latency
   const res = server.resolution
   const times = timesOf(history)
+  // A finished request opens on the Finished tab, so closing it leaves the list it's in.
   const pick = (id: string) => navigate(`/requests?id=${encodeURIComponent(id)}`)
+  const pickFinished = (id: string) => navigate(`/requests?view=finished&id=${encodeURIComponent(id)}`)
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
@@ -145,7 +147,7 @@ export default function OverviewPage() {
           </Link>
         }
       >
-        <RequestTable requests={recent.slice(0, latest)} now={now} onPick={pick} empty="None yet." ended />
+        <RequestTable requests={recent.slice(0, latest)} now={now} onPick={pickFinished} empty="None yet." ended />
       </Panel>
 
       <Panel title="Backends">

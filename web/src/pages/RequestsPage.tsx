@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import type { RequestView } from '../api/types'
 import RequestDrawer from '../components/RequestDrawer'
@@ -59,7 +59,8 @@ export default function RequestsPage() {
     )
   const id = params.get('id')
   const picked = id ? (activeMap[id] ?? recent.find((v) => v.id === id)) : undefined
-  const close = useCallback(() => set('id', ''), []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Not memoised: set reads the address as this render has it, and closing must keep the tab and filters.
+  const close = () => set('id', '')
   const tab = (name: 'active' | 'finished', label: string) => (
     <button
       type="button"

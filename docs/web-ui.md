@@ -35,9 +35,8 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
 - **Overview:** what's happening now: requests in flight and streaming, requests, errors and refusals per second,
   output tokens per second (as usage arrives) beside chunks per second (live), p95 duration and time to first chunk;
   the totals since aigw started; charts of requests, tokens and requests in flight over the history window; the
-  requests in flight and the latest finished; the backends' state. Banners say when the page lost the stream, when
-  aigw restarted (its totals started again), when it isn't ready or is shutting down, and which security relaxations
-  are in force.
+  requests in flight and the latest finished; the backends' state. Banners, on every page, say when the page lost
+  the stream, when aigw restarted (its totals started again), and when it isn't ready or is shutting down.
 - **Requests:** those in flight and the last finished, with the client's address, filterable by client, backend and
   outcome, and searchable by ID, trace ID (paste a client's `X-Trace-Id`), model, client or address. A request opens
   beside the list with everything aigw knows of it: its user agent, what its model resolved to, its attempts and
@@ -55,7 +54,7 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
   result, the auth cache and password-check queue, the OTLP export, HTTP requests in flight by route, and Go's
   runtime.
 - **Settings:** every effective setting and where its value came from, as `aigw check-config` prints it: hashes
-  masked, secrets only ever named. Every UI user sees them.
+  masked, secrets only ever named, under a banner naming the security relaxations in force. Every UI user sees them.
 
 Text that comes from requests (model names, user agents, client names) is shown as text, never as markup or links.
 
