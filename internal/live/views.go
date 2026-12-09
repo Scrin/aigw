@@ -261,6 +261,8 @@ type ServerView struct {
 	Readiness    string       `json:"readiness"`
 	Relaxations  []Relaxation `json:"relaxations"`
 	Costs        bool         `json:"costs"`
+	// TraceLink is ui.links.trace: a URL template with {trace_id}, {start_ms} and {end_ms}, or "".
+	TraceLink string `json:"trace_link,omitempty"`
 	// RecentLimit is ui.recent_requests; Resolution and Window the history's, in seconds.
 	RecentLimit int     `json:"recent_limit"`
 	Resolution  float64 `json:"resolution"`

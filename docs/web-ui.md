@@ -28,6 +28,33 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
 - **Behind a reverse proxy:** pass the UI's path to aigw like the API. For the session cookie to be `Secure`, the
   proxy must be in `server.trusted_proxies` and set `X-Forwarded-Proto` (below).
 
+## The pages
+
+- **Overview:** what's happening now: requests in flight and streaming, requests, errors and refusals per second,
+  output tokens per second (as usage arrives) beside chunks per second (live), p95 duration and time to first chunk;
+  the totals since aigw started; charts of requests, tokens and requests in flight over the history window; the
+  requests in flight and the latest finished; the backends' state. Banners say when the page lost the stream, when
+  aigw restarted (its totals started again), when it isn't ready or is shutting down, and which security relaxations
+  are in force.
+- **Requests:** those in flight and the last finished, with the client's address, filterable by client, backend and
+  outcome, and searchable by ID, trace ID (paste a client's `X-Trace-Id`), model, client or address. A request opens
+  beside the list with everything aigw knows of it: its user agent, what its model resolved to, its attempts and
+  retries, time to first chunk, usage, cost, and its trace ID, a link with `ui.links.trace`.
+- **Backends:** each backend's state and last discovery poll, requests in flight, rates, failures, p50 and p95
+  latency, retries, tokens and cost; a backend opens to its chart, its attempts by outcome and retries by what
+  failed, its models with their figures, and the aliases that point at it.
+- **Clients:** each client's backends and capture mode, requests in flight, rates, refusals by reason, tokens, cost
+  and when it was last seen.
+- **Models:** each model's requests, failures, mean duration and time to first chunk, output tokens per second,
+  tokens and cost; each alias's target and whether it routes now.
+- **Status:** the version, uptime, readiness and its rule, the security relaxations, credential checks by realm and
+  result, the auth cache and password-check queue, the OTLP export, HTTP requests in flight by route, and Go's
+  runtime.
+- **Settings:** every effective setting and where its value came from, as `aigw check-config` prints it: hashes
+  masked, secrets only ever named. Every UI user sees them.
+
+Text that comes from requests (model names, user agents, client names) is shown as text, never as markup or links.
+
 ## The live view
 
 The UI shows what aigw is doing as it happens, kept in aigw's memory, since aigw started:
@@ -50,6 +77,21 @@ The UI shows what aigw is doing as it happens, kept in aigw's memory, since aigw
 - **Backends and aliases:** readiness, the last discovery poll, the model list; whether each alias routes now.
 - **Internals:** credential checks by realm and result, the auth cache and password-check queue, the OTLP export
   queues, drops and failures, HTTP requests in flight by route, Go's goroutines, heap and GC.
+
+### Trace links
+
+With `ui.links.trace`, a request's trace ID links into your trace viewer, opened in a new tab. For Grafana's Explore
+on a Tempo data source:
+
+```yaml
+ui:
+  links:
+    trace: 'https://grafana.example.com/explore?left={"datasource":"tempo","queries":[{"query":"{trace_id}","queryType":"traceql"}],"range":{"from":"{start_ms}","to":"{end_ms}"}}'
+```
+
+`{trace_id}` is the trace's ID, `{start_ms}` and `{end_ms}` the request's start and end (now, while it runs) in Unix
+milliseconds. A request has a trace ID only when its spans were recorded: one the sampler dropped, or one served with
+tracing off, shows none rather than a link to nothing.
 
 Models are counted as the metrics label them: names a backend forwards without listing them share `other`, so the
 counts stay bounded; a request's own record keeps the name as sent.

@@ -51,7 +51,9 @@ type Options struct {
 	Files http.Handler
 	// Hub is the live view the stream sends.
 	Hub *live.Hub
-	Log *slog.Logger
+	// Settings are the effective settings, as check-config prints them, hashes masked.
+	Settings []config.Setting
+	Log      *slog.Logger
 }
 
 // API is the web UI's HTTP API.
@@ -87,6 +89,7 @@ func (a *API) Routes() []server.UIRoute {
 		{Method: http.MethodPost, Path: "/api/logout", Handler: a.guard(a.write(a.authenticated(a.logout)))},
 		{Method: http.MethodGet, Path: "/api/session", Handler: a.guard(a.authenticated(a.session))},
 		{Method: http.MethodGet, Path: "/api/stream", Handler: a.guard(a.authenticated(a.stream))},
+		{Method: http.MethodGet, Path: "/api/settings", Handler: a.guard(a.authenticated(a.settings))},
 		{Path: "/api/", Handler: a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("the web UI's API has no %s %s", server.Method(r.Method), r.URL.Path), http.StatusNotFound)
 		}))},
@@ -226,7 +229,7 @@ type loginBody struct {
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if a.cfg.UI.Auth.None {
-		writeJSON(w, http.StatusOK, Viewer{Role: config.RoleViewer, Via: "none"})
+		writeJSON(w, Viewer{Role: config.RoleViewer, Via: "none"})
 		return
 	}
 	var b loginBody
@@ -254,7 +257,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, a.cookie(r, id, 0))
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("aigw.ui.user", o.Client))
 	a.log.Log(ctx, logging.LevelNotice, "ui login", "user", o.Client, "client_address", api.ClientAddress(ctx))
-	writeJSON(w, http.StatusOK, Viewer{User: o.Client, Role: role, Via: "session"})
+	writeJSON(w, Viewer{User: o.Client, Role: role, Via: "session"})
 }
 
 func (a *API) logout(w http.ResponseWriter, r *http.Request, v Viewer) {
@@ -273,7 +276,16 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request, v Viewer) {
 }
 
 func (a *API) session(w http.ResponseWriter, _ *http.Request, v Viewer) {
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, v)
+}
+
+// settings are the effective settings, which every UI user may see: in v1 every user is trusted with aigw's state.
+func (a *API) settings(w http.ResponseWriter, _ *http.Request, _ Viewer) {
+	s := a.o.Settings
+	if s == nil {
+		s = []config.Setting{}
+	}
+	writeJSON(w, s)
 }
 
 // cookie is the session cookie: HttpOnly, SameSite=Strict, on the UI's path; Secure, with the __Secure- name, when
@@ -293,10 +305,9 @@ func (a *API) cookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 

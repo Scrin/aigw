@@ -99,6 +99,12 @@ telemetry: { traces: { ui: true } }
 	if !strings.Contains(logs.String(), `"msg":"web ui"`) || !strings.Contains(logs.String(), `"ui_address":"`+a.UI+`"`) {
 		t.Error("no startup line for the web UI")
 	}
+	// The settings, as check-config prints them: the file's, and telemetry's as the resolver worked them out.
+	code, _, body := get(t, ui+"/api/settings", "Bearer aigw_ui_carol")
+	if code != 200 || !strings.Contains(body, `{"key":"ui.listen","value":"127.0.0.1:0","source":"config"}`) ||
+		!strings.Contains(body, `{"key":"telemetry.traces.ui","value":"true","source":"config"}`) || strings.Contains(body, "$argon2id$v=") {
+		t.Errorf("settings: %d %.400s", code, body)
+	}
 }
 
 func TestSettingUIUntracedByDefault(t *testing.T) {

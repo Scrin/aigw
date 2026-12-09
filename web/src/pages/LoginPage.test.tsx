@@ -1,19 +1,24 @@
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeEventSource, installEventSource } from '../test/eventsource'
 import { mockApi, renderAt } from '../test/render'
 
 const alice = { user: 'alice', role: 'viewer', via: 'session' }
 const unauthorised = () => new Response('log in first', { status: 401 })
 
 describe('logging in', () => {
+  beforeEach(installEventSource)
+
   it('shows the login without a session, and the UI after it', async () => {
     const calls = mockApi({ 'GET api/session': unauthorised, 'POST api/login': alice })
     renderAt('/')
     await userEvent.type(await screen.findByLabelText('Username'), 'alice')
     await userEvent.type(screen.getByLabelText('Password'), 'pw-alice')
     await userEvent.click(screen.getByRole('button', { name: 'Log in' }))
-    expect(await screen.findByText('Logged in as alice.')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Log out' })).toBeInTheDocument()
+    expect(screen.getByText('alice')).toBeInTheDocument()
+    await vi.waitFor(() => expect(FakeEventSource.last.url).toBe('api/stream'))
     const login = calls.find((c) => c.url === 'api/login')
     expect(login?.init?.method).toBe('POST')
     expect(new Headers(login?.init?.headers).get('Content-Type')).toBe('application/json')

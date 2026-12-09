@@ -1,0 +1,772 @@
+[
+  {
+    "key": "server.listen",
+    "value": ":8080",
+    "source": "default"
+  },
+  {
+    "key": "server.base_path",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "server.max_request_body",
+    "value": "32MiB",
+    "source": "default"
+  },
+  {
+    "key": "server.read_header_timeout",
+    "value": "10s",
+    "source": "default"
+  },
+  {
+    "key": "server.request_body_timeout",
+    "value": "5m0s",
+    "source": "default"
+  },
+  {
+    "key": "server.write_timeout",
+    "value": "2m0s",
+    "source": "default"
+  },
+  {
+    "key": "server.idle_timeout",
+    "value": "2m0s",
+    "source": "default"
+  },
+  {
+    "key": "server.shutdown_grace",
+    "value": "30s",
+    "source": "default"
+  },
+  {
+    "key": "server.trusted_proxies",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "server.paths.healthz",
+    "value": "/healthz",
+    "source": "default"
+  },
+  {
+    "key": "server.paths.readyz",
+    "value": "/readyz",
+    "source": "default"
+  },
+  {
+    "key": "server.readiness",
+    "value": "any_backend",
+    "source": "default"
+  },
+  {
+    "key": "server.trace_headers.traceresponse",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "server.trace_headers.x_trace_id",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "server.cors.allowed_origins",
+    "value": "- '*'",
+    "source": "default"
+  },
+  {
+    "key": "server.cors.allowed_headers",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "server.cors.max_age",
+    "value": "10m0s",
+    "source": "default"
+  },
+  {
+    "key": "auth.realm",
+    "value": "aigw",
+    "source": "default"
+  },
+  {
+    "key": "auth.cache.ttl",
+    "value": "5m0s",
+    "source": "default"
+  },
+  {
+    "key": "auth.cache.max_entries",
+    "value": "10000",
+    "source": "default"
+  },
+  {
+    "key": "auth.password_check_concurrency",
+    "value": "0",
+    "source": "default"
+  },
+  {
+    "key": "auth.password_check_queue",
+    "value": "64",
+    "source": "default"
+  },
+  {
+    "key": "auth.anonymous",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "headers.forward_to_backend",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "headers.forward_to_client",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "timeouts.connect",
+    "value": "10s",
+    "source": "default"
+  },
+  {
+    "key": "timeouts.request",
+    "value": "10m0s",
+    "source": "default"
+  },
+  {
+    "key": "timeouts.stream_idle",
+    "value": "2m0s",
+    "source": "default"
+  },
+  {
+    "key": "retries.max",
+    "value": "3",
+    "source": "default"
+  },
+  {
+    "key": "retries.initial_backoff",
+    "value": "500ms",
+    "source": "default"
+  },
+  {
+    "key": "retries.max_backoff",
+    "value": "10s",
+    "source": "default"
+  },
+  {
+    "key": "retries.on_status",
+    "value": "[429, 502, 503, 504]",
+    "source": "default"
+  },
+  {
+    "key": "discovery.interval",
+    "value": "1m0s",
+    "source": "default"
+  },
+  {
+    "key": "discovery.timeout",
+    "value": "10s",
+    "source": "default"
+  },
+  {
+    "key": "pool.max_idle_conns",
+    "value": "32",
+    "source": "default"
+  },
+  {
+    "key": "pool.max_conns",
+    "value": "0",
+    "source": "default"
+  },
+  {
+    "key": "pool.idle_conn_timeout",
+    "value": "1m30s",
+    "source": "default"
+  },
+  {
+    "key": "inject_stream_usage",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "max_response_body",
+    "value": "128MiB",
+    "source": "default"
+  },
+  {
+    "key": "routing.default_backend",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "routing.rewrite_response_model",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "routing.rewrite_owned_by",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "streaming.forward_usage",
+    "value": "when_requested",
+    "source": "default"
+  },
+  {
+    "key": "metrics.auth",
+    "value": "none",
+    "source": "config"
+  },
+  {
+    "key": "metrics.path",
+    "value": "/metrics",
+    "source": "default"
+  },
+  {
+    "key": "metrics.listen",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "metrics.native_histograms",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "metrics.labels.client",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "metrics.labels.model",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "metrics.labels.alias",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "metrics.buckets.duration",
+    "value": "[0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600]",
+    "source": "default"
+  },
+  {
+    "key": "metrics.buckets.tokens",
+    "value": "[16, 64, 256, 1024, 4096, 16384, 65536, 262144]",
+    "source": "default"
+  },
+  {
+    "key": "metrics.buckets.cost",
+    "value": "[1e-05, 0.0001, 0.001, 0.01, 0.1, 1, 10]",
+    "source": "default"
+  },
+  {
+    "key": "ui.enabled",
+    "value": "true",
+    "source": "config"
+  },
+  {
+    "key": "ui.path",
+    "value": "/ui",
+    "source": "default"
+  },
+  {
+    "key": "ui.listen",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "ui.root_redirect",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "ui.allowed_hosts",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "ui.auth.session.idle_timeout",
+    "value": "8h0m0s",
+    "source": "default"
+  },
+  {
+    "key": "ui.auth.session.max_lifetime",
+    "value": "168h0m0s",
+    "source": "default"
+  },
+  {
+    "key": "ui.auth.session.max_sessions",
+    "value": "1000",
+    "source": "default"
+  },
+  {
+    "key": "ui.auth.session.secure_cookie",
+    "value": "auto",
+    "source": "default"
+  },
+  {
+    "key": "ui.links.trace",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "ui.recent_requests",
+    "value": "1000",
+    "source": "default"
+  },
+  {
+    "key": "ui.history.window",
+    "value": "15m0s",
+    "source": "default"
+  },
+  {
+    "key": "ui.history.resolution",
+    "value": "1s",
+    "source": "default"
+  },
+  {
+    "key": "ui.stream.interval",
+    "value": "100ms",
+    "source": "default"
+  },
+  {
+    "key": "ui.stream.ping",
+    "value": "15s",
+    "source": "default"
+  },
+  {
+    "key": "ui.stream.max_streams",
+    "value": "32",
+    "source": "default"
+  },
+  {
+    "key": "ui.stream.buffer",
+    "value": "64",
+    "source": "default"
+  },
+  {
+    "key": "costs.enabled",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "costs.responses",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "costs.currency",
+    "value": "USD",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.resource",
+    "value": "{}",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.otlp.endpoint",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.otlp.protocol",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.otlp.headers_file",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.otlp.headers_env",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.otlp.tls",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.otlp.timeout",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.otlp.compression",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.enabled",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.sampler.type",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.sampler.ratio",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.discovery",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.probes",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.metrics_scrapes",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.ui",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.batch.max_queue_size",
+    "value": "0",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.batch.max_export_batch_size",
+    "value": "0",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.batch.schedule_delay",
+    "value": "0s",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.batch.export_timeout",
+    "value": "0s",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.otlp",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.enabled",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.app_logs",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.details_events",
+    "value": "content_only",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.batch.max_queue_size",
+    "value": "0",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.batch.max_export_batch_size",
+    "value": "0",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.batch.schedule_delay",
+    "value": "0s",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.batch.export_timeout",
+    "value": "0s",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.logs.otlp",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.capture_content",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.capture_content_max_bytes",
+    "value": "64KiB",
+    "source": "default"
+  },
+  {
+    "key": "logging.level",
+    "value": "info",
+    "source": "default"
+  },
+  {
+    "key": "logging.format",
+    "value": "json",
+    "source": "default"
+  },
+  {
+    "key": "logging.levels",
+    "value": "{}",
+    "source": "default"
+  },
+  {
+    "key": "logging.request_line",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "ui.auth.users[alice].name",
+    "value": "alice",
+    "source": "config"
+  },
+  {
+    "key": "ui.auth.users[alice].basic.username",
+    "value": "alice",
+    "source": "config"
+  },
+  {
+    "key": "ui.auth.users[alice].basic.password_hash",
+    "value": "$argon2id$…",
+    "source": "config"
+  },
+  {
+    "key": "ui.auth.users[alice].bearer_token_hashes",
+    "value": "[sha256:b020887d…]",
+    "source": "config"
+  },
+  {
+    "key": "ui.auth.users[alice].role",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "ui.auth.users[alice].effective.role",
+    "value": "viewer",
+    "source": "inherited from the default, viewer"
+  },
+  {
+    "key": "clients[c].name",
+    "value": "c",
+    "source": "config"
+  },
+  {
+    "key": "clients[c].bearer_token_hashes",
+    "value": "[sha256:3b1f0000…]",
+    "source": "config"
+  },
+  {
+    "key": "clients[c].basic",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].backends",
+    "value": "(every backend)",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].capture_content",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].max_request_body",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].streaming",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].costs",
+    "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].effective.max_request_body",
+    "value": "32MiB",
+    "source": "inherited from server.max_request_body"
+  },
+  {
+    "key": "clients[c].effective.streaming.forward_usage",
+    "value": "when_requested",
+    "source": "inherited from streaming.forward_usage"
+  },
+  {
+    "key": "clients[c].effective.costs.responses",
+    "value": "true",
+    "source": "inherited from costs.responses"
+  },
+  {
+    "key": "backends[b].name",
+    "value": "b",
+    "source": "config"
+  },
+  {
+    "key": "backends[b].apis",
+    "value": "{openai}",
+    "source": "config"
+  },
+  {
+    "key": "backends[b].retries.on_status",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].discovery.include",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].discovery.exclude",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].discovery.models",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].discovery.unknown_models",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].headers.forward_to_backend",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].headers.forward_to_client",
+    "value": "[]",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].headers.set",
+    "value": "{}",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].capture_content",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].proxy_url",
+    "value": "",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].provider",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "backends[b].effective.timeouts.connect",
+    "value": "10s",
+    "source": "inherited from timeouts.connect"
+  },
+  {
+    "key": "backends[b].effective.timeouts.request",
+    "value": "10m0s",
+    "source": "inherited from timeouts.request"
+  },
+  {
+    "key": "backends[b].effective.timeouts.stream_idle",
+    "value": "2m0s",
+    "source": "inherited from timeouts.stream_idle"
+  },
+  {
+    "key": "backends[b].effective.retries.max",
+    "value": "3",
+    "source": "inherited from retries.max"
+  },
+  {
+    "key": "backends[b].effective.retries.initial_backoff",
+    "value": "500ms",
+    "source": "inherited from retries.initial_backoff"
+  },
+  {
+    "key": "backends[b].effective.retries.max_backoff",
+    "value": "10s",
+    "source": "inherited from retries.max_backoff"
+  },
+  {
+    "key": "backends[b].effective.retries.on_status",
+    "value": "[429 502 503 504]",
+    "source": "inherited from retries.on_status"
+  },
+  {
+    "key": "backends[b].effective.discovery.interval",
+    "value": "1m0s",
+    "source": "inherited from discovery.interval"
+  },
+  {
+    "key": "backends[b].effective.discovery.timeout",
+    "value": "10s",
+    "source": "inherited from discovery.timeout"
+  },
+  {
+    "key": "backends[b].effective.inject_stream_usage",
+    "value": "true",
+    "source": "inherited from inject_stream_usage"
+  },
+  {
+    "key": "backends[b].effective.max_response_body",
+    "value": "128MiB",
+    "source": "inherited from max_response_body"
+  },
+  {
+    "key": "backends[b].effective.pool.max_idle_conns",
+    "value": "32",
+    "source": "inherited from pool.max_idle_conns"
+  },
+  {
+    "key": "backends[b].effective.pool.max_conns",
+    "value": "0",
+    "source": "inherited from pool.max_conns"
+  },
+  {
+    "key": "backends[b].effective.pool.idle_conn_timeout",
+    "value": "1m30s",
+    "source": "inherited from pool.idle_conn_timeout"
+  },
+  {
+    "key": "backends[b].effective.headers.forward_to_backend",
+    "value": "",
+    "source": "inherited from headers.forward_to_backend"
+  },
+  {
+    "key": "backends[b].effective.headers.forward_to_client",
+    "value": "",
+    "source": "inherited from headers.forward_to_client"
+  },
+  {
+    "key": "backends[b].effective.costs.currency",
+    "value": "USD",
+    "source": "inherited from costs.currency"
+  }
+]

@@ -7,6 +7,9 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY web ./
+# The build type-checks the tests too, which load the golden events the Go tests write.
+COPY internal/live/testdata /src/internal/live/testdata
+COPY internal/webapi/testdata /src/internal/webapi/testdata
 RUN npm run build
 
 # The build runs on the builder's own platform and cross-compiles, so arm64 images build fast without emulation.

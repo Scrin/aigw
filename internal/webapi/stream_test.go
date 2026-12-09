@@ -71,6 +71,16 @@ func (s *streamClient) next() sse.Event {
 	}
 }
 
+// nextOf is the next event that isn't a ping: under load, a short ping can come before a frame.
+func (s *streamClient) nextOf() sse.Event {
+	s.t.Helper()
+	for {
+		if ev := s.next(); ev.Name != "ping" {
+			return ev
+		}
+	}
+}
+
 // ends waits for the stream to end.
 func (s *streamClient) ends() {
 	s.t.Helper()
@@ -115,7 +125,7 @@ func TestStreamSnapshotFramesAndPings(t *testing.T) {
 	}
 	call := f.hub.CallStarted(observe.CallStart{Arrived: f.clk.Now(), API: "openai_chat_completions", Client: "c"})
 	f.hub.Frame(false)
-	if ev := s.next(); ev.Name != "requests" || !bytes.Contains(ev.Data, []byte(`"phase":"routing"`)) {
+	if ev := s.nextOf(); ev.Name != "requests" || !bytes.Contains(ev.Data, []byte(`"phase":"routing"`)) {
 		t.Errorf("after a call started: %s %s", ev.Name, ev.Data)
 	}
 	call.Rejected("bad_model", 400)

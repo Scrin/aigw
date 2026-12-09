@@ -1,0 +1,118 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeEventSource, installEventSource } from '../test/eventsource'
+import { fixtures } from '../test/fixtures'
+import { mockApi, renderAt } from '../test/render'
+
+const alice = { user: 'alice', role: 'viewer', via: 'session' }
+
+/** Renders the app at path, logged in, with the stream's snapshot and the frame after it. */
+async function live(path: string) {
+  mockApi({ 'GET api/session': alice, 'GET api/settings': fixtures.settings })
+  renderAt(path)
+  await screen.findByRole('button', { name: 'Log out' })
+  await vi.waitFor(() => FakeEventSource.last) // the provider opens it once it has rendered
+  FakeEventSource.last.emit('snapshot', fixtures.snapshot)
+  FakeEventSource.last.emit('requests', fixtures.requests)
+  FakeEventSource.last.emit('stats', fixtures.stats)
+}
+
+describe('the pages', () => {
+  beforeEach(installEventSource)
+
+  it('the overview shows the figures, what is in flight and what finished', async () => {
+    await live('/')
+    expect(screen.getByText('live')).toBeInTheDocument()
+    const inFlight = screen.getByText('In flight', { selector: 'div' }).parentElement!
+    expect(inFlight).toHaveTextContent('1')
+    const flying = screen.getByRole('heading', { name: 'In flight (1)' }).closest('section')!
+    expect(within(flying).getByText('streaming')).toBeInTheDocument()
+    const finished = screen.getByRole('heading', { name: 'Latest finished' }).closest('section')!
+    expect(within(finished).getByText('ok')).toBeInTheDocument()
+    expect(within(finished).getByText('backend not allowed')).toBeInTheDocument()
+    expect(screen.getByText(/Security relaxations in force/)).toHaveTextContent('metrics_auth_none')
+    expect(screen.getByRole('img', { name: /Requests per second/ })).toBeInTheDocument()
+  })
+
+  it("a request opens beside the list, with its trace's link", async () => {
+    await live('/requests?view=finished&id=1')
+    const drawer = screen.getByRole('dialog', { name: 'Request 1' })
+    expect(within(drawer).getByText('ollama/gemma4:e2b')).toBeInTheDocument()
+    const link = within(drawer).getByRole('link', { name: '0af7651916cd43dd8448eb211c80319c' })
+    expect(link.getAttribute('href')).toMatch(
+      /^https:\/\/grafana\.example\.com\/explore\?trace=0af7651916cd43dd8448eb211c80319c&from=\d+&to=\d+$/,
+    )
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('the requests can be searched and filtered', async () => {
+    await live('/requests?view=finished')
+    expect(screen.getAllByRole('row')).toHaveLength(3) // the header and two
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search' }), 'qwen')
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Search' }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Client' }), 'agent')
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+  })
+
+  it('a backend opens to its figures', async () => {
+    await live('/backends')
+    await userEvent.click(screen.getByText(/ollama · static list/))
+    expect(screen.getByText('Attempts by outcome')).toBeInTheDocument()
+    expect(screen.getByText('chat → gemma4:e2b')).toBeInTheDocument()
+  })
+
+  it('the clients, models and aliases', async () => {
+    await live('/clients')
+    expect(screen.getByRole('link', { name: 'agent' })).toBeInTheDocument()
+    expect(screen.getByText('SPAN_ONLY')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: 'Models' }))
+    expect(screen.getAllByText('ollama/gemma4:e2b')).toHaveLength(2) // the model, and the alias's target
+    expect(screen.getByText('chat')).toBeInTheDocument()
+  })
+
+  it("aigw's status", async () => {
+    await live('/status')
+    expect(screen.getByText('1.2.3')).toBeInTheDocument()
+    expect(screen.getByText('Credential checks')).toBeInTheDocument()
+    expect(screen.getByText('42')).toBeInTheDocument()
+  })
+
+  it('the settings, filtered', async () => {
+    await live('/settings')
+    expect(await screen.findByText('ui.enabled')).toBeInTheDocument()
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'session.idle')
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+  })
+
+  it('says when the stream is lost, and keeps what it had', async () => {
+    await live('/')
+    FakeEventSource.last.fail(false)
+    expect(screen.getByText(/Disconnected; reconnecting/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'In flight (1)' })).toBeInTheDocument()
+  })
+
+  it('says when aigw restarted', async () => {
+    await live('/')
+    FakeEventSource.last.emit('snapshot', { ...fixtures.snapshot, epoch: '2026-12-09T11:00:00Z' })
+    expect(screen.getByText(/aigw restarted/)).toBeInTheDocument()
+  })
+})
+
+describe('a request', () => {
+  beforeEach(installEventSource)
+
+  it('refused, took as long as it took to refuse; streaming, shows its first chunk', async () => {
+    await live('/requests?view=finished')
+    const refused = screen.getByText('backend not allowed').closest('tr')!
+    const v = fixtures.snapshot.recent.find((r) => r.phase === 'rejected')!
+    expect(Date.parse(v.ended!) - Date.parse(v.arrived)).toBe(0)
+    expect(refused).toHaveTextContent('0 ms')
+    await userEvent.click(screen.getByRole('button', { name: /In flight/ }))
+    const streaming = screen.getByText('streaming').closest('tr')!
+    expect(streaming).toHaveTextContent('400 ms') // its first chunk, 400 ms after it arrived
+  })
+})

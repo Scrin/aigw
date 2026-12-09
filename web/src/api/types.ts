@@ -1,0 +1,264 @@
+// The live view's wire format, as internal/live/views.go writes it. Times are RFC 3339 strings; durations are seconds.
+// A change there changes the golden files (go test ./internal/live -update) and this file together.
+
+export interface Tokens {
+  input: number
+  output: number
+  cache_read: number
+  cache_write: number
+  reasoning: number
+}
+
+export interface Cost {
+  amount: number
+  currency: string
+  source: string
+}
+
+export interface Retry {
+  reason: string
+  wait: number
+}
+
+/** routing, upstream (waiting for the backend's answer), retry_wait, streaming, receiving, done or rejected. */
+export type Phase = 'routing' | 'upstream' | 'retry_wait' | 'streaming' | 'receiving' | 'done' | 'rejected'
+
+export interface RequestView {
+  id: string
+  arrived: string
+  api: string
+  client: string
+  client_address: string
+  user_agent?: string
+  model?: string
+  alias?: string
+  backend?: string
+  backend_model?: string
+  stream: boolean
+  phase: Phase
+  attempts: number
+  retries?: Retry[]
+  retry_until?: string
+  status?: number
+  /** How a routed request ended, or why it was refused. */
+  outcome?: string
+  error_type?: string
+  chunks: number
+  first_chunk?: string
+  ttfc?: number
+  duration?: number
+  usage?: Tokens
+  cost?: Cost
+  cost_missing?: string
+  finish_reasons?: string[]
+  response_model?: string
+  trace_id?: string
+  ended?: string
+}
+
+export interface Progress {
+  id: string
+  chunks: number
+  first_chunk?: string
+}
+
+export interface RequestsEvent {
+  seq: number
+  now: string
+  upsert: RequestView[]
+  progress: Progress[]
+  ended: RequestView[]
+}
+
+export interface Slot {
+  at: string
+  requests: number
+  errors: number
+  rejected: number
+  input: number
+  output: number
+  chunks: number
+  cost?: Record<string, number>
+  active: number
+  streams: number
+}
+
+export interface Rates {
+  requests: number
+  errors: number
+  rejected: number
+  input: number
+  output: number
+  chunks: number
+}
+
+export interface RateWindows {
+  '10s': Rates
+  '1m': Rates
+  '5m': Rates
+}
+
+export interface Percentiles {
+  n: number
+  p50: number
+  p95: number
+  p99: number
+}
+
+export interface Latency {
+  duration_1m: Percentiles
+  duration_5m: Percentiles
+  ttfc_1m: Percentiles
+  ttfc_5m: Percentiles
+}
+
+export interface GroupView {
+  requests: number
+  outcomes: Record<string, number>
+  rejected: Record<string, number>
+  tokens: Tokens
+  cost: Record<string, number>
+  chunks: number
+  duration_sum: number
+  ttfc_sum: number
+  ttfc_count: number
+  attempts?: Record<string, number>
+  retries?: Record<string, number>
+  last_seen?: string
+  active: number
+  streams: number
+  rates: RateWindows
+  latency?: Latency
+}
+
+/** Groups by what they're of; models as <backend>/<model>. In a stats event, only those that changed. */
+export interface Groups {
+  global?: GroupView
+  backends: Record<string, GroupView>
+  clients: Record<string, GroupView>
+  models: Record<string, GroupView>
+  aliases: Record<string, GroupView>
+}
+
+export interface TelemetryView {
+  queue: number
+  dropped: number
+  exports_ok: number
+  exports_failed: number
+}
+
+export interface Internals {
+  auth: Record<string, Record<string, number>>
+  auth_cache: number
+  password_checks_waiting: number
+  telemetry: Record<string, TelemetryView>
+  http_active: Record<string, number>
+  runtime: { goroutines: number; heap_bytes: number; gc_cycles: number }
+}
+
+export interface History {
+  global: Slot[]
+  backends: Record<string, Slot[]>
+}
+
+export interface StatsEvent {
+  seq: number
+  now: string
+  slots: History
+  groups: Groups
+  internals: Internals
+}
+
+export interface PollView {
+  at: string
+  outcome: string
+  duration: number
+}
+
+export interface BackendView {
+  name: string
+  ready: boolean
+  up: boolean
+  static: boolean
+  forward_unknown: boolean
+  models: string[]
+  last_success?: string
+  last_poll?: PollView
+}
+
+export interface AliasView {
+  name: string
+  backend: string
+  model: string
+  available: boolean
+}
+
+export interface ClientView {
+  name: string
+  /** null: every backend. */
+  backends: string[] | null
+  capture_content: string
+}
+
+export interface Relaxation {
+  setting: string
+  what: string
+  backends?: string[]
+}
+
+export interface ServerView {
+  version: string
+  go_version: string
+  started: string
+  ready: boolean
+  shutting_down: boolean
+  readiness: string
+  relaxations: Relaxation[]
+  costs: boolean
+  trace_link?: string
+  recent_limit: number
+  resolution: number
+  window: number
+}
+
+export interface ServerEvent {
+  seq: number
+  now: string
+  ready: boolean
+  shutting_down: boolean
+}
+
+export interface BackendsEvent {
+  seq: number
+  now: string
+  backends: BackendView[]
+}
+
+export interface AliasesEvent {
+  seq: number
+  now: string
+  aliases: AliasView[]
+}
+
+export interface Snapshot {
+  seq: number
+  now: string
+  epoch: string
+  server: ServerView
+  clients: ClientView[]
+  backends: BackendView[]
+  aliases: AliasView[]
+  active: RequestView[]
+  /** Newest first. */
+  recent: RequestView[]
+  groups: Groups
+  history: History
+  internals: Internals
+}
+
+/** One effective setting, as check-config prints it. */
+export interface Setting {
+  key: string
+  value: string
+  source: string
+}

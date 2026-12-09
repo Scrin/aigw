@@ -247,11 +247,21 @@ type UI struct {
 	// AllowedHosts are the host names a UI without auth answers besides IP addresses, localhost and dotless names.
 	AllowedHosts []string `yaml:"allowed_hosts"`
 	Auth         UIAuth   `yaml:"auth"`
+	Links        UILinks  `yaml:"links"`
 	// RecentRequests is how many finished requests the live view keeps.
 	RecentRequests int       `yaml:"recent_requests"`
 	History        UIHistory `yaml:"history"`
 	Stream         UIStream  `yaml:"stream"`
 }
+
+// UILinks are links from the UI into other tools.
+type UILinks struct {
+	// Trace is a URL template for a request's trace: {trace_id}, and optionally {start_ms} and {end_ms}.
+	Trace string `yaml:"trace"`
+}
+
+// TracePlaceholders are the placeholders ui.links.trace may use.
+var TracePlaceholders = []string{"{trace_id}", "{start_ms}", "{end_ms}"}
 
 // UIHistory is the window the live view's charts and rates cover, and its slots.
 type UIHistory struct {

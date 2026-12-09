@@ -481,6 +481,7 @@ func (c *Config) validateUI(e *errs) {
 	if !slices.Contains([]string{SecureCookieAuto, SecureCookieAlways, SecureCookieNever}, s.SecureCookie) {
 		e.add("ui.auth.session.secure_cookie", "%q isn't one of auto, always, never", s.SecureCookie)
 	}
+	validateTraceLink(e, "ui.links.trace", u.Links.Trace)
 	if u.RecentRequests <= 0 {
 		e.add("ui.recent_requests", "must be more than 0")
 	}
@@ -503,6 +504,33 @@ func (c *Config) validateUI(e *errs) {
 	}
 	if st.Buffer <= 0 {
 		e.add("ui.stream.buffer", "must be more than 0")
+	}
+}
+
+// placeholderRE finds {name} placeholders, which JSON in a query (Grafana's Explore) doesn't look like.
+var placeholderRE = regexp.MustCompile(`\{[a-z_]+\}`)
+
+// validateTraceLink checks a trace link template: {trace_id} in it, no other placeholder than TracePlaceholders, and
+// once they're filled in an http or https URL without credentials.
+func validateTraceLink(e *errs, key, tmpl string) {
+	if tmpl == "" {
+		return
+	}
+	if !strings.Contains(tmpl, "{trace_id}") {
+		e.add(key, "has no {trace_id}, where a request's trace ID goes")
+	}
+	for _, p := range placeholderRE.FindAllString(tmpl, -1) {
+		if !slices.Contains(TracePlaceholders, p) {
+			e.add(key, "%s isn't a placeholder it knows (%s)", p, strings.Join(TracePlaceholders, ", "))
+		}
+	}
+	filled := strings.NewReplacer("{trace_id}", "0af7651916cd43dd8448eb211c80319c", "{start_ms}", "1", "{end_ms}", "2").Replace(tmpl)
+	u, err := url.Parse(filled)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+		e.add(key, "%q isn't an http or https URL", RedactURL(tmpl))
+	case u.User != nil:
+		e.add(key, "has credentials in it, which every UI user would see: the trace viewer should ask for its own")
 	}
 }
 

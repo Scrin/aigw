@@ -16,6 +16,7 @@
       }
     ],
     "costs": true,
+    "trace_link": "https://grafana.example.com/explore?trace={trace_id}\u0026from={start_ms}\u0026to={end_ms}",
     "recent_limit": 3,
     "resolution": 1,
     "window": 60

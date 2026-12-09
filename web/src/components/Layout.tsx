@@ -1,6 +1,35 @@
 import { NavLink, Outlet } from 'react-router'
 import { useSession } from '../session'
+import { useLive } from '../store/live'
+import Banners from './Banners'
 import Logo from './Logo'
+
+const pages: [string, string][] = [
+  ['/requests', 'Requests'],
+  ['/backends', 'Backends'],
+  ['/clients', 'Clients'],
+  ['/models', 'Models'],
+  ['/status', 'Status'],
+  ['/settings', 'Settings'],
+]
+
+/** Whether the stream is live, as a dot and a word. */
+function Connection() {
+  const c = useLive((s) => s.connection)
+  const version = useLive((s) => s.server?.version)
+  const [dot, word] =
+    c === 'live'
+      ? ['bg-[var(--status-good)]', 'live']
+      : c === 'connecting'
+        ? ['bg-[var(--status-warning)]', 'connecting']
+        : ['bg-[var(--status-critical)]', c === 'closed' ? 'stopped' : 'reconnecting']
+  return (
+    <span className="flex items-center gap-1.5" title={version ? `aigw ${version}` : undefined}>
+      <span className={`size-2 rounded-full ${dot} ${c === 'live' ? 'animate-pulse' : ''}`} aria-hidden />
+      {word}
+    </span>
+  )
+}
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
   `relative px-1 py-3.5 text-sm whitespace-nowrap transition-colors ${
@@ -24,8 +53,14 @@ export default function Layout() {
             <NavLink to="/" end className={navLink}>
               Overview
             </NavLink>
+            {pages.map(([to, label]) => (
+              <NavLink key={to} to={to} className={navLink}>
+                {label}
+              </NavLink>
+            ))}
           </nav>
           <div className="ml-auto flex items-center gap-3 text-xs text-zinc-500">
+            <Connection />
             {session.via === 'none' ? (
               <span title="ui.auth is none: anyone who reaches aigw can see this">Open to everyone</span>
             ) : (
@@ -44,6 +79,7 @@ export default function Layout() {
         </div>
       </header>
       <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6">
+        <Banners />
         <Outlet />
       </main>
       <footer className="mx-auto max-w-[1600px] px-4 pb-6 text-xs text-zinc-600 sm:px-6">

@@ -40,6 +40,7 @@ backends:
 aliases:
   - { name: chat, target: ollama/gemma4:e2b }
 ui:
+  links: { trace: "https://grafana.example.com/explore?trace={trace_id}&from={start_ms}&to={end_ms}" }
   recent_requests: 3
   history: { window: 1m, resolution: 1s }
   stream: { buffer: 2 }

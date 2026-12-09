@@ -943,8 +943,9 @@ func (h *Hub) serverView() ServerView {
 	}
 	return ServerView{
 		Version: h.o.Version, GoVersion: h.o.GoVersion, Started: h.epoch, Ready: h.ready, ShuttingDown: h.stopping,
-		Readiness: h.cfg.Server.Readiness, Relaxations: rel, Costs: h.cfg.Costs.Enabled, RecentLimit: h.cfg.UI.RecentRequests,
-		Resolution: h.res.Seconds(), Window: h.cfg.UI.History.Window.D().Seconds(),
+		Readiness: h.cfg.Server.Readiness, Relaxations: rel, Costs: h.cfg.Costs.Enabled, TraceLink: h.cfg.UI.Links.Trace,
+		RecentLimit: h.cfg.UI.RecentRequests,
+		Resolution:  h.res.Seconds(), Window: h.cfg.UI.History.Window.D().Seconds(),
 	}
 }
 

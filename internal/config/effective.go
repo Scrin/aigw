@@ -13,7 +13,9 @@ import (
 
 // Setting is one effective setting and where its value came from.
 type Setting struct {
-	Key, Value, Source string
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Source string `json:"source"`
 }
 
 // The sources of a setting.

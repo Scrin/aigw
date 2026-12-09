@@ -39,7 +39,7 @@ func checkConfig(args []string, stdout io.Writer) error {
 	if cfg.UI.Enabled && webui.Files() == nil {
 		return webapi.ErrNoUI
 	}
-	settings, err := config.Effective(cfg, raw)
+	settings, err := effectiveSettings(cfg, raw, tel)
 	if err != nil {
 		return err
 	}
@@ -47,15 +47,28 @@ func checkConfig(args []string, stdout io.Writer) error {
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "SETTING\tVALUE\tSOURCE")
 	for _, s := range settings {
-		if strings.HasPrefix(s.Key, "telemetry.") {
-			continue // the telemetry resolver knows the env's part
-		}
 		fmt.Fprintf(w, "%s\t%s\t%s\n", s.Key, s.Value, s.Source)
 	}
-	for _, l := range tel.Lines {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", l.Key, l.Value, l.Source)
-	}
 	return w.Flush()
+}
+
+// effectiveSettings is every setting in effect and where it came from, as check-config prints it and the web UI shows
+// it: the file's and the defaults, with the telemetry settings as the resolver worked them out, environment included.
+func effectiveSettings(cfg *config.Config, raw []byte, tel *telemetry.Settings) ([]config.Setting, error) {
+	settings, err := config.Effective(cfg, raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]config.Setting, 0, len(settings)+len(tel.Lines))
+	for _, s := range settings {
+		if !strings.HasPrefix(s.Key, "telemetry.") {
+			out = append(out, s) // the telemetry resolver knows the env's part
+		}
+	}
+	for _, l := range tel.Lines {
+		out = append(out, config.Setting{Key: l.Key, Value: l.Value, Source: l.Source})
+	}
+	return out, nil
 }
 
 // loadConfig reads and validates the config file, returning the file as read too.

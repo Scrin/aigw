@@ -1,3 +1,5 @@
+import type { Setting } from './types'
+
 /** An API response that wasn't a success, with the server's own explanation. */
 export class ApiError extends Error {
   readonly status: number
@@ -45,4 +47,6 @@ export const api = {
   logout: async (): Promise<void> => {
     await write('logout', {})
   },
+  /** The effective settings, as check-config prints them. */
+  settings: async (): Promise<Setting[]> => (await (await request('settings')).json()) as Setting[],
 }

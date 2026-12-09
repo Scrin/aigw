@@ -81,6 +81,10 @@ func TestUIValidation(t *testing.T) {
 		{"ui: { auth: { session: { max_sessions: 0 } } }", "ui.auth.session.max_sessions"},
 		{"ui: { auth: { session: { secure_cookie: sometimes } } }", "ui.auth.session.secure_cookie"},
 		{"ui: { recent_requests: 0 }", "ui.recent_requests"},
+		{"ui: { links: { trace: 'https://grafana.example.com/explore' } }", "has no {trace_id}"},
+		{"ui: { links: { trace: 'https://grafana.example.com/t/{trace_id}?{span_id}' } }", "{span_id} isn't a placeholder"},
+		{"ui: { links: { trace: 'grafana.example.com/{trace_id}' } }", "isn't an http or https URL"},
+		{"ui: { links: { trace: 'https://u:p@grafana.example.com/{trace_id}' } }", "has credentials"},
 		{"ui: { history: { resolution: 0s } }", "ui.history.resolution"},
 		{"ui: { history: { window: 1s, resolution: 2s } }", "ui.history.window"},
 		{"ui: { stream: { interval: 0s } }", "ui.stream.interval"},
@@ -92,6 +96,8 @@ func TestUIValidation(t *testing.T) {
 			t.Errorf("%s: %s, want %q", tc.yaml, err, tc.want)
 		}
 	}
+	// A Grafana Explore link, its JSON written out, with a time range.
+	mustParse(t, minimal+`ui: { links: { trace: 'https://grafana.example.com/explore?left={"datasource":"tempo","queries":[{"query":"{trace_id}"}],"range":{"from":"{start_ms}","to":"{end_ms}"}}' } }`+"\n")
 	// On its own listener, the UI's path may be anything but the root.
 	mustParse(t, minimal+"ui: { listen: ':9100', path: /metrics }\n")
 	// Off, the UI needs no users.

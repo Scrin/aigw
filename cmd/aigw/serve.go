@@ -62,7 +62,7 @@ type hooks struct {
 
 // runServer is serve's body, with the environment and output as parameters for tests.
 func runServer(ctx context.Context, file string, env config.Env, out io.Writer, h hooks) error {
-	cfg, _, err := loadConfig(file)
+	cfg, raw, err := loadConfig(file)
 	if err != nil {
 		return err
 	}
@@ -187,7 +187,11 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 
 	var ui *server.UI
 	if cfg.UI.Enabled {
-		web, err := webUI(cfg, h.uiFiles, hub, obs, clk, root.Component(logging.UI))
+		settings, err := effectiveSettings(cfg, raw, tel)
+		if err != nil {
+			return err
+		}
+		web, err := webUI(cfg, settings, h.uiFiles, hub, obs, clk, root.Component(logging.UI))
 		if err != nil {
 			return err
 		}
@@ -225,7 +229,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 }
 
 // webUI builds the web UI's API over its files (the embedded build, or files a test gives) and the live view.
-func webUI(cfg *config.Config, files fs.FS, hub *live.Hub, obs observe.All, clk clock.Clock, log *slog.Logger) (*webapi.API, error) {
+func webUI(cfg *config.Config, settings []config.Setting, files fs.FS, hub *live.Hub, obs observe.All, clk clock.Clock, log *slog.Logger) (*webapi.API, error) {
 	if files == nil {
 		files = webui.Files()
 	}
@@ -243,7 +247,7 @@ func webUI(cfg *config.Config, files fs.FS, hub *live.Hub, obs observe.All, clk 
 	s := cfg.UI.Auth.Session
 	sessions := webapi.NewSessions(clk, obs, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions)
 	return webapi.New(webapi.Options{
-		Config: cfg, Auth: uiAuth, Sessions: sessions, Observer: obs, Clock: clk, Files: fh, Hub: hub, Log: log,
+		Config: cfg, Auth: uiAuth, Sessions: sessions, Observer: obs, Clock: clk, Files: fh, Hub: hub, Settings: settings, Log: log,
 	}), nil
 }
 
