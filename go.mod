@@ -1,6 +1,6 @@
 module github.com/Scrin/aigw
 
-go 1.27.4
+go 1.27.5
 
 // The web UI's npm packages: some ship Go files, which aren't aigw's to build, test or lint.
 ignore ./web/node_modules
@@ -46,7 +46,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb // indirect

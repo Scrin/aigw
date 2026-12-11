@@ -5,7 +5,7 @@ following software, under the licences that follow each one.
 
 ## Go: the standard library and runtime
 
-### Go go1.27.4
+### Go go1.27.5
 
 LICENSE:
 
@@ -4924,7 +4924,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
-### golang.org/x/net v0.63.0
+### golang.org/x/net v0.64.0
 
 LICENSE:
 

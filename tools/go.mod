@@ -2,7 +2,7 @@
 // the OTLP gRPC exporters' dependencies have moved past. Run with `go tool -modfile=tools/go.mod actionlint`.
 module github.com/Scrin/aigw/tools
 
-go 1.27.4
+go 1.27.5
 
 tool github.com/rhysd/actionlint/cmd/actionlint
 
