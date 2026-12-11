@@ -5,6 +5,8 @@ import { num, Table, td } from '../components/Table'
 import { formatBytes, formatCount, formatFull, formatUptime, humanise } from '../lib/format'
 import { useNow } from '../lib/now'
 import { useLive } from '../store/live'
+import { useSession } from '../session'
+import { ResetLive } from './ClientAdmin'
 
 /** The store, when aigw has one: what it is, whether it's up, and what it has done since aigw started. */
 function StorePanel({ store, stats, now }: { store: StoreView; stats?: StoreStats; now: number }) {
@@ -80,6 +82,7 @@ function StorePanel({ store, stats, now }: { store: StoreView; stats?: StoreStat
 export default function StatusPage() {
   const server = useLive((s) => s.server)
   const internals = useLive((s) => s.internals)
+  const { session } = useSession()
   const now = useNow()
   if (!server || !internals) return <Loading what="aigw's status" />
   const results = [...new Set(Object.values(internals.auth).flatMap((r) => Object.keys(r)))].sort()
@@ -119,6 +122,7 @@ export default function StatusPage() {
         </dl>
       </Panel>
       {server.store && <StorePanel store={server.store} stats={internals.store} now={now} />}
+      {session.role === 'admin' && <ResetLive />}
       <Panel title="Runtime">
         <dl className="grid grid-cols-[13rem_1fr] gap-y-1.5 text-sm">
           <dt className="text-zinc-500">Goroutines</dt>

@@ -425,6 +425,31 @@
     "source": "default"
   },
   {
+    "key": "store.clients.enabled",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "store.clients.max_clients",
+    "value": "1000",
+    "source": "default"
+  },
+  {
+    "key": "store.clients.max_tokens",
+    "value": "10",
+    "source": "default"
+  },
+  {
+    "key": "store.clients.max_description",
+    "value": "500",
+    "source": "default"
+  },
+  {
+    "key": "store.clients.audit_max_age",
+    "value": "8760h0m0s",
+    "source": "default"
+  },
+  {
     "key": "telemetry.resource",
     "value": "{}",
     "source": "default"

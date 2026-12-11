@@ -5,8 +5,9 @@ version may change configuration or metrics, and its entry here says how.
 
 ## Unreleased
 
-An optional store, where aigw can keep state across restarts: the web UI's live view, and its logins. Without
-`store.driver` nothing changes: aigw stays stateless, and no existing setting or metric changes.
+An optional store, where aigw can keep state across restarts: the web UI's live view and logins, and clients that
+admins make in the web UI, in force without a restart. Without `store.driver` nothing changes: aigw stays stateless,
+and no existing setting or metric changes.
 
 ### The store
 
@@ -38,20 +39,43 @@ An optional store, where aigw can keep state across restarts: the web UI's live 
   taken out of the store at startup, so a logged-out session can never come back; a session whose user was removed,
   or whose role, password or tokens changed, is dropped. Turning it off deletes the kept sessions.
 
+### Clients from the web UI
+
+- **The admin role** (`ui.auth.users[].role: admin`): everything a viewer sees, plus managing clients, reading their
+  audit, and resetting the live view's totals and history. Roles map to permissions in one table. `ui.auth: none`
+  never grants it. Scripts can act with a UI user's token.
+- **Clients made in the web UI** (`store.clients.enabled`): kept in the store and in force from the next request,
+  without a restart. The config file's clients stay, read-only in the UI; names, token hashes and Basic usernames are
+  unique across both, and the file may have no clients. A store client that no longer fits the file is held back
+  (refused), never repaired. A client has a description, an enabled switch, its backends, a body limit up to
+  `server.max_request_body`, usage in streams, whether it sees costs, up to `store.clients.max_tokens` tokens and a
+  Basic password. Credentials are typed, generated (as `aigw token` makes them) or given as hashes; only hashes are
+  stored; disabling, revoking and deleting apply from the next request, cached passwords included. Edits name the
+  revision they read. Moving a client between the file and the store works both ways without a gap.
+- **The audit:** every change and every refused one, with who, how, from where and what changed (never a
+  credential), kept for `store.clients.audit_max_age` (a year), shown to admins; plus a NOTICE line per action.
+- **Reset:** admins can reset the live view's totals, history and finished requests, here and in the store; every
+  open page gets a fresh snapshot.
+
 ### Settings
 
 - New: `store.driver`, `store.timeout`, `store.ping_interval`, `store.ping_timeout`, `store.sqlite.path`,
   `store.sqlite.busy_timeout`, `store.live.enabled`, `store.live.instance`, `store.live.flush_interval`,
-  `store.live.max_age`, `store.live.client_details`, `store.sessions.enabled`, `telemetry.traces.store`;
-  `logging.levels` takes `store`.
+  `store.live.max_age`, `store.live.client_details`, `store.sessions.enabled`, `store.clients.enabled`,
+  `store.clients.max_clients`, `store.clients.max_tokens`, `store.clients.max_description`,
+  `store.clients.audit_max_age`, `telemetry.traces.store`; `logging.levels` takes `store`;
+  `ui.auth.users[].role` takes `admin`. With `store.clients`, `clients` may be empty.
 
 ### Metrics, logs and alerts
 
 - New: `aigw_store_info`, `aigw_store_schema_version`, `aigw_store_size_bytes`, `aigw_store_operations_total`,
   `aigw_store_operation_duration_seconds`, `aigw_store_outages_total`, `aigw_store_down_seconds_total`,
   `aigw_store_refused_total`, only with a store; `aigw_ui_persist_pending`, `aigw_ui_persist_dropped_total`,
-  `aigw_ui_persist_last_save_timestamp_seconds`, `aigw_ui_restored_total`. `aigw_log_messages_total`'s `component`
-  gains `store`.
+  `aigw_ui_persist_last_save_timestamp_seconds`, `aigw_ui_restored_total`, `aigw_ui_actions_total`, `aigw_clients`,
+  `aigw_clients_held_back`. `aigw_auth_attempts_total`'s `result` gains `disabled`,
+  `aigw_auth_cache_evictions_total`'s `reason` gains `changed`, `aigw_ui_stream_events_total`'s `event` gains
+  `clients`, and `aigw_log_messages_total`'s `component` gains `store`. A client deleted in the web UI takes its
+  series with it.
 - New alert rules: `AigwDown` (aigw's scrape failing; set its job name), `AigwStoreOutage` and
   `AigwLiveViewNotSaved`. The dashboard gets a
   Store row. The web UI's Status page gets a Store panel, and a banner while the store is down.

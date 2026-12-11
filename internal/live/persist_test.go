@@ -398,10 +398,12 @@ func TestSavedFormatV1Loads(t *testing.T) {
 	}
 	if *update {
 		u := Tokens{Input: 100, Output: 20}
-		v := RequestView{ID: "41", Arrived: ended.Add(-time.Second), API: "openai_chat_completions", Client: "agent",
+		v := RequestView{
+			ID: "41", Arrived: ended.Add(-time.Second), API: "openai_chat_completions", Client: "agent",
 			ClientAddress: "192.0.2.10", Model: "chat", Alias: "chat", Backend: "ollama", BackendModel: "gemma4:e2b", Stream: true,
 			Phase: "done", Attempts: 1, Status: 200, Outcome: "ok", Chunks: 3, Duration: 1, Usage: &u,
-			Cost: &Cost{Amount: 0.25, Currency: "USD", Source: "local"}, TraceID: "0af7651916cd43dd8448eb211c80319c", Ended: &ended}
+			Cost: &Cost{Amount: 0.25, Currency: "USD", Source: "local"}, TraceID: "0af7651916cd43dd8448eb211c80319c", Ended: &ended,
+		}
 		tot := newTotals()
 		tot.Requests, tot.Outcomes["ok"], tot.Tokens = 1, 1, u
 		b, _ := json.MarshalIndent(saved{
@@ -443,5 +445,47 @@ func TestSavedFormatV1Loads(t *testing.T) {
 	}
 	if obs.get("slots/restored") != 1 {
 		t.Errorf("the format 1 slot: %v", obs.restored)
+	}
+}
+
+func TestSetClientsFollowsEdits(t *testing.T) {
+	f := newHub(t)
+	_, sub := f.hub.Subscribe()
+	f.hub.SetClients([]ClientView{{Name: "agent", Source: "file", Enabled: true}, {Name: "ci", Source: "store", Enabled: true}})
+	f.hub.Frame(false)
+	ev := decode[ClientsEvent](t, next(t, sub)["clients"])
+	if len(ev.Clients) != 2 || ev.Clients[1].Source != "store" {
+		t.Errorf("clients event %+v", ev)
+	}
+	if f.hub.clients["ci"] == nil || f.hub.clients["restricted"] != nil {
+		t.Errorf("groups follow the clients: %v", f.hub.clients)
+	}
+}
+
+func TestResetSendsEveryPageAFreshSnapshot(t *testing.T) {
+	ctx := context.Background()
+	l := memLive(t)
+	clk := clock.NewManual(t0)
+	h, _ := keptHub(t, clk, l, nil)
+	traffic(h, clk, "agent")
+	if err := h.Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, sub := h.Subscribe()
+	clk.Advance(time.Minute)
+	if err := h.Reset(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.Frame(false)
+	ev := events(t, <-sub.Frames())
+	snap := decode[Snapshot](t, ev["snapshot"])
+	if len(snap.Recent) != 0 || !snap.Server.Since.Equal(clk.Now()) || snap.Server.Restored != nil {
+		t.Errorf("after a reset: recent %d, since %v", len(snap.Recent), snap.Server.Since)
+	}
+	if h.Totals().Requests != 0 {
+		t.Errorf("totals after a reset: %+v", h.Totals())
+	}
+	if st, _ := l.Load(ctx, "default", store.LiveQuery{Requests: 10}); st.Found {
+		t.Error("the kept view outlived the reset")
 	}
 }

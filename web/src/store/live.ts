@@ -11,6 +11,7 @@ import type {
   RequestView,
   RequestsEvent,
   ServerEvent,
+  ClientsEvent,
   ServerView,
   Slot,
   Snapshot,
@@ -152,6 +153,12 @@ export const applyAliases = (s: LiveState, ev: AliasesEvent, now: number): LiveS
   ...s,
   ...seen(ev, now),
   aliases: replaceByName(s.aliases, ev.aliases),
+})
+
+export const applyClients = (s: LiveState, ev: ClientsEvent, now: number): LiveState => ({
+  ...s,
+  ...seen(ev, now),
+  clients: ev.clients,
 })
 
 export const applyServer = (s: LiveState, ev: ServerEvent, now: number): LiveState => ({

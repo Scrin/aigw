@@ -32,8 +32,9 @@ type Bounds struct {
 	LogLevels, Components        []string
 	// UI is set when the web UI is on, so its series exist.
 	UI bool
-	// Store is set when aigw has a store, so its series exist.
-	Store bool
+	// Store is set when aigw has a store, so its series exist; StoreClients when clients can be made in the web UI.
+	Store        bool
+	StoreClients bool
 }
 
 // AliasBound is an alias and its target's backend.
@@ -62,42 +63,15 @@ func (m *Metrics) Init(b Bounds) {
 			m.cors.WithLabelValues(k, r)
 		}
 	}
-	for _, r := range []string{"expired", "capacity"} {
+	for _, r := range observe.AuthCacheEvictionReasons {
 		m.authCacheEvict.WithLabelValues(r)
 	}
+	m.clientsMu.Lock()
+	m.bounds, m.known = b, map[string][]string{}
 	for client, backends := range b.Clients {
-		for _, api := range b.APIs {
-			for _, reason := range observe.RejectionReasons {
-				m.rejections.WithLabelValues(m.client(client), api, "", reason)
-			}
-		}
-		for _, backend := range backends {
-			m.inflight.WithLabelValues(m.client(client), backend, "")
-			for _, api := range b.APIs {
-				for _, outcome := range observe.RequestOutcomes {
-					m.requests.WithLabelValues(m.client(client), backend, api, "", outcome)
-				}
-			}
-		}
-		// An alias's requests can only reach its target's backend, and only the reasons that follow resolution apply.
-		for _, a := range b.Aliases {
-			if !slices.Contains(backends, a.Backend) {
-				continue
-			}
-			alias := m.alias(a.Name)
-			for _, api := range b.ModelAPIs {
-				for _, reason := range aliasReasons {
-					m.rejections.WithLabelValues(m.client(client), api, alias, reason)
-				}
-			}
-			m.inflight.WithLabelValues(m.client(client), a.Backend, alias)
-			for _, api := range b.InferenceAPIs {
-				for _, outcome := range observe.RequestOutcomes {
-					m.requests.WithLabelValues(m.client(client), a.Backend, api, alias, outcome)
-				}
-			}
-		}
+		m.initClient(client, backends)
 	}
+	m.clientsMu.Unlock()
 	for _, a := range b.Aliases {
 		m.aliasAvailable.WithLabelValues(a.Name, a.Backend)
 	}
@@ -176,6 +150,19 @@ func (m *Metrics) Init(b Bounds) {
 			for _, r := range observe.UIRestoreResults {
 				m.uiRestored.WithLabelValues(k, r)
 			}
+		}
+		for _, a := range observe.UIActions {
+			for _, r := range observe.UIActionResults {
+				m.uiActions.WithLabelValues(a, r)
+			}
+		}
+	}
+	for _, src := range observe.ClientSources {
+		m.clientsGauge.WithLabelValues(src)
+	}
+	if b.StoreClients {
+		for _, r := range observe.HeldBackReasons {
+			m.heldBack.WithLabelValues(r)
 		}
 	}
 	if b.Store {
@@ -492,3 +479,91 @@ func (m *Metrics) StorePinged(_ time.Time, size int64) {
 }
 
 func (m *Metrics) StoreRefused(surface string) { m.storeRefused.WithLabelValues(surface).Inc() }
+
+// initClient creates a client's series at zero: its refusals, and its requests and requests in flight on the backends
+// it may use and through the aliases it can reach. Under m.clientsMu.
+func (m *Metrics) initClient(client string, backends []string) {
+	b := m.bounds
+	m.known[client] = backends
+	for _, api := range b.APIs {
+		for _, reason := range observe.RejectionReasons {
+			m.rejections.WithLabelValues(m.client(client), api, "", reason)
+		}
+	}
+	for _, backend := range backends {
+		m.inflight.WithLabelValues(m.client(client), backend, "")
+		for _, api := range b.APIs {
+			for _, outcome := range observe.RequestOutcomes {
+				m.requests.WithLabelValues(m.client(client), backend, api, "", outcome)
+			}
+		}
+	}
+	// An alias's requests can only reach its target's backend, and only the reasons that follow resolution apply.
+	for _, a := range b.Aliases {
+		if !slices.Contains(backends, a.Backend) {
+			continue
+		}
+		alias := m.alias(a.Name)
+		for _, api := range b.ModelAPIs {
+			for _, reason := range aliasReasons {
+				m.rejections.WithLabelValues(m.client(client), api, alias, reason)
+			}
+		}
+		m.inflight.WithLabelValues(m.client(client), a.Backend, alias)
+		for _, api := range b.InferenceAPIs {
+			for _, outcome := range observe.RequestOutcomes {
+				m.requests.WithLabelValues(m.client(client), a.Backend, api, alias, outcome)
+			}
+		}
+	}
+}
+
+// ClientsChanged follows the clients in force as admins change them: a new client gets its series at zero, as a
+// configured one does at startup, and a deleted client's series go, so /metrics doesn't grow as clients come and go.
+// With metrics.labels.client off, every client shares the empty label, and nothing is deleted.
+func (m *Metrics) ClientsChanged(set *config.ClientSet) {
+	m.clientsMu.Lock()
+	defer m.clientsMu.Unlock()
+	if m.known == nil {
+		return
+	}
+	now := map[string]bool{}
+	for _, c := range set.Clients {
+		now[c.Name] = true
+		backends, _ := set.Settings(c.Name)
+		allowed := backends.Backends
+		if allowed == nil {
+			allowed = m.bounds.Backends
+		}
+		if _, ok := m.known[c.Name]; !ok {
+			m.initClient(c.Name, allowed)
+		}
+	}
+	for name := range m.known {
+		if now[name] {
+			continue
+		}
+		delete(m.known, name)
+		if !m.labels.Client {
+			continue
+		}
+		labels := prometheus.Labels{"aigw_client": name}
+		for _, v := range []interface{ DeletePartialMatch(prometheus.Labels) int }{
+			m.requests, m.rejections, m.inflight, m.inferenceDuration, m.ttfc, m.tpoc, m.usageIn, m.usageOut,
+			m.usageCacheRead, m.usageCacheWrite, m.usageReasoning, m.opInTokens, m.opOutTokens, m.embeddingsDuration,
+			m.embeddingsInTok, m.costTotal, m.opCost,
+		} {
+			v.DeletePartialMatch(labels)
+		}
+	}
+}
+
+func (m *Metrics) UIAction(action, result string) { m.uiActions.WithLabelValues(action, result).Inc() }
+
+func (m *Metrics) ClientsInForce(source string, n int) {
+	m.clientsGauge.WithLabelValues(source).Set(float64(n))
+}
+
+func (m *Metrics) ClientsHeldBack(reason string, n int) {
+	m.heldBack.WithLabelValues(reason).Set(float64(n))
+}

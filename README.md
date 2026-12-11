@@ -24,9 +24,11 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
   client's W3C trace context is continued and passed to the backend, and every response carries its trace ID.
   Prompts and responses can be captured, by the operator's decision only.
 - **A live web UI.** Requests in flight and just finished, tokens, rates, latency, costs, backends and clients, as
-  they happen, over one stream per page; read-only, with its own users, off by default ([web UI](docs/web-ui.md)).
+  they happen, over one stream per page; with its own users (read-only viewers, and admins who can manage clients
+  with a store), off by default ([web UI](docs/web-ui.md)).
 - **Stateless unless you want state.** No database by default. An optional store (SQLite) keeps the web UI's view
-  and logins across restarts; with one, aigw runs only while it works ([store](docs/store.md)).
+  and logins across restarts, and lets admins add, change and revoke clients in the web UI without a restart, with an
+  audit of every change; with a store, aigw runs only while it works ([store](docs/store.md)).
 - **Configurable, with sane defaults.** A ten-line config works and is secure; nearly every limit, timeout, retry and
   switch can be changed, per backend or per client where it makes sense.
 - **Room to grow.** The core doesn't depend on any one API: Anthropic-compatible clients and backends, with

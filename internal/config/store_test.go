@@ -26,6 +26,50 @@ func TestStoreDefaults(t *testing.T) {
 	if st.Sessions.Enabled {
 		t.Error("sessions are kept by default")
 	}
+	c := st.Clients
+	if c.Enabled || c.MaxClients != 1000 || c.MaxTokens != 10 || c.MaxDescription != 500 || c.AuditMaxAge.D() != 365*24*time.Hour {
+		t.Errorf("store.clients defaults: %+v", c)
+	}
+}
+
+func TestNoFileClientsWithStoreClients(t *testing.T) {
+	base := `
+metrics: { auth: none }
+backends: [{ name: b, apis: { openai: { base_url: "http://b.example.com/v1" } } }]
+`
+	if _, err := Parse([]byte(base)); err == nil || !strings.Contains(err.Error(), "at least one client is needed") {
+		t.Errorf("no clients without store.clients: %v", err)
+	}
+	if _, err := Parse([]byte(base + "store: { driver: sqlite, sqlite: { path: /tmp/a.db }, clients: { enabled: true } }\n")); err != nil {
+		t.Errorf("no file clients with store.clients: %v", err)
+	}
+}
+
+func TestCheckStoreClient(t *testing.T) {
+	cfg := mustParse(t, minimal)
+	big := ByteSize(64 << 20)
+	for _, tc := range []struct {
+		c    Client
+		want string
+	}{
+		{Client{Name: "ok", BearerTokenHashes: []string{"sha256:" + strings.Repeat("ab", 32)}}, ""},
+		{Client{Name: "bad name", BearerTokenHashes: []string{"sha256:" + strings.Repeat("ab", 32)}}, "name:"},
+		{Client{Name: "none"}, "credentials: a client needs a token"},
+		{Client{Name: "b", BearerTokenHashes: []string{"sha256:x"}}, "bearer_token_hashes[0]: isn't sha256"},
+		{Client{Name: "b", Basic: &Basic{Username: "u:1", PasswordHash: "x"}}, "basic.username: must be set and can't contain ':'"},
+		{Client{Name: "b", BearerTokenHashes: []string{"sha256:" + strings.Repeat("ab", 32)}, Backends: []string{"nowhere"}}, `backends[0]: no backend is named "nowhere"`},
+		{Client{Name: "b", BearerTokenHashes: []string{"sha256:" + strings.Repeat("ab", 32)}, Backends: []string{}}, "backends: an empty list would allow nothing"},
+		{Client{Name: "b", BearerTokenHashes: []string{"sha256:" + strings.Repeat("ab", 32)}, MaxRequestBody: &big}, "max_request_body: is more than server.max_request_body"},
+		{Client{Name: "b", BearerTokenHashes: []string{"sha256:" + strings.Repeat("ab", 32)}, CaptureContent: "SPAN_ONLY"}, "capture_content: can only be set in the config file"},
+	} {
+		err := cfg.CheckStoreClient(&tc.c)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%+v: %v", tc.c, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%+v: %v, want %q", tc.c, err, tc.want)
+		}
+	}
 }
 
 func TestStoreSQLite(t *testing.T) {
@@ -54,6 +98,9 @@ func TestStoreValidation(t *testing.T) {
 		{"store: { live: { flush_interval: 0s } }", "store.live.flush_interval: must be more than 0"},
 		{"store: { live: { max_age: 0s } }", "store.live.max_age: must be more than 0"},
 		{"store: { sessions: { enabled: true } }", "store.sessions.enabled: needs a store: set store.driver"},
+		{"store: { clients: { enabled: true } }", "store.clients.enabled: needs a store: set store.driver"},
+		{"store: { clients: { max_tokens: 0 } }", "store.clients: max_clients, max_tokens and max_description must be more than 0"},
+		{"store: { clients: { audit_max_age: 0s } }", "store.clients.audit_max_age: must be more than 0"},
 		{"store: { driver: sqlite, sqlite: { path: /tmp/a.db }, sessions: { enabled: true } }", "store.sessions.enabled: keeps the web UI's sessions: set ui.enabled"},
 		{"store: { driver: sqlite, sqlite: { path: /tmp/a.db }, sessions: { enabled: true } }\nui: { enabled: true, auth: none }", "with ui.auth: none there are none"},
 	} {

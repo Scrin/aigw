@@ -1,6 +1,7 @@
 import type {
   AliasesEvent,
   BackendsEvent,
+  ClientsEvent,
   RequestsEvent,
   ServerEvent,
   Setting,
@@ -10,6 +11,7 @@ import type {
 // Real events, written by the Go tests (go test ./internal/live -update, ./internal/webapi -update).
 import aliases from '../../../internal/live/testdata/aliases.json'
 import backends from '../../../internal/live/testdata/backends.json'
+import clients from '../../../internal/live/testdata/clients.json'
 import requests from '../../../internal/live/testdata/requests.json'
 import server from '../../../internal/live/testdata/server.json'
 import snapshot from '../../../internal/live/testdata/snapshot.json'
@@ -23,5 +25,6 @@ export const fixtures = {
   backends: backends as unknown as BackendsEvent,
   aliases: aliases as unknown as AliasesEvent,
   server: server as unknown as ServerEvent,
+  clients: clients as unknown as ClientsEvent,
   settings: settings as Setting[],
 }

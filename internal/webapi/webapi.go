@@ -24,6 +24,7 @@ import (
 
 	"github.com/Scrin/aigw/internal/api"
 	"github.com/Scrin/aigw/internal/auth"
+	"github.com/Scrin/aigw/internal/clients"
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/live"
@@ -45,7 +46,7 @@ type Options struct {
 	// Auth checks UI users' credentials (auth.ForUI).
 	Auth     *auth.Authenticator
 	Sessions *Sessions
-	Observer observe.UI
+	Observer Observer
 	Clock    clock.Clock
 	// Files serves the UI's static files (webui.NewHandler).
 	Files http.Handler
@@ -53,14 +54,24 @@ type Options struct {
 	Hub *live.Hub
 	// Settings are the effective settings, as check-config prints them, hashes masked.
 	Settings []config.Setting
+	// Clients is the client directory admins change; nil is the config file's clients alone.
+	Clients *clients.Directory
+	// StoreErr reports a configured store that's down: actions that need it are refused meanwhile. nil without a store.
+	StoreErr func() error
 	Log      *slog.Logger
+}
+
+// Observer is told about the UI's work, and the actions it refused while the store was down.
+type Observer interface {
+	observe.UI
+	StoreRefused(surface string)
 }
 
 // API is the web UI's HTTP API.
 type API struct {
 	o     Options
 	cfg   *config.Config
-	obs   observe.UI
+	obs   Observer
 	log   *slog.Logger
 	hosts *hostCheck
 	// open counts the streams open, against ui.stream.max_streams; closing is closed as aigw shuts down.
@@ -77,6 +88,9 @@ func New(o Options) *API {
 	if o.Clock == nil {
 		o.Clock = clock.Real{}
 	}
+	if o.Clients == nil {
+		o.Clients, _ = clients.New(context.Background(), clients.Options{Config: o.Config, Clock: o.Clock, Log: o.Log})
+	}
 	return &API{o: o, cfg: o.Config, obs: o.Observer, log: logging.Or(o.Log), hosts: newHostCheck(o.Config), closing: make(chan struct{})}
 }
 
@@ -90,6 +104,18 @@ func (a *API) Routes() []server.UIRoute {
 		{Method: http.MethodGet, Path: "/api/session", Handler: a.guard(a.authenticated(a.session))},
 		{Method: http.MethodGet, Path: "/api/stream", Handler: a.guard(a.authenticated(a.stream))},
 		{Method: http.MethodGet, Path: "/api/settings", Handler: a.guard(a.authenticated(a.settings))},
+		{Method: http.MethodGet, Path: "/api/clients", Handler: a.guard(a.action(permClientsRead, "", false, a.listClients))},
+		{Method: http.MethodPost, Path: "/api/clients", Handler: a.guard(a.write(a.action(permClientsWrite, "client_create", true, a.createClient)))},
+		{Method: http.MethodPatch, Path: "/api/clients/{name}", Handler: a.guard(a.write(a.action(permClientsWrite, "client_update", true, a.updateClient)))},
+		{Method: http.MethodDelete, Path: "/api/clients/{name}", Handler: a.guard(a.write(a.action(permClientsWrite, "client_delete", true, a.deleteClient)))},
+		{Method: http.MethodPost, Path: "/api/clients/{name}/tokens", Handler: a.guard(a.write(a.action(permClientsWrite, "token_add", true, a.addToken)))},
+		{Method: http.MethodDelete, Path: "/api/clients/{name}/tokens/{id}", Handler: a.guard(a.write(a.action(permClientsWrite, "token_revoke", true, a.revokeToken)))},
+		{Method: http.MethodPut, Path: "/api/clients/{name}/basic", Handler: a.guard(a.write(a.action(permClientsWrite, "basic_set", true, a.setBasic)))},
+		{Method: http.MethodDelete, Path: "/api/clients/{name}/basic", Handler: a.guard(a.write(a.action(permClientsWrite, "basic_remove", true, a.removeBasic)))},
+		{Method: http.MethodGet, Path: "/api/clients/{name}/export", Handler: a.guard(a.action(permClientsWrite, "", false, a.exportClient))},
+		{Method: http.MethodPost, Path: "/api/credentials/generate", Handler: a.guard(a.write(a.action(permClientsWrite, "credential_generate", false, a.generate)))},
+		{Method: http.MethodGet, Path: "/api/audit", Handler: a.guard(a.action(permAuditRead, "", true, a.audit))},
+		{Method: http.MethodPost, Path: "/api/live/reset", Handler: a.guard(a.write(a.action(permLiveReset, "live_reset", true, a.resetLive)))},
 		{Path: "/api/", Handler: a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("the web UI's API has no %s %s", server.Method(r.Method), r.URL.Path), http.StatusNotFound)
 		}))},

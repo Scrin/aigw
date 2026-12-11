@@ -137,6 +137,14 @@ type Metrics struct {
 	storeMu        sync.Mutex
 	storeDownSince time.Time
 
+	// Clients, with store.clients: by source, held back, the admin actions, and the series kept per client.
+	clientsGauge *prometheus.GaugeVec
+	heldBack     *prometheus.GaugeVec
+	uiActions    *prometheus.CounterVec
+	clientsMu    sync.Mutex
+	bounds       Bounds
+	known        map[string][]string
+
 	// Config, build and lifecycle.
 	buildInfo      *prometheus.GaugeVec
 	configInfo     *prometheus.GaugeVec
@@ -192,7 +200,7 @@ func New(cfg *config.Config) *Metrics {
 	m.authAttempts = m.counter("aigw_auth_attempts_total", "Every credential check, by realm (api, metrics, ui), scheme and result.", "realm", "scheme", "result")
 	m.authCacheLookups = m.counter("aigw_auth_cache_lookups_total", "Lookups in the Basic-auth verification cache, by result (hit, miss).", "result")
 	m.authCacheEntries = m.gauge1("aigw_auth_cache_entries", "Entries in the Basic-auth verification cache.")
-	m.authCacheEvict = m.counter("aigw_auth_cache_evictions_total", "Entries dropped from the Basic-auth verification cache, by reason (expired, capacity).", "reason")
+	m.authCacheEvict = m.counter("aigw_auth_cache_evictions_total", "Entries dropped from the Basic-auth verification cache, by reason (expired, capacity, changed).", "reason")
 	m.pwDuration = m.histogram("aigw_password_check_duration_seconds", "argon2id password checks, by result.", pwBuckets, "result")
 	m.pwWaiting = m.gauge1("aigw_password_checks_waiting", "Password checks queued behind the concurrency bound.")
 	m.pwWait = m.histogram1("aigw_password_check_wait_seconds", "Time password checks spent queued behind the concurrency bound.", pwBuckets)
@@ -254,6 +262,10 @@ func New(cfg *config.Config) *Metrics {
 	m.uiDropped = m.counter1("aigw_ui_persist_dropped_total", "Finished requests dropped unsaved because saves of the kept live view kept failing.")
 	m.uiLastSave = m.gauge1("aigw_ui_persist_last_save_timestamp_seconds", "When the last save of the kept live view succeeded, as a Unix time.")
 	m.uiRestored = m.counter("aigw_ui_restored_total", "What startup brought back of the kept live view and sessions, by kind (requests, groups, slots, sessions) and result (restored, dropped).", "kind", "result")
+
+	m.clientsGauge = m.gauge("aigw_clients", "Clients in force, by source (file: the config file; store: made in the web UI).", "source")
+	m.heldBack = m.gauge("aigw_clients_held_back", "Clients in the store not loaded, by reason (file_defines: the config file defines a client of that name; invalid: no longer valid against the file).", "reason")
+	m.uiActions = m.counter("aigw_ui_actions_total", "Admin actions in the web UI, by action and result.", "action", "result")
 
 	m.storeInfo = m.gauge("aigw_store_info", "The store aigw keeps state in, by driver; always 1. No series without a store.", "driver")
 	m.storeSchema = m.gauge1("aigw_store_schema_version", "The store's schema version.")

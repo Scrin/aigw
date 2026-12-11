@@ -369,6 +369,38 @@ func (h *Hub) Save(ctx context.Context) error {
 	return nil
 }
 
+// Reset forgets the totals, the history and the finished requests, here and, with a kept view, in the store: an
+// admin's "reset totals and history". Requests in flight carry on. Every page gets a fresh snapshot. If the store
+// can't forget, nothing is reset.
+func (h *Hub) Reset(ctx context.Context) error {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	if h.o.Store != nil {
+		if err := h.o.Store.Reset(ctx, h.instance()); err != nil {
+			return err
+		}
+	}
+	h.mu.Lock()
+	now := h.clk.Now()
+	for _, g := range append([]*group{h.global}, append(append(append(mapValues(h.backends), mapValues(h.clients)...), mapValues(h.models)...), mapValues(h.aliases)...)...) {
+		g.t = newTotals()
+		g.ring = h.newGroup(g.fine).ring
+		g.dirty = false
+	}
+	h.models = map[string]*group{}
+	h.recent, h.recentAt, h.pending = nil, 0, nil
+	h.since, h.restored = now, nil
+	h.persist.allGroups, h.persist.scrub = true, false
+	h.persist.savedFine, h.persist.savedCoarse = now.Truncate(h.res), now.Truncate(coarseStep)
+	h.resnap = true
+	h.obs.UIRecentRequests(0)
+	h.obs.UIPersistPending(0)
+	h.mu.Unlock()
+	h.log.Log(ctx, logging.LevelNotice, "live view reset", "kept", h.o.Store != nil)
+	h.poke()
+	return nil
+}
+
 // FinalSave is the last save, at shutdown, once the server has stopped and every request has ended. A store that's
 // down loses what's waiting, and the log says how much.
 func (h *Hub) FinalSave(ctx context.Context) {

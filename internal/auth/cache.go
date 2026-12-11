@@ -77,3 +77,20 @@ func (c *cache) remove(el *list.Element, reason string) {
 	c.obs.AuthCacheEviction(reason)
 	c.obs.AuthCacheEntries(c.order.Len())
 }
+
+// dropClients removes the entries of clients whose credentials changed, counted as changed.
+func (c *cache) dropClients(clients []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	drop := map[string]bool{}
+	for _, n := range clients {
+		drop[n] = true
+	}
+	for el := c.order.Front(); el != nil; {
+		next := el.Next()
+		if drop[el.Value.(*cacheEntry).client] {
+			c.remove(el, "changed")
+		}
+		el = next
+	}
+}

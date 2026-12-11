@@ -111,6 +111,11 @@ type Hub struct {
 	dirtyBE    map[string]bool
 	dirtyAlias map[string]bool
 	dirtySrv   bool
+	// clientList is every client once SetClients has given them; dirtyClients sends it.
+	clientList   []ClientView
+	dirtyClients bool
+	// resnap sends every stream a fresh snapshot in the next frame: after a reset, nothing short of one will do.
+	resnap bool
 }
 
 var (
@@ -594,6 +599,15 @@ func (f *Frame) add(name string, v any) {
 func (h *Hub) Subscribe() (Frame, *Sub) {
 	h.bmu.Lock()
 	defer h.bmu.Unlock()
+	f := h.snapshot(false)
+	s := &Sub{c: make(chan Frame, h.cfg.UI.Stream.Buffer), gone: make(chan struct{})}
+	h.subs[s] = struct{}{}
+	return f, s
+}
+
+// snapshot is a frame of everything, as of h.seq: for a new stream, or with all set, for every stream after a reset,
+// which also clears what's waiting to be sent. Under h.bmu.
+func (h *Hub) snapshot(all bool) Frame {
 	h.mu.Lock()
 	now := h.clk.Now()
 	snap := Snapshot{
@@ -609,18 +623,24 @@ func (h *Hub) Subscribe() (Frame, *Sub) {
 	}
 	slices.SortFunc(snap.Active, byArrival)
 	// The groups are those the other streams have, so the next stats event's changes apply to this one too. With no
-	// other streams, they're worked out now.
-	if len(h.subs) == 0 || !h.cacheOK {
+	// other streams, or for every stream, they're worked out now.
+	if all || len(h.subs) == 0 || !h.cacheOK {
 		h.cache = h.groupsNow(now)
 		h.cacheOK = true
+	}
+	if all {
+		for r := range h.active {
+			r.changed = false
+			r.progress.Store(false)
+		}
+		h.ended, h.dirtyBE, h.dirtyAlias = nil, map[string]bool{}, map[string]bool{}
+		h.dirtySrv, h.dirtyClients = false, false
 	}
 	h.mu.Unlock()
 	snap.Groups = h.cache.groups(nil)
 	var f Frame
 	f.add("snapshot", snap)
-	s := &Sub{c: make(chan Frame, h.cfg.UI.Stream.Buffer), gone: make(chan struct{})}
-	h.subs[s] = struct{}{}
-	return f, s
+	return f
 }
 
 // Unsubscribe ends a stream's subscription.
@@ -675,6 +695,24 @@ func (h *Hub) Frame(stats bool) {
 	h.bmu.Lock()
 	defer h.bmu.Unlock()
 	h.mu.Lock()
+	resnap := h.resnap
+	h.resnap = false
+	h.mu.Unlock()
+	if resnap && len(h.subs) > 0 {
+		if stats {
+			h.mu.Lock()
+			cur := h.clk.Now().Truncate(h.res)
+			h.sample(cur.Add(-h.res))
+			h.lastSlot = cur.Add(-h.res)
+			h.mu.Unlock()
+		}
+		h.seq++
+		f := h.snapshot(true)
+		h.send(f)
+		h.obs.UIFrame(time.Since(start))
+		return
+	}
+	h.mu.Lock()
 	now := h.clk.Now()
 	req := RequestsEvent{Now: now, Upsert: []RequestView{}, Progress: []Progress{}, Ended: []RequestView{}}
 	for r := range h.active {
@@ -698,6 +736,10 @@ func (h *Hub) Frame(stats bool) {
 	var be []BackendView
 	var al []AliasView
 	var srv *ServerEvent
+	var cl []ClientView
+	if h.dirtyClients {
+		cl, h.dirtyClients = h.clientViews(), false
+	}
 	if len(h.dirtyBE) > 0 {
 		be = h.backendViews(h.dirtyBE)
 		h.dirtyBE = map[string]bool{}
@@ -743,6 +785,9 @@ func (h *Hub) Frame(stats bool) {
 		srv.Seq = h.seq
 		f.add("server", srv)
 	}
+	if cl != nil {
+		f.add("clients", ClientsEvent{Seq: h.seq, Now: now, Clients: cl})
+	}
 	if st != nil {
 		st.Seq = h.seq
 		st.Groups = groups.groups(&h.cache)
@@ -753,6 +798,12 @@ func (h *Hub) Frame(stats bool) {
 		h.seq--
 		return
 	}
+	h.send(f)
+	h.obs.UIFrame(time.Since(start))
+}
+
+// send hands a frame to every stream; one whose queue is full is dropped. Under h.bmu.
+func (h *Hub) send(f Frame) {
 	for s := range h.subs {
 		select {
 		case s.c <- f:
@@ -761,7 +812,6 @@ func (h *Hub) Frame(stats bool) {
 			close(s.gone)
 		}
 	}
-	h.obs.UIFrame(time.Since(start))
 }
 
 // sample records the levels at the end of the slot that starts at t: the requests and streams in flight. Under h.mu.
@@ -1064,16 +1114,47 @@ func (h *Hub) serverView() ServerView {
 	}
 }
 
+// clientViews are the clients as the UI shows them: the config file's, until SetClients gives every client. Under h.mu.
 func (h *Hub) clientViews() []ClientView {
+	if h.clientList != nil {
+		return slices.Clone(h.clientList)
+	}
 	out := []ClientView{}
 	for _, c := range h.cfg.Clients {
-		capture := c.CaptureContent
-		if capture == "" {
-			capture = "inherit"
-		}
-		out = append(out, ClientView{Name: c.Name, Backends: c.Backends, CaptureContent: capture})
+		out = append(out, FileClientView(c))
 	}
 	return out
+}
+
+// FileClientView is a config file's client as the UI shows it.
+func FileClientView(c config.Client) ClientView {
+	capture := c.CaptureContent
+	if capture == "" {
+		capture = "inherit"
+	}
+	return ClientView{Name: c.Name, Backends: c.Backends, CaptureContent: capture, Source: config.SourceFile, Enabled: true}
+}
+
+// SetClients follows the clients as admins change them: every page gets the new list, and the totals of a client
+// that's gone are dropped.
+func (h *Hub) SetClients(views []ClientView) {
+	h.mu.Lock()
+	known := map[string]bool{}
+	for _, v := range views {
+		known[v.Name] = true
+		if h.clients[v.Name] == nil {
+			h.clients[v.Name] = h.newGroup(false)
+		}
+	}
+	for name := range h.clients {
+		if !known[name] {
+			delete(h.clients, name)
+		}
+	}
+	h.clientList = slices.Clone(views)
+	h.dirtyClients = true
+	h.mu.Unlock()
+	h.poke()
 }
 
 // backendViews are the backends in only, or every backend, in the config's order. Under h.mu.

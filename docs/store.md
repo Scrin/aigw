@@ -4,8 +4,8 @@ aigw can keep state across restarts in a store. It's optional: without `store.dr
 stateless as it always was, and every feature works as before. SQLite is the first store; others can follow behind
 the same interfaces ([architecture](architecture.md#the-store)).
 
-What it keeps is switched on one feature at a time: the web UI's live view across restarts (`store.live`), and its
-logins across a clean restart (`store.sessions`).
+What it keeps is switched on one feature at a time: the web UI's live view across restarts (`store.live`), its
+logins across a clean restart (`store.sessions`), and clients that admins make in the web UI (`store.clients`).
 
 ## What configuring a store means
 
@@ -85,6 +85,58 @@ and when it was created and last used.
 - **What it costs:** a restart stops being a way to end every session. To end them all, restart once with
   `store.sessions.enabled` off (which deletes the kept sessions at startup), or change the user's credentials.
 
+## Clients
+
+With `store.clients.enabled`, a web UI user with `role: admin` makes, changes, disables and deletes API clients on the
+Clients page (or through the UI's API, with the user's token). Each change is in force from the next request, without
+a restart: it's validated, written to the store with its audit entry, and only then put in force. The store is the
+record; aigw serves from the set in memory, so API requests never wait for the store.
+
+- **Two sources.** The config file's clients are in force as always, read-only in the UI ("config file"). Clients
+  made in the UI ("web UI") are kept in the store. Names, token hashes and Basic usernames are unique across both. A
+  client's name can't be changed: it labels metrics, logs and the kept history.
+- **Held back, never repaired.** At startup, a store client that no longer fits the file isn't loaded, and its
+  credentials are refused: the file now defines a client of the same name (the file's wins: `file_defines`), or it
+  names a backend the file no longer has, say (`invalid`). Admins see why, and can fix it or delete it. Nothing is
+  changed automatically: a backend list could end up empty, and an empty list must never mean "every backend".
+- **What a store client has:** a description; enabled or not (a disabled client's credentials are refused, counted
+  as the auth result `disabled`); the backends it may use (or every one); a body limit up to
+  `server.max_request_body`; usage in streams; whether it sees costs; up to `store.clients.max_tokens` tokens, each
+  with a label; and a Basic username and password. Content capture stays in the config file.
+- **Credentials.** The admin types the token or password they want, or presses Generate: aigw makes a token as
+  `aigw token` does, or a password of the same strength, and keeps nothing of it. Or the admin gives its hash
+  (`sha256:…` from `aigw token`, `$argon2id$…` from `aigw hash`), so the secret never passes through the browser.
+  There's no minimum strength for a typed one: choosing it is the admin's job, and since aigw doesn't throttle wrong
+  guesses on the API, a generated one is the safe choice. aigw stores only hashes, and never shows, logs, traces or
+  audits a credential. A password is hashed with argon2id under the same concurrency bound as password checks.
+- **At once.** A new token works from the next request. Revoking a token, removing or replacing a password, and
+  disabling or deleting a client apply from the next request too, a password checked a moment ago and cached
+  included. Requests already running finish.
+- **Edits that would overwrite each other** are refused: a change names the revision the admin read, and gets a
+  conflict if the client changed since.
+- **While the store is down,** admins' changes are refused up front (`aigw_store_refused_total{surface="ui_action"}`),
+  and when it's back, aigw reloads the clients before it serves again.
+
+### Moving a client
+
+- **From the file into the store:** make a store client with the file client's name and its credentials given as
+  hashes copied from the file. It's held back as `file_defines`, which is what lets it share the file client's
+  credentials (another client's are refused). Remove the client from the file and restart: the store's copy takes
+  over, with no gap.
+- **From the store into the file:** "Export as YAML" gives the client ready to paste under `clients:`, with its
+  credentials' hashes. Paste it and restart: the file's copy wins, and the store's is held back until you delete it.
+
+### The audit
+
+Every change, and every admin's change refused (invalid, or a conflict), is written to the store's audit with when, who, how they were recognised (session or header), from which address, the action, the client, the
+result and what changed; a credential's kind and whether it was given as a value or a hash, never the credential or
+its hash. A reset of the live view is audited too. It's kept for `store.clients.audit_max_age` (a year), and admins
+see it on the Clients page. Each change is also a NOTICE log line (`ui action`) and a count in
+`aigw_ui_actions_total`. A change refused because the user isn't an admin is only logged and counted (`forbidden`),
+so no viewer can grow the audit without bound.
+
+The admin role can create API credentials: give it on purpose, to few people, with generated passwords.
+
 ## SQLite
 
 ```yaml
@@ -140,6 +192,8 @@ Anything written to the store since the upgrade is then lost.
 | With `store.live`: finished requests, as the web UI shows them: client name, client address and user agent (left out with `store.live.client_details: false`), model, backend, outcome, timings, tokens, cost, trace ID. No prompts or outputs | Client addresses and user agents, in many jurisdictions | At most `store.live.max_age` (7 days), and only the last `ui.recent_requests`, whatever the instance |
 | With `store.live`: totals and history slots by gateway, backend, client, model and alias | None beyond client names | Totals until reset; slots for `ui.history.window` |
 | With `store.sessions`: sessions as hashes, with their UI user's name | UI user names | Only while aigw is stopped |
+| With `store.clients`: clients made in the web UI, their tokens' SHA-256 and passwords' argon2id hashes, who made and changed them | UI user names | Until deleted |
+| The audit of changes to clients, and of resets of the live view: who, when, from which address, what | UI user names and client addresses | `store.clients.audit_max_age` (a year) |
 
 No secrets: never a token, password or session ID. Encryption at rest is the volume's job: the file isn't encrypted,
 so give the volume, and its backups, the protection the data in it needs.

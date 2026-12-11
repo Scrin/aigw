@@ -1,8 +1,17 @@
 import { api } from './client'
-import type { AliasesEvent, BackendsEvent, RequestsEvent, ServerEvent, Snapshot, StatsEvent } from './types'
+import type {
+  AliasesEvent,
+  BackendsEvent,
+  ClientsEvent,
+  RequestsEvent,
+  ServerEvent,
+  Snapshot,
+  StatsEvent,
+} from './types'
 import {
   applyAliases,
   applyBackends,
+  applyClients,
   applyRequests,
   applyServer,
   applySnapshot,
@@ -64,6 +73,7 @@ export function connectLive(store: LiveStore, onSessionEnded: () => void): () =>
     on<BackendsEvent>('backends', applyBackends)
     on<AliasesEvent>('aliases', applyAliases)
     on<ServerEvent>('server', applyServer)
+    on<ClientsEvent>('clients', applyClients)
     es.addEventListener('ping', (e) => {
       const { now } = JSON.parse((e as MessageEvent<string>).data) as { now: string }
       store.update((s) => ({ ...s, lastEvent: Date.now(), skew: Date.parse(now) - Date.now() }))

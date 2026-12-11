@@ -21,6 +21,7 @@ import (
 	"github.com/Scrin/aigw/internal/api/openai"
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/backend"
+	"github.com/Scrin/aigw/internal/clients"
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/gateway"
@@ -200,6 +201,45 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	if err != nil {
 		return err
 	}
+	// The clients in force: the config file's and, with store.clients, those made in the web UI. Every change is
+	// published to auth, the metrics and the live view; the gateway reads the set itself.
+	var storeClients store.Clients
+	if st != nil {
+		storeClients = st.Clients()
+	}
+	dir, err := clients.New(ctx, clients.Options{
+		Config: cfg, Store: storeClients, Editable: cfg.Store.Clients.Enabled, Clock: clk, Log: root.Component(logging.Config),
+		Observer: obs, HashPassword: apiAuth.HashPassword,
+		OnChange: func(set *config.ClientSet, entries []clients.Entry, changed []string) {
+			ids := make([]auth.Identity, 0, len(set.Clients))
+			for _, c := range set.Clients {
+				ids = append(ids, auth.Identity{Name: c.Name, TokenHashes: c.BearerTokenHashes, Basic: c.Basic, Disabled: set.Disabled[c.Name]})
+			}
+			if err := apiAuth.SetIdentities(ids); err != nil {
+				log.Error("putting the clients in force failed", "err", err)
+				return
+			}
+			apiAuth.DropCached(changed...)
+			m.ClientsChanged(set)
+			if hub != nil {
+				hub.SetClients(clientViews(entries))
+			}
+		},
+	})
+	if err != nil {
+		if st != nil {
+			if herr := startupRead(ctx, st, storeLog, "loading the clients", err); herr != nil {
+				return herr
+			}
+		}
+		storeLog.Log(ctx, logging.LevelCritical, "the store's clients can't be read", "err", err)
+		return fmt.Errorf("store: reading the clients made in the web UI: %w", err)
+	}
+	if st != nil {
+		// When the store comes back, aigw reloads its clients before it serves again: never from a set older than the
+		// store's.
+		st.Health().BeforeUp(dir.Reload)
+	}
 	metricsAuth, err := auth.ForMetrics(cfg, obs, clk)
 	if err != nil {
 		return err
@@ -220,7 +260,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	obs.Ready(ready())
 	gw := gateway.New(gateway.Options{
 		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: obs, Calls: calls,
-		StoreErr: storeErr, Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
+		StoreErr: storeErr, Clients: dir.Set, Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
 	})
 	aliases := router.NewAliasWatch(&router.Router{States: registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases,
 		obs, root.Component(logging.Discovery))
@@ -252,7 +292,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		if err != nil {
 			return err
 		}
-		web, err := webUI(cfg, settings, h.uiFiles, hub, obs, clk, root.Component(logging.UI))
+		web, err := webUI(cfg, settings, h.uiFiles, hub, obs, clk, root.Component(logging.UI), dir, storeErr)
 		if err != nil {
 			return err
 		}
@@ -310,6 +350,22 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	return nil
 }
 
+// clientViews are the clients as the live view shows them.
+func clientViews(entries []clients.Entry) []live.ClientView {
+	out := make([]live.ClientView, 0, len(entries))
+	for _, e := range entries {
+		if e.Kept == nil {
+			out = append(out, live.FileClientView(e.Client))
+			continue
+		}
+		out = append(out, live.ClientView{
+			Name: e.Name, Backends: e.Client.Backends, CaptureContent: "inherit", Source: config.SourceStore,
+			Enabled: e.Kept.Enabled, Description: e.Kept.Description, HeldBack: e.HeldBack,
+		})
+	}
+	return out
+}
+
 // startupRead handles a startup step that reads or writes the store: a store that's down stops aigw, as one that
 // can't be opened does; any other failure is logged, and aigw starts without what it couldn't read.
 func startupRead(ctx context.Context, st *store.Handle, log *slog.Logger, what string, err error) error {
@@ -325,7 +381,9 @@ func startupRead(ctx context.Context, st *store.Handle, log *slog.Logger, what s
 }
 
 // webUI builds the web UI's API over its files (the embedded build, or files a test gives) and the live view.
-func webUI(cfg *config.Config, settings []config.Setting, files fs.FS, hub *live.Hub, obs observe.All, clk clock.Clock, log *slog.Logger) (*webapi.API, error) {
+func webUI(cfg *config.Config, settings []config.Setting, files fs.FS, hub *live.Hub, obs observe.All, clk clock.Clock, log *slog.Logger,
+	dir *clients.Directory, storeErr func() error,
+) (*webapi.API, error) {
 	if files == nil {
 		files = webui.Files()
 	}
@@ -343,6 +401,7 @@ func webUI(cfg *config.Config, settings []config.Setting, files fs.FS, hub *live
 	s := cfg.UI.Auth.Session
 	sessions := webapi.NewSessions(clk, obs, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions)
 	return webapi.New(webapi.Options{
+		Clients: dir, StoreErr: storeErr,
 		Config: cfg, Auth: uiAuth, Sessions: sessions, Observer: obs, Clock: clk, Files: fh, Hub: hub, Settings: settings, Log: log,
 	}), nil
 }
@@ -361,7 +420,7 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 		Clients: map[string][]string{}, APIs: gateway.APIs(modules), InferenceAPIs: gateway.InferenceAPIs(modules),
 		ModelAPIs: gateway.ModelAPIs(modules), Realms: []string{auth.RealmAPI, auth.RealmMetrics},
 		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components, UI: cfg.UI.Enabled,
-		Store: cfg.Store.Driver != "",
+		Store: cfg.Store.Driver != "", StoreClients: cfg.Store.Clients.Enabled,
 	}
 	if cfg.UI.Enabled {
 		b.Realms = append(b.Realms, auth.RealmUI)

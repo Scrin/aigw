@@ -115,6 +115,83 @@ func (h *Handle) Close() error { return h.store.Close() }
 // Live is the store's live view, every call counted, traced and bounded by store.timeout.
 func (h *Handle) Live() Live { return instrumentedLive{in: h.in, l: h.store.Live()} }
 
+// Clients is the store's clients and their audit, every call counted, traced and bounded by store.timeout.
+func (h *Handle) Clients() Clients { return instrumentedClients{in: h.in, c: h.store.Clients()} }
+
+type instrumentedClients struct {
+	in *instrument
+	c  Clients
+}
+
+func (i instrumentedClients) List(ctx context.Context) ([]Client, int64, error) {
+	var out []Client
+	var rev int64
+	err := i.in.run(ctx, "clients_load", func(ctx context.Context) error {
+		var err error
+		out, rev, err = i.c.List(ctx)
+		return err
+	})
+	return out, rev, err
+}
+
+func (i instrumentedClients) Revision(ctx context.Context) (int64, error) {
+	var rev int64
+	err := i.in.run(ctx, "clients_revision", func(ctx context.Context) error {
+		var err error
+		rev, err = i.c.Revision(ctx)
+		return err
+	})
+	return rev, err
+}
+
+func (i instrumentedClients) Create(ctx context.Context, c Client, a AuditEntry) (Client, error) {
+	var out Client
+	err := i.in.run(ctx, "client_create", func(ctx context.Context) error {
+		var err error
+		out, err = i.c.Create(ctx, c, a)
+		return err
+	})
+	return out, err
+}
+
+func (i instrumentedClients) Update(ctx context.Context, c Client, ifRevision int64, a AuditEntry) (Client, error) {
+	var out Client
+	err := i.in.run(ctx, "client_update", func(ctx context.Context) error {
+		var err error
+		out, err = i.c.Update(ctx, c, ifRevision, a)
+		return err
+	})
+	return out, err
+}
+
+func (i instrumentedClients) Delete(ctx context.Context, name string, ifRevision int64, a AuditEntry) error {
+	return i.in.run(ctx, "client_delete", func(ctx context.Context) error { return i.c.Delete(ctx, name, ifRevision, a) })
+}
+
+func (i instrumentedClients) Record(ctx context.Context, a AuditEntry) error {
+	return i.in.run(ctx, "audit_record", func(ctx context.Context) error { return i.c.Record(ctx, a) })
+}
+
+func (i instrumentedClients) Audit(ctx context.Context, q AuditQuery) ([]AuditEntry, error) {
+	var out []AuditEntry
+	err := i.in.run(ctx, "audit_read", func(ctx context.Context) error {
+		var err error
+		out, err = i.c.Audit(ctx, q)
+		return err
+	})
+	return out, err
+}
+
+func (i instrumentedClients) PruneAudit(ctx context.Context, before time.Time) (int, error) {
+	var n int
+	err := i.in.run(ctx, "audit_prune", func(ctx context.Context) error {
+		var err error
+		n, err = i.c.PruneAudit(ctx, before)
+		return err
+	})
+	return n, err
+}
+
 // Sessions is the store's kept sessions, every call counted, traced and bounded by store.timeout.
 func (h *Handle) Sessions() Sessions { return instrumentedSessions{in: h.in, s: h.store.Sessions()} }
 

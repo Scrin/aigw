@@ -278,3 +278,31 @@ func TestProvidersImportOnlyWhatTheyMay(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthReloadsBeforeUp(t *testing.T) {
+	f := &storetest.Faulty{Driver: memory.Driver{Store: memory.New()}}
+	h, _ := newOpen(t, f, nil)
+	health := h.Health()
+	reloads, fail := 0, true
+	health.BeforeUp(func(context.Context) error {
+		reloads++
+		if fail {
+			return errors.New("unreadable")
+		}
+		return nil
+	})
+	_ = health.Check(context.Background())
+	if reloads != 0 {
+		t.Error("a reload while the store was up")
+	}
+	f.FailPings(errors.New("gone"))
+	_ = health.Check(context.Background())
+	f.FailPings(nil)
+	if err := health.Check(context.Background()); err == nil || !strings.Contains(err.Error(), "reloading") {
+		t.Errorf("up again although the reload failed: %v", err)
+	}
+	fail = false
+	if err := health.Check(context.Background()); err != nil || reloads != 2 {
+		t.Errorf("after a good reload: %v, %d reloads", err, reloads)
+	}
+}

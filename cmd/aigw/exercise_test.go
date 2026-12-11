@@ -44,6 +44,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x := newExercise(t)
 	defer x.close()
 
+	x.reset()
 	x.authentication()
 	x.rejections()
 	x.successes()
@@ -55,6 +56,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.sampling()
 	x.cors()
 	x.ui()
+	x.admin()
 	x.scrapes()
 	x.kept()
 	x.store()
@@ -184,20 +186,23 @@ aliases:
 ui:
   enabled: true
   auth:
-    users: [{ name: carol, basic: { username: carol, password_hash: %q }, bearer_token_hashes: [%q] }]
+    users:
+      - { name: carol, basic: { username: carol, password_hash: %q }, bearer_token_hashes: [%q], role: admin }
+      - { name: dave, bearer_token_hashes: [%q] }
     session: { idle_timeout: 300ms, max_lifetime: 600ms, max_sessions: 1 }
   stream: { ping: 20ms, max_streams: 2 }   # discovery polls every 40ms: the streams go quiet for less
   recent_requests: 5                      # few, so saves that keep failing drop some
 store:
   driver: sqlite
   ping_interval: 100ms
-  ping_timeout: 50ms
+  ping_timeout: 500ms                     # well past a loaded machine's slowest write, so no ping fails by accident
   sqlite: { path: %q }
   live: { enabled: true, flush_interval: 100ms }
   sessions: { enabled: true }
+  clients: { enabled: true }
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
 		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
-		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"), filepath.Join(dir, "aigw.db"))
+		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"), auth.HashToken("aigw_ui_dave"), filepath.Join(dir, "aigw.db"))
 	file := filepath.Join(dir, "aigw.yaml")
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
@@ -723,6 +728,82 @@ func (x *exercise) scrapes() {
 	x.waitMetric("a failed log export", "aigw_telemetry_exports_total", map[string]string{"signal": "logs", "outcome": "error"})
 }
 
+// asAdmin and asViewer are the headers of carol, an admin, and dave, a viewer, as scripts send them.
+var (
+	asAdmin  = map[string]string{"Authorization": "Bearer aigw_ui_carol", "Content-Type": "application/json"}
+	asViewer = map[string]string{"Authorization": "Bearer aigw_ui_dave", "Content-Type": "application/json"}
+)
+
+// uiBody is uiDo's status and body.
+func (x *exercise) uiBody(method, path, body string, headers map[string]string) (int, string) {
+	x.t.Helper()
+	req, _ := http.NewRequest(method, x.base+path, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// reset resets the live view first, before any traffic, so the totals still match Prometheus's at the end.
+func (x *exercise) reset() {
+	x.expect("a viewer's reset", x.uiDo("POST", "/ui/api/live/reset", "{}", asViewer, nil).StatusCode, 403)
+	x.expect("a reset", x.uiDo("POST", "/ui/api/live/reset", "{}", asAdmin, nil).StatusCode, 204)
+}
+
+// admin makes, changes and deletes a client through the UI's API, as an admin and as a viewer, touching every action
+// and result; the client's credentials work, and stop working, at once.
+func (x *exercise) admin() {
+	do := func(h map[string]string, method, path, body string) int {
+		c, _ := x.uiBody(method, "/ui/api"+path, body, h)
+		return c
+	}
+	x.expect("a generated password", do(asAdmin, "POST", "/credentials/generate", `{"kind":"password"}`), 200)
+	x.expect("a generated pin", do(asAdmin, "POST", "/credentials/generate", `{"kind":"pin"}`), 400)
+	x.expect("a client", do(asAdmin, "POST", "/clients", `{"name":"ci","backends":["main"],"token":{"token":"aigw_ci"},"basic":{"username":"ci","password":"pw-ci"}}`), 201)
+	c, _ := x.chat(bearer("aigw_ci"), "main/m1", "")
+	x.expect("the new client's token", c, 200)
+	c, _ = x.chat(basic("ci", "pw-ci"), "main/m1", "")
+	x.expect("the new client's password", c, 200)
+	x.expect("a taken name", do(asAdmin, "POST", "/clients", `{"name":"ci","token":{"token":"aigw_ci9"}}`), 409)
+	x.expect("an invalid client", do(asAdmin, "POST", "/clients", `{"name":"bad","backends":[],"token":{"token":"aigw_bad"}}`), 400)
+	x.expect("a viewer's delete", do(asViewer, "DELETE", "/clients/ci?revision=1", "{}"), 403)
+	x.expect("a stale update", do(asAdmin, "PATCH", "/clients/ci", `{"revision":9,"enabled":false}`), 409)
+	x.expect("disable", do(asAdmin, "PATCH", "/clients/ci", `{"revision":1,"enabled":false}`), 200)
+	c, _ = x.chat(bearer("aigw_ci"), "main/m1", "")
+	x.expect("a disabled client's token", c, 401)
+	c, _ = x.chat(basic("ci", "pw-ci"), "main/m1", "")
+	x.expect("a disabled client's cached password", c, 401)
+	x.expect("enable", do(asAdmin, "PATCH", "/clients/ci", `{"revision":2,"enabled":true}`), 200)
+	_, body := x.uiBody("POST", "/ui/api/clients/ci/tokens", `{"token":"aigw_ci2","label":"rotation"}`, asAdmin)
+	var added struct {
+		Tokens []struct{ ID, Label string } `json:"tokens"`
+	}
+	_ = json.Unmarshal([]byte(body), &added)
+	if len(added.Tokens) != 2 {
+		x.t.Fatalf("adding a token: %s", body)
+	}
+	x.expect("revoking no token", do(asAdmin, "DELETE", "/clients/ci/tokens/nope", "{}"), 404)
+	x.expect("revoking the first token", do(asAdmin, "DELETE", "/clients/ci/tokens/"+added.Tokens[0].ID, "{}"), 200)
+	c, _ = x.chat(bearer("aigw_ci"), "main/m1", "")
+	x.expect("a revoked token", c, 401)
+	x.expect("a new password", do(asAdmin, "PUT", "/clients/ci/basic", `{"username":"ci","password":"pw-ci-2"}`), 200)
+	x.expect("no password", do(asAdmin, "DELETE", "/clients/ci/basic", "{}"), 200)
+	x.faulty.FailClientWrites(errors.New("disk full"))
+	x.expect("a change the store can't write", do(asAdmin, "PATCH", "/clients/ci", `{"revision":7,"description":"x"}`), 503)
+	x.faulty.FailClientWrites(nil)
+	x.expect("the audit", do(asAdmin, "GET", "/audit", ""), 200)
+	// A client that made no calls is deleted: a deleted client's series go, and with them its calls' counts, which the
+	// live view keeps.
+	x.expect("another client", do(asAdmin, "POST", "/clients", `{"name":"tmp","token":{"token":"aigw_tmp"}}`), 201)
+	x.expect("delete", do(asAdmin, "DELETE", "/clients/tmp?revision=1", "{}"), 204)
+}
+
 // kept makes the kept view's saves fail until more requests wait than the ring holds, so the oldest are dropped, then
 // lets a save through.
 func (x *exercise) kept() {
@@ -747,7 +828,15 @@ func (x *exercise) kept() {
 // but the web UI while it's down, fails both probes, and serves again once a ping succeeds.
 func (x *exercise) store() {
 	x.faulty.FailPings(errors.New("disk full"))
-	x.waitMetric("the store going down", "aigw_store_outages_total", nil)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if c, _ := x.do("GET", "/healthz", "", "", nil); c == 503 {
+			break
+		}
+		if time.Now().After(deadline) {
+			x.t.Fatalf("the store didn't go down\n%s", x.logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	code, body := x.chat(bearer("aigw_agent"), "main/m1", "")
 	x.expect("a chat call while the store is down", code, 503)
 	if !strings.Contains(body, "store_unavailable") {
@@ -767,6 +856,7 @@ func (x *exercise) store() {
 	x.expect("a preflight while the store is down", c, 503)
 	x.expect("the UI while the store is down", x.uiDo("GET", "/ui/api/session", "", map[string]string{"Authorization": bearer("aigw_ui_carol")}, nil).StatusCode, 200)
 	x.expect("a browser at the root while the store is down", x.uiDo("GET", "/", "", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil).StatusCode, 307)
+	x.expect("an admin's change while the store is down", x.uiDo("POST", "/ui/api/clients", `{"name":"x"}`, asAdmin, nil).StatusCode, 503)
 	// A ping that hangs past store.ping_timeout counts as failed too.
 	release := x.faulty.HangPings()
 	x.faulty.FailPings(nil)
@@ -833,17 +923,20 @@ func labelSets() map[string]map[string][]string {
 		"aigw_ui_stream_ends_total":              {"reason": {"client_gone", "session_ended", "shutdown"}},
 		"aigw_ui_stream_events_total":            {"event": observe.UIEvents},
 		"aigw_auth_cache_lookups_total":          {"result": {"hit", "miss"}},
-		"aigw_auth_cache_evictions_total":        {"reason": {"expired", "capacity"}},
+		"aigw_auth_cache_evictions_total":        {"reason": observe.AuthCacheEvictionReasons},
 		"aigw_upstream_connections_total":        {"reused": {"true", "false"}},
 		"aigw_upstream_connect_duration_seconds": {"phase": {"dns", "connect", "tls"}},
 		"aigw_discovery_model_changes_total":     {"change": {"added", "removed"}},
 		"aigw_cors_requests_total":               {"kind": {"preflight", "request"}, "result": {"allowed", "denied"}},
-		// backup needs an existing store with migrations to apply, locked a second aigw on the same store, and conflict
-		// and not_found the store's records (phases 2 and 3): internal/store's tests cover them.
-		// live_reset needs the web UI's reset (phase 3), sessions_clear store.sessions off: TestLiveViewKeptAcrossRestart.
-		"aigw_store_operations_total": {"operation": {"open", "migrate", "ping", "live_load", "live_save", "sessions_load", "sessions_save"}, "outcome": {"ok", "error", "timeout"}},
-		// ui_action needs a web UI action that uses the store, which comes with the store's first records.
-		"aigw_store_refused_total": {"surface": {"api", "metrics", "other"}},
+		// sessions_clear needs store.sessions off (TestLiveViewKeptAcrossRestart); backup an existing store with
+		// migrations to apply, locked a second aigw on the store, and conflict and not_found a change the directory
+		// didn't already refuse, such as another instance's (internal/store's tests).
+		"aigw_store_operations_total": {"operation": {
+			"open", "migrate", "ping", "live_load", "live_save", "live_reset", "sessions_load", "sessions_save", "clients_load",
+			"clients_revision", "client_create", "client_update", "client_delete", "audit_record", "audit_read", "audit_prune",
+		}, "outcome": {"ok", "error", "timeout"}},
+		"aigw_ui_actions_total":    {"action": observe.UIActions, "result": observe.UIActionResults},
+		"aigw_store_refused_total": {"surface": observe.StoreSurfaces},
 	}
 }
 

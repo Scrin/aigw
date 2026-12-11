@@ -1,0 +1,572 @@
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { api, type ClientInput } from '../api/client'
+import type { AuditEntry, ClientList, ClientRecord } from '../api/types'
+import { ApiError } from '../api/client'
+import { ErrorBox, Panel } from '../components/ui'
+import { formatFull, humanise } from '../lib/format'
+import { useLive } from '../store/live'
+
+const input =
+  'rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-100 focus:border-sky-500 focus:outline-none'
+const button =
+  'rounded border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-sm text-zinc-200 hover:bg-zinc-700 disabled:opacity-40'
+const primary = 'rounded bg-sky-600 px-3 py-1 text-sm text-white hover:bg-sky-500 disabled:opacity-40'
+const danger = 'rounded bg-red-700 px-3 py-1 text-sm text-white hover:bg-red-600 disabled:opacity-40'
+
+/** The clients as the UI's API shows them to this user, read again whenever the stream says they changed. */
+export function useClientList(): { list?: ClientList; error?: unknown; reload: () => void } {
+  const live = useLive((s) => s.clients)
+  const [list, setList] = useState<ClientList>()
+  const [error, setError] = useState<unknown>()
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let gone = false
+    api.clients().then(
+      (l) => !gone && (setList(l), setError(undefined)),
+      (e: unknown) => !gone && setError(e),
+    )
+    return () => {
+      gone = true
+    }
+  }, [live, tick])
+  return { list, error, reload: useCallback(() => setTick((t) => t + 1), []) }
+}
+
+/** Why a change didn't happen, announced to screen readers: aigw's answer says what to change. */
+function ActionError({ error, what }: { error: unknown; what: string }) {
+  let hint = ''
+  if (error instanceof ApiError && error.status === 409) hint = 'The page shows the latest now: check it and try again.'
+  if (error instanceof ApiError && error.status === 503) hint = 'Nothing changed: try again once the store is back.'
+  return (
+    <div role="alert" className="rounded border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+      <p className="font-medium">Couldn’t {what}.</p>
+      <p className="mt-1 text-red-300/80">
+        {error instanceof Error ? error.message : String(error)} {hint}
+      </p>
+    </div>
+  )
+}
+
+function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
+  return (
+    <div className="grid gap-1 text-sm">
+      <label className="grid gap-1">
+        <span className="text-xs text-zinc-400">{label}</span>
+        {children}
+      </label>
+      {hint && <span className="text-xs text-zinc-500">{hint}</span>}
+    </div>
+  )
+}
+
+/** A credential typed, generated, or given as its hash. The browser is told not to fill in (or offer to save) the
+ * admin's own password here. */
+export function CredentialField({
+  kind,
+  value,
+  onChange,
+  asHash,
+  onAsHash,
+}: {
+  kind: 'token' | 'password'
+  value: string
+  onChange: (v: string) => void
+  asHash: boolean
+  onAsHash: (h: boolean) => void
+}) {
+  const [error, setError] = useState<unknown>()
+  const [copied, setCopied] = useState(false)
+  // Browsers give pages the clipboard only over HTTPS (or on localhost); elsewhere the field is there to copy by hand.
+  const canCopy = typeof navigator !== 'undefined' && navigator.clipboard !== undefined && window.isSecureContext
+  const change = (v: string) => {
+    setCopied(false)
+    onChange(v)
+  }
+  const label = asHash
+    ? kind === 'token'
+      ? 'Token hash (sha256:…, from aigw token)'
+      : 'Password hash ($argon2id$…, from aigw hash)'
+    : kind === 'token'
+      ? 'Token'
+      : 'Password'
+  return (
+    <div className="grid gap-1">
+      <Field
+        label={label}
+        hint={
+          asHash
+            ? 'The secret never passes through the browser.'
+            : 'Shown once: it can’t be read back after saving. Generate makes a strong one; a typed one is taken as it is, and aigw doesn’t throttle wrong guesses on the API.'
+        }
+      >
+        <div className="flex gap-2">
+          <input
+            className={`${input} flex-1 font-mono`}
+            type="text"
+            name={`credential-${kind}`}
+            autoComplete="new-password"
+            spellCheck={false}
+            value={value}
+            onChange={(e) => change(e.target.value)}
+            aria-label={label}
+          />
+          {!asHash && (
+            <button
+              type="button"
+              className={button}
+              onClick={() => api.generate(kind).then(change, setError)}
+              aria-label={`Generate a ${kind}`}
+            >
+              Generate
+            </button>
+          )}
+          {!asHash && canCopy && (
+            <button
+              type="button"
+              className={button}
+              disabled={!value}
+              onClick={() =>
+                navigator.clipboard.writeText(value).then(
+                  () => setCopied(true),
+                  () => setCopied(false),
+                )
+              }
+              aria-label={`Copy the ${kind}`}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          )}
+        </div>
+      </Field>
+      <label className="flex items-center gap-2 text-xs text-zinc-400">
+        <input type="checkbox" checked={asHash} onChange={(e) => onAsHash(e.target.checked)} />
+        Give its hash instead
+      </label>
+      {error !== undefined && <ActionError error={error} what={`generate a ${kind}`} />}
+    </div>
+  )
+}
+
+/** A client's settings as a form edits them. */
+interface Settings {
+  description: string
+  enabled: boolean
+  every: boolean
+  backends: string[]
+  maxBody: string
+  forwardUsage: string
+  seesCosts: string
+}
+
+const settingsOf = (c?: ClientRecord): Settings => ({
+  description: c?.description ?? '',
+  enabled: c?.enabled ?? true,
+  every: !c?.backends,
+  backends: c?.backends ?? [],
+  maxBody: c?.max_request_body ? String(c.max_request_body) : '',
+  forwardUsage: c?.forward_usage ?? '',
+  seesCosts: c?.sees_costs === undefined ? '' : String(c.sees_costs),
+})
+
+const inputOf = (s: Settings): ClientInput => ({
+  description: s.description,
+  enabled: s.enabled,
+  backends: s.every ? null : s.backends,
+  max_request_body: s.maxBody ? Number(s.maxBody) : null,
+  forward_usage: s.forwardUsage,
+  sees_costs: s.seesCosts === '' ? null : s.seesCosts === 'true',
+})
+
+function SettingsFields({ s, set }: { s: Settings; set: (s: Settings) => void }) {
+  const backends = useLive((st) => st.backends).map((b) => b.name)
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Description">
+        <input className={input} value={s.description} onChange={(e) => set({ ...s, description: e.target.value })} />
+      </Field>
+      <Field label="State">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={s.enabled} onChange={(e) => set({ ...s, enabled: e.target.checked })} />
+          Enabled (a disabled client’s credentials are refused)
+        </label>
+      </Field>
+      <Field label="May use">
+        <div className="flex flex-wrap gap-3 text-sm">
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={s.every} onChange={(e) => set({ ...s, every: e.target.checked })} />
+            every backend
+          </label>
+          {!s.every &&
+            backends.map((b) => (
+              <label key={b} className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={s.backends.includes(b)}
+                  onChange={(e) =>
+                    set({ ...s, backends: e.target.checked ? [...s.backends, b] : s.backends.filter((x) => x !== b) })
+                  }
+                />
+                {b}
+              </label>
+            ))}
+        </div>
+      </Field>
+      <Field label="Max request body (bytes)" hint="Empty: server.max_request_body, which is also the most.">
+        <input
+          className={input}
+          inputMode="numeric"
+          value={s.maxBody}
+          onChange={(e) => set({ ...s, maxBody: e.target.value })}
+        />
+      </Field>
+      <Field label="Usage in streams">
+        <select className={input} value={s.forwardUsage} onChange={(e) => set({ ...s, forwardUsage: e.target.value })}>
+          <option value="">as configured</option>
+          <option value="when_requested">when requested</option>
+          <option value="always">always</option>
+        </select>
+      </Field>
+      <Field label="Sees costs">
+        <select className={input} value={s.seesCosts} onChange={(e) => set({ ...s, seesCosts: e.target.value })}>
+          <option value="">as configured</option>
+          <option value="true">yes</option>
+          <option value="false">no</option>
+        </select>
+      </Field>
+    </div>
+  )
+}
+
+/** A form for a new client: its settings, and a token, a Basic username and password, or both. */
+export function NewClient({ onDone }: { onDone: () => void }) {
+  const [name, setName] = useState('')
+  const [s, set] = useState(settingsOf())
+  const [token, setToken] = useState('')
+  const [tokenHash, setTokenHash] = useState(false)
+  const [label, setLabel] = useState('')
+  const [user, setUser] = useState('')
+  const [password, setPassword] = useState('')
+  const [passwordHash, setPasswordHash] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(undefined)
+    const c: ClientInput = { name, ...inputOf(s) }
+    if (token) c.token = tokenHash ? { label, hash: token } : { label, token }
+    if (user) c.basic = passwordHash ? { username: user, password_hash: password } : { username: user, password }
+    try {
+      await api.createClient(c)
+      onDone()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={(e) => void submit(e)} className="grid gap-4" aria-label="New client">
+      <Field
+        label="Name"
+        hint="Letters, digits, '.', '_' or '-'. It can’t be changed later: it labels metrics and logs."
+      >
+        <input className={input} value={name} onChange={(e) => setName(e.target.value)} required />
+      </Field>
+      <SettingsFields s={s} set={set} />
+      <fieldset className="grid gap-3 rounded border border-zinc-800 p-3">
+        <legend className="px-1 text-xs text-zinc-400">A token, a Basic username and password, or both</legend>
+        <Field label="Token label">
+          <input className={input} value={label} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <CredentialField kind="token" value={token} onChange={setToken} asHash={tokenHash} onAsHash={setTokenHash} />
+        <Field label="Basic username">
+          <input className={input} value={user} autoComplete="off" onChange={(e) => setUser(e.target.value)} />
+        </Field>
+        {user && (
+          <CredentialField
+            kind="password"
+            value={password}
+            onChange={setPassword}
+            asHash={passwordHash}
+            onAsHash={setPasswordHash}
+          />
+        )}
+      </fieldset>
+      {error !== undefined && <ActionError error={error} what="create the client" />}
+      <div>
+        <button className={primary} disabled={busy || !name}>
+          Create client
+        </button>
+      </div>
+    </form>
+  )
+}
+
+/** What an admin can do to a client made here: its settings, credentials, export and deletion. */
+export function ManageClient({ c, onDone }: { c: ClientRecord; onDone: () => void }) {
+  const [s, set] = useState(settingsOf(c))
+  const [error, setError] = useState<unknown>()
+  const [token, setToken] = useState('')
+  const [tokenHash, setTokenHash] = useState(false)
+  const [label, setLabel] = useState('')
+  const [user, setUser] = useState(c.basic_username ?? c.name)
+  const [password, setPassword] = useState('')
+  const [passwordHash, setPasswordHash] = useState(false)
+  const [yaml, setYaml] = useState<string>()
+  const [confirm, setConfirm] = useState('')
+  const run = (f: () => Promise<unknown>) => {
+    setError(undefined)
+    f().then(onDone, setError)
+  }
+  return (
+    <div className="grid gap-4">
+      {c.why && (
+        <p className="rounded border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+          Held back: {c.why}
+        </p>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          run(() => api.updateClient(c.name, { ...inputOf(s), revision: c.revision }))
+        }}
+        className="grid gap-3"
+        aria-label={`Settings of ${c.name}`}
+      >
+        <SettingsFields s={s} set={set} />
+        <div>
+          <button className={primary}>Save</button>
+        </div>
+      </form>
+      <div className="grid gap-2">
+        <h3 className="text-xs font-semibold text-zinc-400 uppercase">Tokens</h3>
+        {(c.tokens ?? []).length === 0 && <p className="text-sm text-zinc-500">None.</p>}
+        <ul className="grid gap-1 text-sm">
+          {(c.tokens ?? []).map((t) => (
+            <li key={t.id} className="flex items-center gap-3">
+              <span className="font-mono text-zinc-400">{t.id}</span>
+              <span>{t.label}</span>
+              <span className="text-zinc-500">
+                {formatFull(t.created)} by {t.created_by}
+              </span>
+              <button className={button} onClick={() => run(() => api.revokeToken(c.name, t.id))}>
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+        <form
+          className="grid gap-2"
+          aria-label={`New token of ${c.name}`}
+          onSubmit={(e) => {
+            e.preventDefault()
+            run(() => api.addToken(c.name, tokenHash ? { label, hash: token } : { label, token }))
+          }}
+        >
+          <Field label="Label">
+            <input className={input} value={label} onChange={(e) => setLabel(e.target.value)} />
+          </Field>
+          <CredentialField kind="token" value={token} onChange={setToken} asHash={tokenHash} onAsHash={setTokenHash} />
+          <div>
+            <button className={button} disabled={!token}>
+              Add token
+            </button>
+          </div>
+        </form>
+      </div>
+      <div className="grid gap-2">
+        <h3 className="text-xs font-semibold text-zinc-400 uppercase">Basic</h3>
+        <p className="text-sm">
+          {c.basic_username ? (
+            <>
+              Username <span className="font-mono">{c.basic_username}</span>{' '}
+              <button className={button} onClick={() => run(() => api.removeBasic(c.name))}>
+                Remove
+              </button>
+            </>
+          ) : (
+            <span className="text-zinc-500">None.</span>
+          )}
+        </p>
+        <form
+          className="grid gap-2"
+          aria-label={`Basic credential of ${c.name}`}
+          onSubmit={(e) => {
+            e.preventDefault()
+            run(() =>
+              api.setBasic(
+                c.name,
+                passwordHash ? { username: user, password_hash: password } : { username: user, password },
+              ),
+            )
+          }}
+        >
+          <Field label="Username">
+            <input className={input} value={user} autoComplete="off" onChange={(e) => setUser(e.target.value)} />
+          </Field>
+          <CredentialField
+            kind="password"
+            value={password}
+            onChange={setPassword}
+            asHash={passwordHash}
+            onAsHash={setPasswordHash}
+          />
+          <div>
+            <button className={button} disabled={!user || !password}>
+              {c.basic_username ? 'Replace password' : 'Set password'}
+            </button>
+          </div>
+        </form>
+      </div>
+      <div className="grid gap-2">
+        <h3 className="text-xs font-semibold text-zinc-400 uppercase">Move into the config file</h3>
+        <div>
+          <button className={button} onClick={() => api.exportClient(c.name).then(setYaml, setError)}>
+            Export as YAML
+          </button>
+        </div>
+        {yaml && (
+          <>
+            <p className="text-xs text-zinc-500">
+              Paste it under clients: in the config file and restart: the file’s copy wins, and this one is held back
+              until you delete it here.
+            </p>
+            <pre className="overflow-x-auto rounded bg-zinc-950 p-3 font-mono text-xs">{yaml}</pre>
+          </>
+        )}
+      </div>
+      <div className="grid gap-2">
+        <h3 className="text-xs font-semibold text-red-300 uppercase">Delete</h3>
+        <div className="flex items-center gap-2">
+          <input
+            className={input}
+            placeholder={`type ${c.name} to delete it`}
+            aria-label={`Type ${c.name} to delete it`}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+          <button
+            className={danger}
+            disabled={confirm !== c.name}
+            onClick={() => run(() => api.deleteClient(c.name, c.revision ?? 0))}
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+      {error !== undefined && <ActionError error={error} what={`change ${c.name}`} />}
+    </div>
+  )
+}
+
+const detailText = (a: AuditEntry) =>
+  [
+    a.detail.fields?.length ? `fields: ${a.detail.fields.join(', ')}` : '',
+    a.detail.credential ? `${a.detail.credential}${a.detail.given ? ` (given as ${a.detail.given})` : ''}` : '',
+    a.detail.token ? `token ${a.detail.token}` : '',
+    a.detail.error ?? '',
+  ]
+    .filter(Boolean)
+    .join('; ')
+
+/** Who changed what, newest first, a page at a time. */
+export function Audit() {
+  const [entries, setEntries] = useState<AuditEntry[]>([])
+  const [error, setError] = useState<unknown>()
+  const [more, setMore] = useState(true)
+  const live = useLive((s) => s.clients)
+  useEffect(() => {
+    api.audit().then((e) => {
+      setEntries(e)
+      setMore(e.length > 0)
+    }, setError)
+  }, [live])
+  const older = () => {
+    const last = entries[entries.length - 1]
+    if (!last) return
+    api.audit(last.id).then((e) => {
+      setEntries((x) => [...x, ...e])
+      setMore(e.length > 0)
+    }, setError)
+  }
+  return (
+    <Panel title="Changes to clients">
+      {error !== undefined && <ErrorBox error={error} what="the audit" />}
+      <table className="w-full text-left text-sm">
+        <thead className="text-xs text-zinc-500">
+          <tr>
+            <th className="py-1 font-normal">When</th>
+            <th className="font-normal">Who</th>
+            <th className="font-normal">From</th>
+            <th className="font-normal">Action</th>
+            <th className="font-normal">Client</th>
+            <th className="font-normal">Result</th>
+            <th className="font-normal">Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map((a) => (
+            <tr key={a.id} className="border-t border-zinc-800/70">
+              <td className="py-1 whitespace-nowrap text-zinc-400">{formatFull(a.at)}</td>
+              <td>
+                {a.user} <span className="text-zinc-500">({a.via})</span>
+              </td>
+              <td className="font-mono text-xs">{a.client_address}</td>
+              <td>{humanise(a.action)}</td>
+              <td>{a.target}</td>
+              <td className={a.result === 'ok' ? 'text-emerald-300' : 'text-amber-300'}>{humanise(a.result)}</td>
+              <td className="text-zinc-400">{detailText(a)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {entries.length === 0 && <p className="text-zinc-500">No changes yet.</p>}
+      {more && entries.length > 0 && (
+        <button className={`${button} mt-2`} onClick={older}>
+          Older
+        </button>
+      )}
+    </Panel>
+  )
+}
+
+/** An admin's "reset totals and history", confirmed in a second step. */
+export function ResetLive() {
+  const [asked, setAsked] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const [done, setDone] = useState(false)
+  return (
+    <Panel title="Totals and history">
+      {!asked && (
+        <button className={button} onClick={() => setAsked(true)}>
+          Reset totals and history…
+        </button>
+      )}
+      {asked && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span>
+            This forgets every total, the history and the finished requests, here and in the store. Requests in flight
+            carry on.
+          </span>
+          <button
+            className={danger}
+            onClick={() =>
+              api.resetLive().then(
+                () => (setDone(true), setAsked(false)),
+                (e: unknown) => setError(e),
+              )
+            }
+          >
+            Reset
+          </button>
+          <button className={button} onClick={() => setAsked(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {done && <p className="mt-2 text-sm text-zinc-400">Reset.</p>}
+      {error !== undefined && <ActionError error={error} what="reset the totals" />}
+    </Panel>
+  )
+}

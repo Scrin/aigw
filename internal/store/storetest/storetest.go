@@ -100,6 +100,7 @@ func Run(t *testing.T, h Harness) {
 	})
 	t.Run("live", func(t *testing.T) { runLive(t, h) })
 	t.Run("sessions", func(t *testing.T) { runSessions(t, h) })
+	t.Run("clients", func(t *testing.T) { runClients(t, h) })
 	t.Run("newer schema", func(t *testing.T) {
 		d, cfg := h.New(t)
 		s, _ := mustOpen(t, d, cfg)
@@ -118,11 +119,12 @@ func Run(t *testing.T, h Harness) {
 type Faulty struct {
 	Driver store.Driver
 
-	mu      sync.Mutex
-	pingErr error
-	hang    chan struct{}
-	openErr error
-	saveErr error
+	mu       sync.Mutex
+	pingErr  error
+	hang     chan struct{}
+	openErr  error
+	saveErr  error
+	writeErr error
 }
 
 var _ store.Driver = (*Faulty)(nil)
@@ -149,6 +151,13 @@ func (f *Faulty) FailLiveSaves(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.saveErr = err
+}
+
+// FailClientWrites makes writes of clients (create, update, delete) fail with err; nil lets them through.
+func (f *Faulty) FailClientWrites(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writeErr = err
 }
 
 // HangPings makes pings block, past their context, until release is called.
@@ -204,6 +213,42 @@ func (s *faultyStore) Ping(ctx context.Context) (store.PingResult, error) {
 }
 
 func (s *faultyStore) Live() store.Live { return faultyLive{Live: s.Store.Live(), f: s.f} }
+
+func (s *faultyStore) Clients() store.Clients {
+	return faultyClients{Clients: s.Store.Clients(), f: s.f}
+}
+
+type faultyClients struct {
+	store.Clients
+	f *Faulty
+}
+
+func (c faultyClients) err() error {
+	c.f.mu.Lock()
+	defer c.f.mu.Unlock()
+	return c.f.writeErr
+}
+
+func (c faultyClients) Create(ctx context.Context, cl store.Client, a store.AuditEntry) (store.Client, error) {
+	if err := c.err(); err != nil {
+		return cl, err
+	}
+	return c.Clients.Create(ctx, cl, a)
+}
+
+func (c faultyClients) Update(ctx context.Context, cl store.Client, rev int64, a store.AuditEntry) (store.Client, error) {
+	if err := c.err(); err != nil {
+		return cl, err
+	}
+	return c.Clients.Update(ctx, cl, rev, a)
+}
+
+func (c faultyClients) Delete(ctx context.Context, name string, rev int64, a store.AuditEntry) error {
+	if err := c.err(); err != nil {
+		return err
+	}
+	return c.Clients.Delete(ctx, name, rev, a)
+}
 
 type faultyLive struct {
 	store.Live

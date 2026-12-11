@@ -238,6 +238,9 @@ func TestCoreImportsNoModule(t *testing.T) {
 				if path == "github.com/Scrin/aigw/internal/store" || strings.HasPrefix(path, "github.com/Scrin/aigw/internal/store/") {
 					t.Errorf("%s imports the store (%s); take its state as a function", f, path)
 				}
+				if path == "github.com/Scrin/aigw/internal/clients" {
+					t.Errorf("%s imports the client directory; take the set in force as a function", f)
+				}
 			}
 		}
 	}

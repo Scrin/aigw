@@ -19,6 +19,16 @@ type All interface {
 	Lifecycle
 	UI
 	Store
+	Clients
+}
+
+// Clients is told about the clients in force, with store.clients: how many by source, and how many of the store's are
+// held back.
+type Clients interface {
+	// ClientsInForce is the number of clients in force from a source, one of ClientSources.
+	ClientsInForce(source string, n int)
+	// ClientsHeldBack is the number of the store's clients not loaded, for one of HeldBackReasons.
+	ClientsHeldBack(reason string, n int)
 }
 
 // Auth is told about credential checks.
@@ -29,7 +39,7 @@ type Auth interface {
 	AuthCacheLookup(hit bool)
 	// AuthCacheEntries is the number of entries in the cache now.
 	AuthCacheEntries(n int)
-	// AuthCacheEviction is an entry dropped from the cache: expired or capacity.
+	// AuthCacheEviction is an entry dropped from the cache, for one of AuthCacheEvictionReasons.
 	AuthCacheEviction(reason string)
 	// PasswordCheck is one argon2id check and how long it took.
 	PasswordCheck(d time.Duration, result string)
@@ -197,6 +207,8 @@ type UI interface {
 	// UIRestored is what startup brought back of the kept view and sessions, or dropped: kind one of UIRestoreKinds,
 	// result one of UIRestoreResults.
 	UIRestored(kind, result string, n int)
+	// UIAction is an admin action in the web UI, one of UIActions, and how it went, one of UIActionResults.
+	UIAction(action, result string)
 }
 
 // Store is told about the store, when aigw has one.
@@ -376,6 +388,10 @@ func (Nop) UIPersistPending(int)           {}
 func (Nop) UIPersistDropped(int)           {}
 func (Nop) UIPersistSaved(time.Time)       {}
 func (Nop) UIRestored(string, string, int) {}
+func (Nop) UIAction(string, string)        {}
+
+func (Nop) ClientsInForce(string, int)  {}
+func (Nop) ClientsHeldBack(string, int) {}
 
 func (Nop) StoreOpened(string, int)                      {}
 func (Nop) StoreOperation(string, string, time.Duration) {}
@@ -421,17 +437,35 @@ var (
 	// UIStreamEndReasons are how a UI stream ended: the page went, it fell behind, its session ended, aigw shut down,
 	// or a write to it didn't complete within server.write_timeout.
 	UIStreamEndReasons = []string{"client_gone", "slow", "session_ended", "shutdown", "write_timeout"}
+	// ClientSources are where a client in force comes from: the config file, or the store.
+	ClientSources = []string{"file", "store"}
+	// HeldBackReasons are why a client in the store isn't loaded: the file defines a client of that name (the file's
+	// wins), or it no longer passes validation against the file.
+	HeldBackReasons = []string{"file_defines", "invalid"}
+	// UIActions are the web UI's admin actions.
+	UIActions = []string{"client_create", "client_update", "client_delete", "token_add", "token_revoke", "basic_set", "basic_remove", "credential_generate", "live_reset"}
+	// UIActionResults are how an admin action went: done, refused as invalid, conflicting with a change made since
+	// (or a name taken), not allowed for the user's role, about something that doesn't exist, or failed in the store.
+	UIActionResults = []string{"ok", "invalid", "conflict", "forbidden", "not_found", "store_error"}
+	// AuthCacheEvictionReasons are why a cached password check was dropped: it expired, the cache was full, or its
+	// client's credentials changed (or it was disabled or deleted) in the web UI.
+	AuthCacheEvictionReasons = []string{"expired", "capacity", "changed"}
 	// UIRestoreKinds are what startup brings back of the kept view, and the kept sessions.
 	UIRestoreKinds = []string{"requests", "groups", "slots", "sessions"}
 	// UIRestoreResults are whether something kept was brought back, or dropped (removed from the config, unreadable,
 	// too old, or kept at another resolution; a session expired, or its user removed or changed).
 	UIRestoreResults = []string{"restored", "dropped"}
 	// UIEvents are the events a UI stream sends.
-	UIEvents = []string{"snapshot", "requests", "stats", "backends", "aliases", "server", "ping", "bye"}
+	UIEvents = []string{"snapshot", "requests", "stats", "backends", "aliases", "server", "clients", "ping", "bye"}
 	// StoreOperations are the store's operations: opening it, applying migrations, the copy taken before migrating,
-	// the health check, loading, saving and resetting the web UI's kept live view, and saving, loading and clearing its
-	// kept sessions.
-	StoreOperations = []string{"open", "migrate", "backup", "ping", "live_load", "live_save", "live_reset", "sessions_save", "sessions_load", "sessions_clear"}
+	// the health check, loading, saving and resetting the web UI's kept live view, saving, loading and clearing its
+	// kept sessions, and the clients made in the web UI: loading them and their revision, creating, updating and
+	// deleting one, and recording, reading and pruning the audit.
+	StoreOperations = []string{
+		"open", "migrate", "backup", "ping", "live_load", "live_save", "live_reset", "sessions_save", "sessions_load",
+		"sessions_clear", "clients_load", "clients_revision", "client_create", "client_update", "client_delete",
+		"audit_record", "audit_read", "audit_prune",
+	}
 	// StoreOutcomes are how a store operation ends: done, failed, out of time, refused as conflicting with what the
 	// store holds, about something the store doesn't hold, or refused because another aigw holds the store.
 	StoreOutcomes = []string{"ok", "error", "timeout", "conflict", "not_found", "locked"}

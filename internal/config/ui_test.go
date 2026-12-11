@@ -75,7 +75,7 @@ func TestUIValidation(t *testing.T) {
 		{"ui: { auth: { users: [{ name: a, bearer_token_hashes: [nope] }] } }", "isn't sha256"},
 		{"ui: { auth: { users: [{ name: a, basic: { username: a, password_hash: x } }] } }", "isn't an argon2id hash"},
 		{"ui: { auth: { users: [{ name: 'a b', bearer_token_hashes: [] }] } }", "must be letters"},
-		{"ui: { auth: { users: [{ name: a, bearer_token_hashes: [\"sha256:" + strings.Repeat("ab", 32) + "\"], role: admin }] } }", "isn't one of viewer"},
+		{"ui: { auth: { users: [{ name: a, bearer_token_hashes: [\"sha256:" + strings.Repeat("ab", 32) + "\"], role: operator }] } }", "isn't one of viewer, admin"},
 		{"ui: { auth: { session: { idle_timeout: 0s } } }", "ui.auth.session.idle_timeout"},
 		{"ui: { auth: { session: { max_lifetime: 0s } } }", "ui.auth.session.max_lifetime"},
 		{"ui: { auth: { session: { max_sessions: 0 } } }", "ui.auth.session.max_sessions"},

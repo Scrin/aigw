@@ -25,6 +25,9 @@ type Store struct {
 	created  time.Time
 	live     map[string]*liveView
 	sessions map[string][]store.Session
+	clients  map[string]store.Client
+	revision int64
+	audit    []store.AuditEntry
 }
 
 // liveView is one instance's kept view.
@@ -42,7 +45,7 @@ type liveSlotKey struct {
 
 // New makes an empty store.
 func New() *Store {
-	return &Store{live: map[string]*liveView{}, sessions: map[string][]store.Session{}}
+	return &Store{live: map[string]*liveView{}, sessions: map[string][]store.Session{}, clients: map[string]store.Client{}}
 }
 
 // SetSchemaVersion makes the store look migrated to v, as by a later aigw.

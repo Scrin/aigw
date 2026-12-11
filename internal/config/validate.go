@@ -287,17 +287,15 @@ func validateCaptureMode(e *errs, key, v string) {
 }
 
 func (c *Config) validateClients(e *errs) {
-	if len(c.Clients) == 0 {
-		e.add("clients", "at least one client is needed")
+	if len(c.Clients) == 0 && !c.Store.Clients.Enabled {
+		e.add("clients", "at least one client is needed (or store.clients.enabled, to make them in the web UI)")
 	}
 	names, tokens, users := map[string]bool{}, map[string]string{}, map[string]string{}
 	anonymous := c.AnonymousClient()
 	for i := range c.Clients {
 		cl := &c.Clients[i]
 		key := fmt.Sprintf("clients[%d]", i)
-		if !clientNameRE.MatchString(cl.Name) {
-			e.add(key+".name", "%q must be letters, digits, '.', '_' or '-', starting with a letter or digit", cl.Name)
-		} else {
+		if clientNameRE.MatchString(cl.Name) {
 			key = fmt.Sprintf("clients[%s]", cl.Name)
 		}
 		if names[cl.Name] {
@@ -308,47 +306,77 @@ func (c *Config) validateClients(e *errs) {
 			e.add(key, "has no credential: set bearer_token_hashes or basic")
 		}
 		for j, h := range cl.BearerTokenHashes {
-			k := fmt.Sprintf("%s.bearer_token_hashes[%d]", key, j)
-			if !tokenHashRE.MatchString(h) {
-				e.add(k, "isn't sha256:<64 lowercase hex digits>; make one with `aigw token`")
-				continue
-			}
-			if other, ok := tokens[h]; ok {
-				e.add(k, "is the same token hash as client %s's", other)
+			if other, ok := tokens[h]; ok && tokenHashRE.MatchString(h) {
+				e.add(fmt.Sprintf("%s.bearer_token_hashes[%d]", key, j), "is the same token hash as client %s's", other)
 			}
 			tokens[h] = cl.Name
 		}
 		if cl.Basic != nil {
-			validateBasic(e, key+".basic", cl.Basic)
 			if other, ok := users[cl.Basic.Username]; ok {
 				e.add(key+".basic.username", "%q is client %s's username too", cl.Basic.Username, other)
 			}
 			users[cl.Basic.Username] = cl.Name
 		}
-		if cl.Backends != nil {
-			if len(cl.Backends) == 0 {
-				e.add(key+".backends", "an empty list would allow nothing; leave the key out to allow every backend, or remove the client")
-			}
-			seen := map[string]bool{}
-			for j, b := range cl.Backends {
-				k := fmt.Sprintf("%s.backends[%d]", key, j)
-				if c.backend(b) == nil {
-					e.add(k, "no backend is named %q", b)
-				}
-				if seen[b] {
-					e.add(k, "%q is listed twice", b)
-				}
-				seen[b] = true
-			}
-		}
-		validateCaptureMode(e, key+".capture_content", cl.CaptureContent)
-		if cl.MaxRequestBody != nil && *cl.MaxRequestBody <= 0 {
-			e.add(key+".max_request_body", "must be more than 0")
-		}
-		if cl.Streaming != nil {
-			validateForwardUsage(e, key+".streaming.forward_usage", cl.Streaming.ForwardUsage, true)
+		c.clientFields(e, key+".", cl)
+	}
+}
+
+// clientFields checks one client's own fields against the config, its keys prefixed: its name, credentials'
+// forms, backends, capture mode, body limit and streaming. What it shares with other clients is checked elsewhere.
+func (c *Config) clientFields(e *errs, prefix string, cl *Client) {
+	if !clientNameRE.MatchString(cl.Name) {
+		e.add(prefix+"name", "%q must be letters, digits, '.', '_' or '-', starting with a letter or digit", cl.Name)
+	}
+	for j, h := range cl.BearerTokenHashes {
+		if !tokenHashRE.MatchString(h) {
+			e.add(fmt.Sprintf("%sbearer_token_hashes[%d]", prefix, j), "isn't sha256:<64 lowercase hex digits>; make one with `aigw token`")
 		}
 	}
+	if cl.Basic != nil {
+		validateBasic(e, prefix+"basic", cl.Basic)
+	}
+	if cl.Backends != nil {
+		if len(cl.Backends) == 0 {
+			e.add(prefix+"backends", "an empty list would allow nothing; leave the key out to allow every backend, or remove the client")
+		}
+		seen := map[string]bool{}
+		for j, b := range cl.Backends {
+			k := fmt.Sprintf("%sbackends[%d]", prefix, j)
+			if c.backend(b) == nil {
+				e.add(k, "no backend is named %q", b)
+			}
+			if seen[b] {
+				e.add(k, "%q is listed twice", b)
+			}
+			seen[b] = true
+		}
+	}
+	validateCaptureMode(e, prefix+"capture_content", cl.CaptureContent)
+	if cl.MaxRequestBody != nil && *cl.MaxRequestBody <= 0 {
+		e.add(prefix+"max_request_body", "must be more than 0")
+	}
+	if cl.Streaming != nil {
+		validateForwardUsage(e, prefix+"streaming.forward_usage", cl.Streaming.ForwardUsage, true)
+	}
+}
+
+// CheckStoreClient checks a client made in the web UI against the config, as a file client's fields are checked, and
+// what the UI may not set: a body limit past server.max_request_body (the server reads that much before it knows the
+// client), and content capture (it stays in the file). Uniqueness across clients is the caller's to check. The errors
+// name the field without a prefix: backends[1]: no backend is named "x".
+func (c *Config) CheckStoreClient(cl *Client) error {
+	var e errs
+	c.clientFields(&e, "", cl)
+	if len(cl.BearerTokenHashes) == 0 && cl.Basic == nil {
+		e.add("credentials", "a client needs a token, a Basic username and password, or both")
+	}
+	if cl.MaxRequestBody != nil && *cl.MaxRequestBody > c.Server.MaxRequestBody {
+		e.add("max_request_body", "is more than server.max_request_body (%s), which the server reads before it knows the client: a larger limit needs the config file", c.Server.MaxRequestBody)
+	}
+	if cl.CaptureContent != "" {
+		e.add("capture_content", "can only be set in the config file")
+	}
+	return errors.Join(e...)
 }
 
 func validateBasic(e *errs, key string, b *Basic) {
@@ -886,6 +914,12 @@ func (c *Config) validateStore(e *errs) {
 	if !clientNameRE.MatchString(st.Live.Instance) {
 		e.add("store.live.instance", "%q must be letters, digits, '.', '_' or '-', starting with a letter or digit", st.Live.Instance)
 	}
+	if st.Clients.Enabled && st.Driver == "" {
+		e.add("store.clients.enabled", "needs a store: set store.driver")
+	}
+	if st.Clients.MaxClients <= 0 || st.Clients.MaxTokens <= 0 || st.Clients.MaxDescription <= 0 {
+		e.add("store.clients", "max_clients, max_tokens and max_description must be more than 0")
+	}
 	if st.Sessions.Enabled {
 		switch {
 		case st.Driver == "":
@@ -906,6 +940,7 @@ func (c *Config) validateStore(e *errs) {
 		{"store.sqlite.busy_timeout", st.SQLite.BusyTimeout},
 		{"store.live.flush_interval", st.Live.FlushInterval},
 		{"store.live.max_age", st.Live.MaxAge},
+		{"store.clients.audit_max_age", st.Clients.AuditMaxAge},
 	} {
 		if d.v <= 0 {
 			e.add(d.key, "must be more than 0")

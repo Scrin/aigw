@@ -42,6 +42,7 @@ handles every request; API modules know the wire formats.
 | `internal/store/sqlite` | The SQLite store. |
 | `internal/store/sqlstore` | What SQL stores share: the migration runner, and a small dialect. |
 | `internal/store/memory`, `internal/store/storetest` | An in-memory store for tests, and the conformance suite every store passes. |
+| `internal/clients` | The client directory: the config file's clients and those made in the web UI, merged and validated into the set in force, and admins' edits, each written to the store with its audit entry before it's published. |
 
 A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module, no Prometheus,
 nothing of the web UI and nothing of the store.
@@ -74,6 +75,12 @@ What the store only keeps and gives back (the live view's requests, totals and s
 document its consumer encodes, beside the few columns the store sorts and prunes by, so a provider knows nothing of
 the UI's wire format. The hub saves behind, every `store.live.flush_interval`, taking only a copy under its lock, and
 never logs while holding it: a log line can travel back to it through OTLP and the tee.
+
+Clients made in the web UI go through `internal/clients`. It holds the set in force as one immutable value: the
+gateway reads it per request (a request keeps the settings it started with), and every change swaps it whole and
+tells auth (identity tables swapped atomically, the changed clients' cached password checks dropped), the metrics
+(series made for a new client, deleted with a deleted one) and the live view. The core imports neither the store nor
+the directory.
 
 Adding a provider takes a config block, a package that implements `Driver` (on `sqlstore` if it speaks SQL), its
 migration files, one line in `cmd/aigw`'s list of drivers, rows in the docs, and `storetest.Run` passing. Migrations

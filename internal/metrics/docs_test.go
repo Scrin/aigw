@@ -48,6 +48,7 @@ func TestMetricsDocumented(t *testing.T) {
 		observe.PollOutcomes, observe.Signals, observe.ContentSignals, observe.GenAIEvents, observe.RelaxedSettings,
 		observe.UISessionEndReasons, observe.UIRefusals, observe.UIStreamRefusals, observe.UIStreamEndReasons, observe.UIEvents,
 		observe.StoreOperations, observe.StoreOutcomes, observe.StoreSurfaces, observe.UIRestoreKinds, observe.UIRestoreResults,
+		observe.ClientSources, observe.HeldBackReasons, observe.UIActions, observe.UIActionResults, observe.AuthCacheEvictionReasons,
 	} {
 		for _, v := range set {
 			if !strings.Contains(doc, "`"+v+"`") {

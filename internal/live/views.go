@@ -277,12 +277,25 @@ type AliasView struct {
 	Available bool   `json:"available"`
 }
 
-// ClientView is a client as the config has it.
+// ClientView is a client as the config or the store has it.
 type ClientView struct {
 	Name string `json:"name"`
 	// Backends are the backends it may use; null is every one.
 	Backends       []string `json:"backends"`
 	CaptureContent string   `json:"capture_content"`
+	// Source is file or store (made in the web UI); a store client may be disabled, and held back (file_defines,
+	// invalid) when it doesn't fit the file.
+	Source      string `json:"source"`
+	Enabled     bool   `json:"enabled"`
+	Description string `json:"description,omitempty"`
+	HeldBack    string `json:"held_back,omitempty"`
+}
+
+// ClientsEvent carries every client when an admin changed one.
+type ClientsEvent struct {
+	Seq     uint64       `json:"seq"`
+	Now     time.Time    `json:"now"`
+	Clients []ClientView `json:"clients"`
 }
 
 // Relaxation is a security relaxation in force.

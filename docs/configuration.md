@@ -60,7 +60,9 @@ Tracing turns on once an OTLP endpoint is set, in the file or with `OTEL_EXPORTE
 
 ## Clients and authentication
 
-A client is a name and one or both credentials. The name labels metrics, spans and log lines.
+A client is a name and one or both credentials. The name labels metrics, spans and log lines. With
+`store.clients.enabled`, admins can also make clients in the web UI ([store](store.md#clients)), and `clients` may then
+be empty.
 
 | Key | Default | Description |
 |---|---|---|
@@ -105,8 +107,8 @@ Metrics can't be switched off: they are the complete record of what aigw does ([
 
 ## Web UI
 
-A read-only, live view of what aigw is doing, served from the binary, with its own users ([web UI](web-ui.md)). Off by
-default.
+A live view of what aigw is doing, served from the binary, with its own users ([web UI](web-ui.md)): viewers who
+change nothing, and admins who can also manage clients made in the UI. Off by default.
 
 | Key | Default | Description |
 |---|---|---|
@@ -120,7 +122,7 @@ default.
 | `ui.auth.users[].basic.username` | none | The username to log in with, unique among UI users. |
 | `ui.auth.users[].basic.password_hash` | none | The argon2id hash of the password, from `aigw hash`. People choose these, and aigw doesn't throttle failed logins: choose strong passwords (a token from `aigw token` makes a good one), and put rate limits or a firewall in front of a UI served publicly. |
 | `ui.auth.users[].bearer_token_hashes` | none | Hashes of tokens a script sends as `Authorization: Bearer <token>` to the UI's API, from `aigw token`. A user needs a password, a token, or both. |
-| `ui.auth.users[].role` | `viewer` | What the user may do. `viewer`, the only role for now, sees everything and changes nothing; write access will come with a role given on purpose, so no existing user gains it by an upgrade. |
+| `ui.auth.users[].role` | `viewer` | What the user may do. A `viewer` sees everything and changes nothing. An `admin` may also make, change and delete clients (with `store.clients`), read their audit, and reset the live view's totals and history. An admin can create API credentials, so give the role on purpose, to few people, with generated passwords. `ui.auth: none` never grants it. |
 | `ui.auth.session.idle_timeout` | `8h` | A login ends after this long unused, so a working day needs one. An open page keeps it in use. |
 | `ui.auth.session.max_lifetime` | `168h` | A login ends after this long whatever its use (a week), which bounds how long a stolen cookie works. |
 | `ui.auth.session.max_sessions` | `1000` | The most logins at once, far above any team's open browsers; past it the one used longest ago ends. It bounds the memory logins take. Sessions live in memory: a restart logs everyone out, unless `store.sessions` keeps them across a clean restart. |
@@ -377,6 +379,11 @@ switched on below, one feature at a time.
 | `store.live.flush_interval` | `5s` | How often what changed is saved: the most a crash can lose. Even at thousands of requests a second, a save every 5 s is one small transaction. |
 | `store.live.max_age` | `168h` | The longest a finished request is kept, whatever the instance: a quiet gateway's last requests over a long weekend, and a bound on how long client addresses stay on disk. |
 | `store.live.client_details` | `true` | Keep client addresses and user agents in the saved requests, as the UI shows them. `false` saves requests without them, and clears them from what earlier runs saved. |
+| `store.clients.enabled` | `false` | Let admins make clients in the web UI, kept in the store and in force at once ([store](store.md#clients)). Needs a driver. The config file's clients stay as they are, read-only in the UI. |
+| `store.clients.max_clients` | `1000` | The most clients the store holds: far above what one team manages by hand, and a bound on the series in `/metrics`. |
+| `store.clients.max_tokens` | `10` | The most tokens one client made in the UI may have: room for rotation and a few parallel deployments. |
+| `store.clients.max_description` | `500` | The longest description (and token label) of a client made in the UI, in characters. |
+| `store.clients.audit_max_age` | `8760h` | How long the audit of changes to clients is kept: a year of who changed what, the period audits usually ask about. Pruned at startup and with each change. |
 | `store.sessions.enabled` | `false` | Keep the web UI's logins across a clean restart ([store](store.md#sessions)). With it on, a restart no longer logs everyone out, so it stops being a way to end every session. Needs `ui.enabled` with users and a driver. Turning it off deletes the kept sessions at the next start. |
 
 ## Telemetry

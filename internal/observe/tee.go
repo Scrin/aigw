@@ -235,3 +235,18 @@ func (t Tee) UIRestored(kind, result string, n int) {
 	t.A.UIRestored(kind, result, n)
 	t.B.UIRestored(kind, result, n)
 }
+
+func (t Tee) UIAction(action, result string) {
+	t.A.UIAction(action, result)
+	t.B.UIAction(action, result)
+}
+
+func (t Tee) ClientsInForce(source string, n int) {
+	t.A.ClientsInForce(source, n)
+	t.B.ClientsInForce(source, n)
+}
+
+func (t Tee) ClientsHeldBack(reason string, n int) {
+	t.A.ClientsHeldBack(reason, n)
+	t.B.ClientsHeldBack(reason, n)
+}

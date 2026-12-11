@@ -530,11 +530,18 @@ func TestGolden(t *testing.T) {
 	f.hub.Ready(false)
 	f.hub.StoreRefused("api")
 	f.hub.ShuttingDown(true)
+	f.hub.SetClients([]ClientView{
+		{Name: "agent", CaptureContent: "inherit", Source: "file", Enabled: true},
+		{Name: "restricted", Backends: []string{"ollama"}, CaptureContent: "SPAN_ONLY", Source: "file", Enabled: true},
+		{Name: "ci", Backends: []string{"ollama"}, CaptureContent: "inherit", Source: "store", Enabled: false, Description: "the CI pipeline"},
+		{Name: "old", CaptureContent: "inherit", Source: "store", Enabled: true, HeldBack: "invalid"},
+	})
 	f.hub.Frame(false)
 	ev = next(t, sub)
 	golden(t, "backends.json", ev["backends"])
 	golden(t, "aliases.json", ev["aliases"])
 	golden(t, "server.json", ev["server"])
+	golden(t, "clients.json", ev["clients"])
 }
 
 func golden(t *testing.T, name string, got json.RawMessage) {

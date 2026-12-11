@@ -233,6 +233,66 @@ export interface ClientView {
   /** null: every backend. */
   backends: string[] | null
   capture_content: string
+  /** file: the config file; store: made in this UI. */
+  source: 'file' | 'store'
+  enabled: boolean
+  description?: string
+  /** Why a store client isn't loaded: the file defines one of its name, or it no longer fits the file. */
+  held_back?: 'file_defines' | 'invalid'
+}
+
+export interface ClientsEvent {
+  seq: number
+  now: string
+  clients: ClientView[]
+}
+
+/** A client as the UI's API shows it to an admin: with credentials' metadata (never a credential or its hash). */
+export interface ClientRecord {
+  name: string
+  source: 'file' | 'store'
+  enabled: boolean
+  description?: string
+  backends: string[] | null
+  max_request_body?: number
+  forward_usage?: string
+  sees_costs?: boolean
+  capture_content?: string
+  held_back?: 'file_defines' | 'invalid'
+  why?: string
+  revision?: number
+  created?: string
+  created_by?: string
+  updated?: string
+  updated_by?: string
+  tokens?: TokenRecord[]
+  basic_username?: string
+}
+
+export interface TokenRecord {
+  id: string
+  label?: string
+  created: string
+  created_by: string
+}
+
+export interface ClientList {
+  /** Whether clients can be made here (store.clients). */
+  editable: boolean
+  admin: boolean
+  clients: ClientRecord[]
+}
+
+export interface AuditEntry {
+  id: number
+  at: string
+  user: string
+  via: string
+  client_address: string
+  action: string
+  target: string
+  result: string
+  detail: { fields?: string[]; credential?: string; given?: string; token?: string; error?: string }
 }
 
 export interface Relaxation {

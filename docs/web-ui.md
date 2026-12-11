@@ -1,6 +1,7 @@
 # The web UI
 
-aigw can serve a web UI that shows what it's doing as it happens. It's read-only: it changes nothing in aigw. Without a
+aigw can serve a web UI that shows what it's doing as it happens. For viewers it's read-only; admins can also manage
+clients made in the UI and reset the totals ([store](store.md#clients)). Without a
 store it keeps nothing between restarts, so every total is since aigw started; a store can keep the view and the
 logins across restarts ([store](store.md#the-live-view)). It's off by default; `ui.enabled: true` and
 `ui.auth` turn it on ([configuration](configuration.md#web-ui)).
@@ -47,8 +48,13 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
 - **Backends:** each backend's state and last discovery poll, requests in flight, rates, failures, p50 and p95
   latency, retries, tokens and cost; a backend opens to its chart, its attempts by outcome and retries by what
   failed, its models with their figures, and the aliases that point at it.
-- **Clients:** each client's backends and capture mode, requests in flight, rates, refusals by reason, tokens, cost
-  and when it was last seen.
+- **Clients:** each client's source (config file or web UI), state (disabled, or held back and why), backends and
+  capture mode, requests in flight, rates, refusals by reason, tokens, cost
+  and when it was last seen. For admins, with `store.clients`: a new client (its
+  settings, and a token, a Basic username and password, or both, each typed, generated or given as its hash), and for
+  each client made in the UI its settings, tokens, password, an export as YAML for the config file, and deletion
+  (confirmed by typing its name); and the audit of every change. A credential's field is marked so the browser
+  doesn't fill in the admin's own password; a credential is shown only until it's saved.
 - **Models:** each model's requests, failures, mean duration and time to first chunk, output tokens per second,
   tokens and cost; each alias's target and whether it routes now.
 - **Status:** the version, uptime, readiness and its rule, the security relaxations, credential checks by realm and
@@ -141,7 +147,10 @@ scripts.
   still works there. `ui.auth.session.secure_cookie` can make it `always` or `never` (a security relaxation).
 - **Scripts** can use the UI's API with a UI user's token (`Authorization: Bearer <token>`) or password (Basic),
   checked on each request, without a session.
-- **Roles:** every user is a `viewer` for now, who sees everything and changes nothing.
+- **Roles:** a `viewer`, the default, sees everything and changes nothing. An `admin` may also make, change and
+  delete clients (with `store.clients`), read their audit, and reset the live view's totals and history. Roles map
+  to permissions in one table, so a later role is one row. `ui.auth: none` never grants admin: every change is then
+  refused with 403. Admins' scripts can use the same API with the user's token.
 
 aigw doesn't slow down or lock out failed logins. Choosing strong passwords is the operator's part (a token from
 `aigw token` makes a good one), and so is putting rate limits or a firewall in front of a UI served beyond a trusted

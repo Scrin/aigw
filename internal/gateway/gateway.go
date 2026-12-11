@@ -43,7 +43,9 @@ type Options struct {
 	Calls observe.Calls
 	// StoreErr reports a configured store that's down; while it is, every request is refused before authentication,
 	// as the client set in memory may lack something the store holds. nil without a store.
-	StoreErr  func() error
+	StoreErr func() error
+	// Clients is the set of clients in force, which admins can change at runtime; nil is the config file's.
+	Clients   func() *config.ClientSet
 	Telemetry *telemetry.Provider
 	Clock     clock.Clock
 	Log       *slog.Logger
@@ -55,7 +57,7 @@ type Gateway struct {
 	cfg      *config.Config
 	backends map[string]*backend.Backend
 	router   *router.Router
-	clients  map[string]config.ClientSettings
+	clients  func() *config.ClientSet
 	obs      observe.All
 	tracer   trace.Tracer
 	prop     propagation.TextMapPropagator
@@ -77,16 +79,16 @@ func New(o Options) *Gateway {
 		o.Calls = observe.NopCalls{}
 	}
 	g := &Gateway{
-		o: o, cfg: o.Config, backends: map[string]*backend.Backend{}, clients: map[string]config.ClientSettings{},
+		o: o, cfg: o.Config, backends: map[string]*backend.Backend{}, clients: o.Clients,
 		obs: o.Observer, log: logging.Or(o.Log), clk: o.Clock, capture: config.NoContent,
 		router: &router.Router{States: o.Registry, Default: o.Config.Routing.DefaultBackend, Aliases: router.Targets(o.Config.Aliases)},
 	}
 	for _, b := range o.Backends {
 		g.backends[b.Name] = b
 	}
-	for i := range o.Config.Clients {
-		c := &o.Config.Clients[i]
-		g.clients[c.Name] = o.Config.ClientSettings(c)
+	if g.clients == nil {
+		set := o.Config.FileClientSet()
+		g.clients = func() *config.ClientSet { return set }
 	}
 	if o.Telemetry != nil {
 		g.tracer, g.prop = o.Telemetry.Tracer, o.Telemetry.Propagator
@@ -245,7 +247,8 @@ func (rq *request) authenticate() bool {
 		return false
 	}
 	rq.client = o.Client
-	rq.cs = rq.g.clients[o.Client]
+	// The client's settings as they are now: a request keeps them to its end, whatever an admin changes meanwhile.
+	rq.cs, _ = rq.g.clients().Settings(o.Client)
 	span.SetAttributes(attribute.String("aigw.client", o.Client))
 	return true
 }

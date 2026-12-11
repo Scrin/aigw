@@ -40,7 +40,13 @@ type Health struct {
 
 	mu    sync.Mutex
 	since time.Time
+	// beforeUp runs before a store that was down is marked up again: aigw reloads what it serves from the store.
+	beforeUp func(ctx context.Context) error
 }
+
+// BeforeUp sets what must succeed before a store that was down is up again, such as reloading the clients: until it
+// does, the store stays down. It's set once, before Run.
+func (h *Health) BeforeUp(f func(ctx context.Context) error) { h.beforeUp = f }
 
 func newHealth(s Store, in *instrument, interval, timeout time.Duration, obs observe.Store, clk clock.Clock, log *slog.Logger, onChange func(bool)) *Health {
 	h := &Health{
@@ -132,6 +138,12 @@ func (h *Health) Check(ctx context.Context) error {
 		return h.Err()
 	}
 	h.obs.StorePinged(h.clk.Now(), d.res.Size)
+	if h.down.Load() != nil && h.beforeUp != nil {
+		if err := h.beforeUp(ctx); err != nil {
+			h.set(fmt.Errorf("%w: it answers again, but reloading what aigw serves from it failed: %w", ErrUnavailable, err))
+			return h.Err()
+		}
+	}
 	h.set(nil)
 	return nil
 }

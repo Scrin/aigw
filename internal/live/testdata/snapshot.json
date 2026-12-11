@@ -33,14 +33,18 @@
     {
       "name": "agent",
       "backends": null,
-      "capture_content": "inherit"
+      "capture_content": "inherit",
+      "source": "file",
+      "enabled": true
     },
     {
       "name": "restricted",
       "backends": [
         "ollama"
       ],
-      "capture_content": "SPAN_ONLY"
+      "capture_content": "SPAN_ONLY",
+      "source": "file",
+      "enabled": true
     }
   ],
   "backends": [

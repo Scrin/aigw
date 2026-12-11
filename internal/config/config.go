@@ -337,11 +337,15 @@ type UIUser struct {
 	Role string `yaml:"role"`
 }
 
-// The UI roles. A viewer sees everything and changes nothing; write access will come with a role given on purpose.
-const RoleViewer = "viewer"
+// The UI roles. A viewer sees everything and changes nothing; an admin may also manage clients (store.clients) and
+// reset the kept live view. admin is given on purpose: no user gains it by an upgrade.
+const (
+	RoleViewer = "viewer"
+	RoleAdmin  = "admin"
+)
 
 // UIRoles lists the roles.
-var UIRoles = []string{RoleViewer}
+var UIRoles = []string{RoleViewer, RoleAdmin}
 
 // EffectiveRole is the user's role, the default filled in.
 func (u UIUser) EffectiveRole() string {
@@ -513,6 +517,19 @@ type Store struct {
 	SQLite       StoreSQLite   `yaml:"sqlite"`
 	Live         StoreLive     `yaml:"live"`
 	Sessions     StoreSessions `yaml:"sessions"`
+	Clients      StoreClients  `yaml:"clients"`
+}
+
+// StoreClients lets admins make clients in the web UI, kept in the store and in force at once.
+type StoreClients struct {
+	Enabled bool `yaml:"enabled"`
+	// MaxClients bounds the store's clients, and with them the metrics' series.
+	MaxClients int `yaml:"max_clients"`
+	// MaxTokens bounds one client's tokens; MaxDescription its description, in characters.
+	MaxTokens      int `yaml:"max_tokens"`
+	MaxDescription int `yaml:"max_description"`
+	// AuditMaxAge is how long the audit of changes to clients is kept.
+	AuditMaxAge Duration `yaml:"audit_max_age"`
 }
 
 // StoreLive keeps the web UI's live view across restarts: the recent requests, the totals and the history.
@@ -734,6 +751,16 @@ func Default() *Config {
 				MaxAge: Duration(7 * 24 * time.Hour),
 				// The requests as the UI shows them.
 				ClientDetails: true,
+			},
+			Clients: StoreClients{
+				// Far above what one team manages by hand, and a bound on the series in /metrics.
+				MaxClients: 1000,
+				// Room for rotation and a few parallel deployments.
+				MaxTokens: 10,
+				// A sentence or two about who uses the client.
+				MaxDescription: 500,
+				// A year of who changed what, the period audits usually ask about.
+				AuditMaxAge: Duration(365 * 24 * time.Hour),
 			},
 		},
 		Logging: Logging{Level: "info", Format: "json", RequestLine: true},

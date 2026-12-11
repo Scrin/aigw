@@ -20,7 +20,7 @@ import (
 
 // SchemaVersion is the schema this aigw knows. Every provider's migrations reach it, and a store at a newer version
 // is refused: going back means restoring the copy taken before the migration.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // The errors a provider reports, which callers tell apart with errors.Is.
 var (
@@ -109,6 +109,85 @@ type Store interface {
 	Live() Live
 	// Sessions keeps the web UI's sessions across a clean restart.
 	Sessions() Sessions
+	// Clients keeps the clients made in the web UI, and the audit of changes to them.
+	Clients() Clients
+}
+
+// Clients keeps the clients made in the web UI, shared by every instance on the store, and the audit of every change
+// to them. The store checks what it can (unique names, token hashes and Basic usernames, revisions); validating a
+// client against the config is internal/clients's.
+type Clients interface {
+	// List is every client, by name, and the clients' revision.
+	List(ctx context.Context) ([]Client, int64, error)
+	// Revision changes with every write, so another instance can tell its copy is stale.
+	Revision(ctx context.Context) (int64, error)
+	// Create adds a client, with its audit entry, in one transaction: ErrConflict when its name, one of its token
+	// hashes or its Basic username is taken. It returns the client as kept, its revision set.
+	Create(ctx context.Context, c Client, a AuditEntry) (Client, error)
+	// Update replaces a client's fields and credentials if its revision is still ifRevision (ErrConflict otherwise,
+	// ErrNotFound without the client), with its audit entry, in one transaction.
+	Update(ctx context.Context, c Client, ifRevision int64, a AuditEntry) (Client, error)
+	// Delete removes a client and its tokens if its revision is still ifRevision, with its audit entry.
+	Delete(ctx context.Context, name string, ifRevision int64, a AuditEntry) error
+	// Record writes an audit entry on its own: a change refused before it reached the store.
+	Record(ctx context.Context, a AuditEntry) error
+	// Audit reads entries, newest first.
+	Audit(ctx context.Context, q AuditQuery) ([]AuditEntry, error)
+	// PruneAudit deletes the entries from before a time, and says how many.
+	PruneAudit(ctx context.Context, before time.Time) (int, error)
+}
+
+// Client is a client made in the web UI.
+type Client struct {
+	Name        string
+	Description string
+	Enabled     bool
+	// Backends are the backends it may use; nil is every one.
+	Backends []string
+	// MaxRequestBody, ForwardUsage and SeesCosts override the global settings when set.
+	MaxRequestBody *int64
+	ForwardUsage   string
+	SeesCosts      *bool
+	Tokens         []Token
+	Basic          *Basic
+	Created        time.Time
+	CreatedBy      string
+	Updated        time.Time
+	UpdatedBy      string
+	// Revision is set by the store: it changes with every write to the client.
+	Revision int64
+}
+
+// Token is one of a client's bearer tokens, as its hash: never the token.
+type Token struct {
+	ID, Hash, Label string
+	Created         time.Time
+	CreatedBy       string
+}
+
+// Basic is a client's Basic username and the argon2id hash of its password.
+type Basic struct {
+	Username, PasswordHash string
+}
+
+// AuditEntry is one change to clients, or one refused: who, from where, what, and how it went. Detail says what
+// changed, as JSON; never a credential or its hash.
+type AuditEntry struct {
+	ID            int64
+	At            time.Time
+	User, Via     string
+	ClientAddress string
+	Action        string
+	Target        string
+	Result        string
+	Detail        string
+}
+
+// AuditQuery is a page of the audit, newest first: at most Limit entries, before the entry with ID Before (0 for the
+// newest).
+type AuditQuery struct {
+	Before int64
+	Limit  int
 }
 
 // Live keeps the web UI's live view, per instance. Its documents are bytes that internal/live encodes and decodes:

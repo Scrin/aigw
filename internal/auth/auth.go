@@ -36,10 +36,12 @@ const (
 	ResultAnonymous   = "anonymous"
 	// ResultBusy is a password check turned away because too many were already waiting for a slot.
 	ResultBusy = "busy"
+	// ResultDisabled is a right credential of a client that's disabled; it gets the same answer as an unknown one.
+	ResultDisabled = "disabled"
 )
 
 // Results lists every result, for metrics that start every series at zero.
-var Results = []string{ResultOK, ResultMissing, ResultMalformed, ResultUnknown, ResultWrongSecret, ResultUnsupported, ResultAnonymous, ResultBusy}
+var Results = []string{ResultOK, ResultMissing, ResultMalformed, ResultUnknown, ResultWrongSecret, ResultUnsupported, ResultAnonymous, ResultBusy, ResultDisabled}
 
 // RetryAfter is what a client turned away as busy is told to wait, in seconds: a check takes tens of milliseconds,
 // so a second lets the queue drain.
@@ -116,6 +118,8 @@ type Identity struct {
 	Name        string
 	TokenHashes []string
 	Basic       *config.Basic
+	// Disabled refuses the client's credentials, as ResultDisabled.
+	Disabled bool
 }
 
 // Options configure an Authenticator.
@@ -135,11 +139,11 @@ type Options struct {
 	Clock    clock.Clock
 }
 
-// Authenticator checks credentials for one realm.
+// Authenticator checks credentials for one realm. Its identities can be swapped at runtime (SetIdentities): a
+// request checks against the table in force when it arrives.
 type Authenticator struct {
 	realm     string
-	tokens    map[[32]byte]string
-	users     map[string]user
+	t         atomic.Pointer[table]
 	anonymous string
 	open      bool
 	cache     *cache
@@ -148,12 +152,80 @@ type Authenticator struct {
 	waiting   atomic.Int64
 	obs       observe.Auth
 	clk       clock.Clock
-	dummy     *Hash
+}
+
+// table is one set of identities, immutable once built.
+type table struct {
+	tokens map[[32]byte]ident
+	users  map[string]user
+	// dummy is a hash of the users' cost, checked for an unknown user so it takes as long as a known one.
+	dummy *Hash
+}
+
+type ident struct {
+	client   string
+	disabled bool
 }
 
 type user struct {
-	client string
-	hash   *Hash
+	client   string
+	hash     *Hash
+	disabled bool
+}
+
+// buildTable parses identities' hashes into a table, so a bad one fails before it's in force.
+func buildTable(ids []Identity) (*table, error) {
+	t := &table{tokens: map[[32]byte]ident{}, users: map[string]user{}}
+	for _, id := range ids {
+		for _, h := range id.TokenHashes {
+			sum, err := ParseTokenHash(h)
+			if err != nil {
+				return nil, err
+			}
+			t.tokens[sum] = ident{client: id.Name, disabled: id.Disabled}
+		}
+		if id.Basic != nil {
+			h, err := ParseHash(id.Basic.PasswordHash)
+			if err != nil {
+				return nil, err
+			}
+			t.users[id.Basic.Username] = user{client: id.Name, hash: h, disabled: id.Disabled}
+			if t.dummy == nil {
+				t.dummy = h.dummy()
+			}
+		}
+	}
+	return t, nil
+}
+
+// SetIdentities puts a new set of identities in force at once, for the requests that arrive from now on.
+func (a *Authenticator) SetIdentities(ids []Identity) error {
+	t, err := buildTable(ids)
+	if err != nil {
+		return err
+	}
+	a.t.Store(t)
+	return nil
+}
+
+// DropCached forgets the cached password checks of clients, as when their credentials change or they're disabled or
+// deleted: their next request is checked again, so a revoked password stops working at once.
+func (a *Authenticator) DropCached(clients ...string) {
+	if a.cache != nil && len(clients) > 0 {
+		a.cache.dropClients(clients)
+	}
+}
+
+// HashPassword hashes a password with argon2id, as aigw hash does, under the same concurrency bound as password
+// checks, so hashing can't take more memory than checking can.
+func (a *Authenticator) HashPassword(ctx context.Context, password string) (string, error) {
+	select {
+	case a.sem <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-a.sem }()
+	return HashPassword(password)
 }
 
 // New builds an Authenticator. Hashes are parsed here, so a bad one fails at startup.
@@ -170,30 +242,14 @@ func New(o Options) (*Authenticator, error) {
 		o.Concurrency = runtime.GOMAXPROCS(0)
 	}
 	a := &Authenticator{
-		realm: o.Realm, tokens: map[[32]byte]string{}, users: map[string]user{}, anonymous: o.Anonymous, open: o.Open,
+		realm: o.Realm, anonymous: o.Anonymous, open: o.Open,
 		sem: make(chan struct{}, o.Concurrency), queue: int64(o.Queue), obs: o.Observer, clk: o.Clock,
 	}
 	if o.CacheTTL > 0 && o.CacheSize > 0 {
 		a.cache = newCache(o.CacheSize, o.CacheTTL, o.Clock, o.Observer)
 	}
-	for _, id := range o.Identities {
-		for _, h := range id.TokenHashes {
-			sum, err := ParseTokenHash(h)
-			if err != nil {
-				return nil, err
-			}
-			a.tokens[sum] = id.Name
-		}
-		if id.Basic != nil {
-			h, err := ParseHash(id.Basic.PasswordHash)
-			if err != nil {
-				return nil, err
-			}
-			a.users[id.Basic.Username] = user{client: id.Name, hash: h}
-			if a.dummy == nil {
-				a.dummy = h.dummy()
-			}
-		}
+	if err := a.SetIdentities(o.Identities); err != nil {
+		return nil, err
 	}
 	return a, nil
 }
@@ -220,8 +276,11 @@ func (a *Authenticator) check(ctx context.Context, c Credential) Outcome {
 	case c.Malformed:
 		return Outcome{Result: ResultMalformed, Scheme: c.Scheme}
 	case c.Scheme == SchemeBearer:
-		if client, ok := a.tokens[sha256.Sum256([]byte(c.Token))]; ok {
-			return Outcome{Client: client, Result: ResultOK, Scheme: SchemeBearer}
+		if id, ok := a.t.Load().tokens[sha256.Sum256([]byte(c.Token))]; ok {
+			if id.disabled {
+				return Outcome{Result: ResultDisabled, Scheme: SchemeBearer}
+			}
+			return Outcome{Client: id.client, Result: ResultOK, Scheme: SchemeBearer}
 		}
 		return Outcome{Result: ResultUnknown, Scheme: SchemeBearer}
 	default:
@@ -239,11 +298,12 @@ func (a *Authenticator) checkBasic(ctx context.Context, c Credential) Outcome {
 		}
 		o.Cache = "miss"
 	}
-	u, known := a.users[c.Username]
+	t := a.t.Load()
+	u, known := t.users[c.Username]
 	h := u.hash
 	if !known {
 		// Check against a hash of the same cost anyway, so a missing user takes as long as a wrong password.
-		h = a.dummy
+		h = t.dummy
 	}
 	if h == nil {
 		o.Result = ResultUnknown
@@ -280,6 +340,8 @@ func (a *Authenticator) checkBasic(ctx context.Context, c Credential) Outcome {
 	switch {
 	case !known:
 		result = ResultUnknown
+	case match && u.disabled:
+		result = ResultDisabled
 	case match:
 		result = ResultOK
 	}

@@ -234,3 +234,47 @@ func matchAny(patterns []string, id string) bool {
 	}
 	return false
 }
+
+// The sources of clients: the config file, or the store (made in the web UI).
+const (
+	SourceFile  = "file"
+	SourceStore = "store"
+)
+
+// ClientSet is the clients in force: the config file's and those made in the web UI. It's immutable once built, and
+// swapped whole when an admin changes a client, so a request keeps the settings it started with.
+type ClientSet struct {
+	// Clients are every client in force, the file's first, each once.
+	Clients []Client
+	// Source is each client's, by name; Disabled marks clients whose credentials are refused.
+	Source   map[string]string
+	Disabled map[string]bool
+	settings map[string]ClientSettings
+}
+
+// NewClientSet builds a set from clients, the file's first, with their sources and which are disabled.
+func (c *Config) NewClientSet(clients []Client, source map[string]string, disabled map[string]bool) *ClientSet {
+	s := &ClientSet{Clients: clients, Source: source, Disabled: disabled, settings: map[string]ClientSettings{}}
+	if s.Source == nil {
+		s.Source = map[string]string{}
+	}
+	if s.Disabled == nil {
+		s.Disabled = map[string]bool{}
+	}
+	for i := range clients {
+		s.settings[clients[i].Name] = c.ClientSettings(&clients[i])
+		if s.Source[clients[i].Name] == "" {
+			s.Source[clients[i].Name] = SourceFile
+		}
+	}
+	return s
+}
+
+// FileClientSet is the config file's clients alone, as aigw has without store.clients.
+func (c *Config) FileClientSet() *ClientSet { return c.NewClientSet(c.Clients, nil, nil) }
+
+// Settings is a client's settings, merged with the global ones.
+func (s *ClientSet) Settings(name string) (ClientSettings, bool) {
+	cs, ok := s.settings[name]
+	return cs, ok
+}

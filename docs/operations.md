@@ -159,6 +159,11 @@ With a store configured ([store](store.md)), aigw needs it to run, so it needs t
 outlives the container, one aigw per SQLite file (one replica, `strategy: Recreate`), no network filesystem, and
 backups. aigw copies an SQLite store before migrating it, so an upgrade can be undone by putting the copy back.
 
+With `store.clients`, the store holds API clients' credential hashes and the audit of who changed them: give its
+volume and backups the access control you give the config file. A web UI `admin` can create API credentials that
+work at once: give the role on purpose, to few people, with generated passwords, and watch
+`aigw_ui_actions_total` and the `ui action` NOTICE lines.
+
 ## Shutdown
 
 On SIGTERM or SIGINT aigw stops accepting connections, turns `/readyz` to 503, and lets requests finish for
@@ -169,7 +174,8 @@ sent before the process exits. A separate `/metrics` listener stays up until the
 ## Secrets
 
 - Client and `/metrics` credentials exist only as hashes: `aigw token` makes a token and its hash, `aigw hash` hashes a
-  password read from stdin (never from an argument, so it can't land in shell history).
+  password read from stdin (never from an argument, so it can't land in shell history). Clients made in the web UI
+  are stored only as hashes too; their tokens and passwords are shown in the browser until saved, never again.
 - Backend credentials, fixed header values and OTLP headers are read from files or environment variables at startup,
   never written in the config. A missing one stops startup.
 - Nothing secret is logged at any level, or put on spans or events.

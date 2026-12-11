@@ -69,15 +69,17 @@ let a client grow the series without bound. The SERVER span's name and `http.req
 
 `realm` is `api`, `metrics` or `ui` (the web UI's logins and scripts); `scheme` is `bearer`, `basic` or `none`; `result` is `ok`, `missing`, `malformed`,
 `unknown` (no such token or user), `wrong_secret`, `unsupported_scheme`, `anonymous` (a request without
-credentials served as the anonymous client) or `busy` (a password check turned away because
-`auth.password_check_queue` checks were already waiting).
+credentials served as the anonymous client), `busy` (a password check turned away because
+`auth.password_check_queue` checks were already waiting) or `disabled` (a right credential of a client an admin
+disabled in the web UI; it gets the same answer as an unknown one). A cache entry is evicted for `expired`,
+`capacity`, or `changed` (its client's credentials changed, or it was disabled or deleted, in the web UI).
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
 | `aigw_auth_attempts_total` | counter | `realm`, `scheme`, `result` | Every credential check, by realm (api, metrics, ui), scheme and result. |
 | `aigw_auth_cache_lookups_total` | counter | `result` | Lookups in the Basic-auth verification cache, by result (hit, miss). |
 | `aigw_auth_cache_entries` | gauge |  | Entries in the Basic-auth verification cache. |
-| `aigw_auth_cache_evictions_total` | counter | `reason` | Entries dropped from the Basic-auth verification cache, by reason (expired, capacity). |
+| `aigw_auth_cache_evictions_total` | counter | `reason` | Entries dropped from the Basic-auth verification cache, by reason (expired, capacity, changed). |
 | `aigw_password_check_duration_seconds` | histogram | `result` | argon2id password checks, by result. |
 | `aigw_password_checks_waiting` | gauge |  | Password checks queued behind the concurrency bound. |
 | `aigw_password_check_wait_seconds` | histogram |  | Time password checks spent queued behind the concurrency bound. |
@@ -271,13 +273,24 @@ The web UI's own work ([web UI](web-ui.md)); its routes are in the [HTTP](#http)
 A stream is refused for `limit` (`ui.stream.max_streams` open). It ends for `client_gone` (the page went),
 `slow` (it fell `ui.stream.buffer` frames behind), `session_ended` (logout or expiry), `shutdown`, or
 `write_timeout` (a write didn't complete within `server.write_timeout`). `event` is `snapshot`, `requests`,
-`stats`, `backends`, `aliases`, `server`, `ping` or `bye` ([the stream](web-ui.md#the-stream)).
+`stats`, `backends`, `aliases`, `server`, `clients`, `ping` or `bye` ([the stream](web-ui.md#the-stream)).
 
 With a kept view ([store](store.md#the-live-view)), `kind` on `aigw_ui_restored_total` is `requests`, `groups`
 (totals), `slots` (history) or `sessions`, and `result` is `restored` or `dropped`: removed from the config,
 unreadable, too old, or kept at another `ui.history.resolution`; a session expired, or its user removed or with
 other credentials. `aigw_ui_persist_dropped_total` growing means saves keep failing while the store answers pings
 (the store's operations say why); the shipped rules' `AigwLiveViewNotSaved` watches the last save's time.
+
+Admins' actions ([store](store.md#clients)): `action` is `client_create`, `client_update`, `client_delete`,
+`token_add`, `token_revoke`, `basic_set`, `basic_remove`, `credential_generate` or `live_reset`, and `result` is
+`ok`, `invalid` (refused: what to change is in the answer), `conflict` (the client changed since it was read, or its
+name is taken), `forbidden` (the user isn't an admin), `not_found` or `store_error` (the store didn't write it;
+nothing changed). `source` on `aigw_clients` is `file` or `store`; `reason` on `aigw_clients_held_back` is
+`file_defines` (the config file defines a client of that name, and the file's wins) or `invalid` (it no longer fits
+the file).
+
+When an admin deletes a client, its series go with it, so `/metrics` doesn't grow as clients come and go:
+`sum(rate(…))` is unaffected, but a sum of raw counters drops by the deleted client's counts.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
@@ -294,6 +307,9 @@ other credentials. `aigw_ui_persist_dropped_total` growing means saves keep fail
 | `aigw_ui_persist_pending` | gauge |  | Finished requests waiting for the next save of the kept live view (store.live). |
 | `aigw_ui_persist_dropped_total` | counter |  | Finished requests dropped unsaved because saves of the kept live view kept failing. |
 | `aigw_ui_persist_last_save_timestamp_seconds` | gauge |  | When the last save of the kept live view succeeded, as a Unix time. |
+| `aigw_ui_actions_total` | counter | `action`, `result` | Admin actions in the web UI, by action and result. |
+| `aigw_clients` | gauge | `source` | Clients in force, by source (file: the config file; store: made in the web UI). |
+| `aigw_clients_held_back` | gauge | `reason` | Clients in the store not loaded, by reason. |
 | `aigw_ui_restored_total` | counter | `kind`, `result` | What startup brought back of the kept live view and sessions, by kind (requests, groups, slots, sessions) and result (restored, dropped). |
 
 What a change means: `unknown_host` means someone reaches an open UI by a name it doesn't know (add it to
@@ -308,8 +324,9 @@ The store, when aigw has one ([store](store.md)); its series exist only with `st
 
 `operation` is `open` (opening the store at startup, its lock included), `migrate` (one migration applied), `backup`
 (the copy taken before migrating an existing store), `ping` (the health check's heartbeat write), `live_load`,
-`live_save` and `live_reset` (the web UI's kept live view), or `sessions_save`, `sessions_load` and
-`sessions_clear` (its kept sessions). `outcome` is
+`live_save` and `live_reset` (the web UI's kept live view), `sessions_save`, `sessions_load` and
+`sessions_clear` (its kept sessions), `clients_load`, `clients_revision`, `client_create`, `client_update` and
+`client_delete` (clients made in the web UI), or `audit_record`, `audit_read` and `audit_prune` (their audit). `outcome` is
 `ok`, `error`, `timeout` (past `store.timeout`, or a ping past `store.ping_timeout`), `conflict` (a change that
 conflicts with what the store holds), `not_found` (about something it doesn't hold) or `locked` (another aigw holds
 the store). `surface` is where a request was refused while the store was down: `api`, `metrics`, `ui_action` (a web
