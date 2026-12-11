@@ -25,8 +25,8 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
   Prompts and responses can be captured, by the operator's decision only.
 - **A live web UI.** Requests in flight and just finished, tokens, rates, latency, costs, backends and clients, as
   they happen, over one stream per page; read-only, with its own users, off by default ([web UI](docs/web-ui.md)).
-- **Stateless unless you want state.** No database by default. An optional store (SQLite) keeps state across
-  restarts; with one, aigw runs only while it works ([store](docs/store.md)).
+- **Stateless unless you want state.** No database by default. An optional store (SQLite) keeps the web UI's view
+  and logins across restarts; with one, aigw runs only while it works ([store](docs/store.md)).
 - **Configurable, with sane defaults.** A ten-line config works and is secure; nearly every limit, timeout, retry and
   switch can be changed, per backend or per client where it makes sense.
 - **Room to grow.** The core doesn't depend on any one API: Anthropic-compatible clients and backends, with

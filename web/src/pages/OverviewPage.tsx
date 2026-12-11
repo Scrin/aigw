@@ -9,12 +9,13 @@ import {
   formatCompact,
   formatCosts,
   formatCount,
+  formatFull,
   formatPercent,
   formatRate,
   formatSeconds,
   formatUptime,
 } from '../lib/format'
-import { perSecond, sum, timesOf } from '../lib/groups'
+import { downtime, perSecond, sum, timesOf } from '../lib/groups'
 import { useNow } from '../lib/now'
 import { useLive } from '../store/live'
 
@@ -38,6 +39,7 @@ export default function OverviewPage() {
   const lat = g.latency
   const res = server.resolution
   const times = timesOf(history)
+  const gap = server ? downtime(server) : undefined
   // A finished request opens on the Finished tab, so closing it leaves the list it's in.
   const pick = (id: string) => navigate(`/requests?id=${encodeURIComponent(id)}`)
   const pickFinished = (id: string) => navigate(`/requests?view=finished&id=${encodeURIComponent(id)}`)
@@ -66,7 +68,13 @@ export default function OverviewPage() {
         />
       </div>
 
-      <Panel title={`Since aigw started, ${formatUptime(server.started, now)} ago`}>
+      <Panel
+        title={
+          server.kept
+            ? `Since ${formatFull(server.since)} (aigw up ${formatUptime(server.started, now)})`
+            : `Since aigw started, ${formatUptime(server.started, now)} ago`
+        }
+      >
         <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
           <div>
             <dt className="text-xs text-zinc-500">Requests</dt>
@@ -108,6 +116,7 @@ export default function OverviewPage() {
         <LineChart
           title="Requests per second"
           times={times}
+          gap={gap}
           format={formatRate}
           series={[
             { name: 'ended', color: 'var(--chart-1)', values: perSecond(history, res, (s) => s.requests) },
@@ -118,6 +127,7 @@ export default function OverviewPage() {
         <LineChart
           title="Tokens per second"
           times={times}
+          gap={gap}
           format={formatRate}
           series={[
             { name: 'in', color: 'var(--chart-3)', values: perSecond(history, res, (s) => s.input) },
@@ -127,6 +137,7 @@ export default function OverviewPage() {
         <LineChart
           title="In flight"
           times={times}
+          gap={gap}
           format={formatCount}
           series={[
             { name: 'requests', color: 'var(--chart-5)', values: history.map((s) => s.active) },

@@ -253,7 +253,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	role := a.role(o.Client)
-	id, _ := a.o.Sessions.Create(o.Client, role)
+	id, _ := a.o.Sessions.Create(o.Client, role, a.fingerprint(o.Client))
 	http.SetCookie(w, a.cookie(r, id, 0))
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("aigw.ui.user", o.Client))
 	a.log.Log(ctx, logging.LevelNotice, "ui login", "user", o.Client, "client_address", api.ClientAddress(ctx))

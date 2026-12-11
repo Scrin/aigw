@@ -18,15 +18,32 @@ import (
 // Store is one in-memory store. It outlives the opens of it, as a file does, so reopening finds what an earlier open
 // left; like a file, only one open at a time may hold it.
 type Store struct {
-	mu      sync.Mutex
-	held    bool
-	version int
-	id      string
-	created time.Time
+	mu       sync.Mutex
+	held     bool
+	version  int
+	id       string
+	created  time.Time
+	live     map[string]*liveView
+	sessions map[string][]store.Session
+}
+
+// liveView is one instance's kept view.
+type liveView struct {
+	meta     store.LiveMeta
+	requests map[uint64]store.LiveRecord
+	groups   map[[2]string]store.LiveGroup
+	slots    map[liveSlotKey]store.LiveSlot
+}
+
+type liveSlotKey struct {
+	kind, name string
+	at         time.Time
 }
 
 // New makes an empty store.
-func New() *Store { return &Store{} }
+func New() *Store {
+	return &Store{live: map[string]*liveView{}, sessions: map[string][]store.Session{}}
+}
 
 // SetSchemaVersion makes the store look migrated to v, as by a later aigw.
 func (s *Store) SetSchemaVersion(v int) {

@@ -508,9 +508,29 @@ type Store struct {
 	// Timeout bounds each store operation.
 	Timeout Duration `yaml:"timeout"`
 	// PingInterval is how often the store is checked; PingTimeout how long a check may take before it counts as failed.
-	PingInterval Duration    `yaml:"ping_interval"`
-	PingTimeout  Duration    `yaml:"ping_timeout"`
-	SQLite       StoreSQLite `yaml:"sqlite"`
+	PingInterval Duration      `yaml:"ping_interval"`
+	PingTimeout  Duration      `yaml:"ping_timeout"`
+	SQLite       StoreSQLite   `yaml:"sqlite"`
+	Live         StoreLive     `yaml:"live"`
+	Sessions     StoreSessions `yaml:"sessions"`
+}
+
+// StoreLive keeps the web UI's live view across restarts: the recent requests, the totals and the history.
+type StoreLive struct {
+	Enabled bool `yaml:"enabled"`
+	// Instance is the name this aigw's view is kept under, and its sessions; it matters when instances share a store.
+	Instance string `yaml:"instance"`
+	// FlushInterval is how often what changed is saved: the most a crash can lose.
+	FlushInterval Duration `yaml:"flush_interval"`
+	// MaxAge is how long a finished request is kept at most.
+	MaxAge Duration `yaml:"max_age"`
+	// ClientDetails keeps client addresses and user agents in the saved requests.
+	ClientDetails bool `yaml:"client_details"`
+}
+
+// StoreSessions keeps the web UI's sessions across a clean restart.
+type StoreSessions struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // The store drivers.
@@ -706,6 +726,15 @@ func Default() *Config {
 			PingTimeout: Duration(5 * time.Second),
 			// How long a write waits for SQLite's own lock, as during a checkpoint, before it fails.
 			SQLite: StoreSQLite{BusyTimeout: Duration(5 * time.Second)},
+			Live: StoreLive{
+				Instance: "default",
+				// The most a crash can lose; a save every 5 s is one small transaction at any traffic.
+				FlushInterval: Duration(5 * time.Second),
+				// A quiet gateway's last requests over a long weekend, and a bound on how long client addresses stay.
+				MaxAge: Duration(7 * 24 * time.Hour),
+				// The requests as the UI shows them.
+				ClientDetails: true,
+			},
 		},
 		Logging: Logging{Level: "info", Format: "json", RequestLine: true},
 	}

@@ -71,3 +71,25 @@ func (r *ring) rates(now time.Time, w time.Duration) Rates {
 		Input: float64(sum.Input) / sec, Output: float64(sum.Output) / sec, Chunks: float64(sum.Chunks) / sec,
 	}
 }
+
+// kept are the slots that start in [from, to) that something was recorded in, oldest first: the ones worth saving.
+func (r *ring) kept(from, to time.Time) []Slot {
+	var out []Slot
+	for _, s := range r.between(from, to) {
+		if s.Requests|s.Errors|s.Rejected|s.Input|s.Output|s.Chunks != 0 || len(s.Cost) > 0 || s.Active != 0 || s.Streams != 0 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// put puts back a slot kept from before a restart, if it's still within the ring's reach of now, and reports whether
+// it was.
+func (r *ring) put(s Slot, now time.Time) bool {
+	start := s.At.Truncate(r.step)
+	if !start.Equal(s.At) || start.After(now) || !start.After(now.Add(-r.span()-r.step)) {
+		return false
+	}
+	r.slots[int((start.UnixNano()/int64(r.step))%int64(len(r.slots)))] = s
+	return true
+}

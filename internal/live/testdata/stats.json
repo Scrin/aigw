@@ -350,7 +350,13 @@
           "ok": 1
         }
       },
-      "refused": {}
+      "refused": {},
+      "live": {
+        "last_save": "2026-12-09T10:00:02.25Z",
+        "pending": 0,
+        "failed_saves": 0,
+        "dropped": 0
+      }
     }
   }
 }

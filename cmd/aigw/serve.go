@@ -149,6 +149,8 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	ready := func() bool {
 		return (storeErr == nil || storeErr() == nil) && registry.Ready(cfg.Server.Readiness)
 	}
+	var st *store.Handle
+	storeLog := root.Component(logging.Store)
 	if cfg.Store.Driver != "" {
 		ds := h.drivers
 		if ds == nil {
@@ -158,13 +160,13 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		if tel.TracesEnabled {
 			tracer = provider.Tracer
 		}
-		st, err := store.Open(ctx, store.OpenOptions{
+		st, err = store.Open(ctx, store.OpenOptions{
 			Config: cfg, Drivers: ds, Observer: obs, Clock: clk, Log: root.Component(logging.Store), Tracer: tracer,
 			TraceBackground: cfg.Telemetry.Traces.Store, Version: version.String(),
 			OnChange: func(bool) { obs.Ready(ready()) },
 		})
 		if err != nil {
-			root.Component(logging.Store).Log(ctx, logging.LevelCritical, "store unavailable", "err", err)
+			storeLog.Log(ctx, logging.LevelCritical, "store unavailable", "err", err)
 			return err
 		}
 		storeErr = st.Health().Err
@@ -176,9 +178,22 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 			stopHealth()
 			<-healthDone
 			if err := st.Close(); err != nil {
-				root.Component(logging.Store).Warn("closing the store", "err", err)
+				storeLog.Warn("closing the store", "err", err)
 			}
 		}()
+		// The kept live view comes back before anything listens.
+		if hub != nil && cfg.Store.Live.Enabled {
+			hub.SetStore(st.Live())
+			if err := startupRead(ctx, st, storeLog, "restoring the kept live view", hub.Restore(ctx)); err != nil {
+				return err
+			}
+		}
+		// Sessions are kept only while they're wanted: turning store.sessions off ends the ones kept.
+		if !cfg.Store.Sessions.Enabled {
+			if err := startupRead(ctx, st, storeLog, "clearing the kept sessions", st.Sessions().Clear(ctx)); err != nil {
+				return err
+			}
+		}
 	}
 
 	apiAuth, err := auth.ForAPI(cfg, obs, clk)
@@ -241,6 +256,13 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		if err != nil {
 			return err
 		}
+		if st != nil && cfg.Store.Sessions.Enabled {
+			if err := startupRead(ctx, st, storeLog, "restoring the kept sessions", web.RestoreSessions(ctx, st.Sessions())); err != nil {
+				return err
+			}
+			// Kept at a clean shutdown, after the server has stopped: a deferred call runs before the store closes.
+			defer web.SaveSessions(context.Background(), st.Sessions())
+		}
 		ui = &server.UI{Routes: web.Routes(), OnShutdown: web.Shutdown}
 		uiCtx, stopUI := context.WithCancel(ctx)
 		defer stopUI()
@@ -264,13 +286,41 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	discCtx, stopDiscovery := context.WithCancel(ctx)
 	discDone := make(chan struct{})
 	go func() { disc.Run(discCtx); close(discDone) }()
+	persistCtx, stopPersist := context.WithCancel(context.Background())
+	persistDone := make(chan struct{})
+	go func() {
+		if hub != nil {
+			hub.Persist(persistCtx)
+		}
+		close(persistDone)
+	}()
 	err = srv.Run(ctx, h.listening)
 	stopDiscovery()
 	<-discDone
+	// The last save of the kept view, once every request has ended.
+	stopPersist()
+	<-persistDone
+	if hub != nil {
+		hub.FinalSave(context.Background())
+	}
 	log.Log(context.Background(), logging.LevelNotice, "stopped")
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
+	return nil
+}
+
+// startupRead handles a startup step that reads or writes the store: a store that's down stops aigw, as one that
+// can't be opened does; any other failure is logged, and aigw starts without what it couldn't read.
+func startupRead(ctx context.Context, st *store.Handle, log *slog.Logger, what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if herr := st.Health().Check(ctx); herr != nil {
+		log.Log(ctx, logging.LevelCritical, "store unavailable", "err", herr)
+		return fmt.Errorf("store: %w", herr)
+	}
+	log.Warn("a startup step on the store failed; starting without it", "step", what, "err", err)
 	return nil
 }
 

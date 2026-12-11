@@ -340,7 +340,7 @@ func TestSessionsRunEndsExpiredSessions(t *testing.T) {
 	defer cancel()
 	go s.Run(ctx)
 	time.Sleep(10 * time.Millisecond) // the janitor waits with nothing to wait for
-	s.Create("alice", config.RoleViewer)
+	s.Create("alice", config.RoleViewer, "")
 	deadline := time.Now().Add(2 * time.Second)
 	for s.Len() > 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)

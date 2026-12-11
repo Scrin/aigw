@@ -120,6 +120,10 @@ type Metrics struct {
 	uiStreamBytes  prometheus.Counter
 	uiFrame        prometheus.Histogram
 	uiRecent       prometheus.Gauge
+	uiPending      prometheus.Gauge
+	uiDropped      prometheus.Counter
+	uiLastSave     prometheus.Gauge
+	uiRestored     *prometheus.CounterVec
 
 	// The store.
 	storeInfo      *prometheus.GaugeVec
@@ -246,11 +250,15 @@ func New(cfg *config.Config) *Metrics {
 	m.uiStreamBytes = m.counter1("aigw_ui_stream_bytes_total", "Bytes written to web UI streams, all streams together.")
 	m.uiFrame = m.histogram1("aigw_ui_frame_duration_seconds", "Building and encoding one frame of the live view's changes, once for every stream.", pwBuckets)
 	m.uiRecent = m.gauge1("aigw_ui_recent_requests", "Finished requests the live view keeps (up to ui.recent_requests).")
+	m.uiPending = m.gauge1("aigw_ui_persist_pending", "Finished requests waiting for the next save of the kept live view (store.live).")
+	m.uiDropped = m.counter1("aigw_ui_persist_dropped_total", "Finished requests dropped unsaved because saves of the kept live view kept failing.")
+	m.uiLastSave = m.gauge1("aigw_ui_persist_last_save_timestamp_seconds", "When the last save of the kept live view succeeded, as a Unix time.")
+	m.uiRestored = m.counter("aigw_ui_restored_total", "What startup brought back of the kept live view and sessions, by kind (requests, groups, slots, sessions) and result (restored, dropped).", "kind", "result")
 
 	m.storeInfo = m.gauge("aigw_store_info", "The store aigw keeps state in, by driver; always 1. No series without a store.", "driver")
 	m.storeSchema = m.gauge1("aigw_store_schema_version", "The store's schema version.")
 	m.storeSize = m.gauge1("aigw_store_size_bytes", "The store's size, as the last successful ping found it, when the provider can tell.")
-	m.storeOps = m.counter("aigw_store_operations_total", "Store operations, by operation (open, migrate, backup, ping) and outcome (ok, error, timeout, conflict, not_found, locked).", "operation", "outcome")
+	m.storeOps = m.counter("aigw_store_operations_total", "Store operations, by operation and outcome.", "operation", "outcome")
 	m.storeOpDur = m.histogram("aigw_store_operation_duration_seconds", "How long store operations took, by operation.", pwBuckets, "operation")
 	m.storeOutages = m.counter1("aigw_store_outages_total", "Times the store went down while aigw ran: a ping failed, and aigw started refusing requests.")
 	m.storeDown = m.counter1("aigw_store_down_seconds_total", "Time the store has been down since aigw started, counted when it comes back: how much service it cost.")

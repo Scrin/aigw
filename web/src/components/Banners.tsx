@@ -39,7 +39,12 @@ export default function Banners() {
         </Banner>
       )}
       {connection === 'closed' && bye === 'unsupported' && <Banner kind="bad">{byeText.unsupported}</Banner>}
-      {restartedFrom && epoch && (
+      {restartedFrom && epoch && server?.kept && (
+        <Banner kind="info">
+          aigw restarted at {formatFull(epoch)}; the totals and history from before were kept.
+        </Banner>
+      )}
+      {restartedFrom && epoch && !server?.kept && (
         <Banner kind="info">aigw restarted at {formatFull(epoch)}: every total started again from zero.</Banner>
       )}
       {server?.shutting_down && <Banner kind="warn">aigw is shutting down.</Banner>}

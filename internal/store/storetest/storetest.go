@@ -98,6 +98,8 @@ func Run(t *testing.T, h Harness) {
 		s, _ = mustOpen(t, d, cfg)
 		_ = s.Close()
 	})
+	t.Run("live", func(t *testing.T) { runLive(t, h) })
+	t.Run("sessions", func(t *testing.T) { runSessions(t, h) })
 	t.Run("newer schema", func(t *testing.T) {
 		d, cfg := h.New(t)
 		s, _ := mustOpen(t, d, cfg)
@@ -120,6 +122,7 @@ type Faulty struct {
 	pingErr error
 	hang    chan struct{}
 	openErr error
+	saveErr error
 }
 
 var _ store.Driver = (*Faulty)(nil)
@@ -139,6 +142,13 @@ func (f *Faulty) FailPings(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pingErr = err
+}
+
+// FailLiveSaves makes the live view's saves fail with err; nil lets them through.
+func (f *Faulty) FailLiveSaves(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saveErr = err
 }
 
 // HangPings makes pings block, past their context, until release is called.
@@ -191,4 +201,21 @@ func (s *faultyStore) Ping(ctx context.Context) (store.PingResult, error) {
 		return store.PingResult{Size: -1}, err
 	}
 	return s.Store.Ping(ctx)
+}
+
+func (s *faultyStore) Live() store.Live { return faultyLive{Live: s.Store.Live(), f: s.f} }
+
+type faultyLive struct {
+	store.Live
+	f *Faulty
+}
+
+func (l faultyLive) Save(ctx context.Context, instance string, b store.LiveBatch) error {
+	l.f.mu.Lock()
+	err := l.f.saveErr
+	l.f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return l.Live.Save(ctx, instance, b)
 }

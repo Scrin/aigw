@@ -162,6 +162,14 @@ costs:
 #   sqlite:
 #     path: /var/lib/aigw/aigw.db  # on a volume; one aigw per file; not a network filesystem
 #     busy_timeout: 5s
+#   live:                          # keep the web UI's live view across restarts
+#     enabled: true
+#     instance: default
+#     flush_interval: 5s           # the most a crash can lose
+#     max_age: 168h                # the longest a finished request is kept
+#     client_details: true         # false keeps client addresses and user agents out of the store
+#   sessions:                      # keep the web UI's logins across a clean restart
+#     enabled: false
 
 telemetry:
   resource: { deployment.environment.name: example }

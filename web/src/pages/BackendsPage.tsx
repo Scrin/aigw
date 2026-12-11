@@ -14,7 +14,7 @@ import {
   formatSeconds,
   humanise,
 } from '../lib/format'
-import { failures, meanDuration, perSecond, sum, timesOf } from '../lib/groups'
+import { downtime, failures, meanDuration, perSecond, sum, timesOf } from '../lib/groups'
 import { useNow } from '../lib/now'
 import { useLive } from '../store/live'
 
@@ -120,6 +120,7 @@ export default function BackendsPage() {
                       <LineChart
                         title={`${b.name}: requests per second`}
                         times={timesOf(history[b.name] ?? [])}
+                        gap={downtime(server)}
                         format={formatRate}
                         series={[
                           {

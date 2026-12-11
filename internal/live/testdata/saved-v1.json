@@ -1,0 +1,73 @@
+{
+  "Request": {
+    "v": 1,
+    "r": {
+      "id": "41",
+      "arrived": "2026-12-09T09:58:59Z",
+      "api": "openai_chat_completions",
+      "client": "agent",
+      "client_address": "192.0.2.10",
+      "model": "chat",
+      "alias": "chat",
+      "backend": "ollama",
+      "backend_model": "gemma4:e2b",
+      "stream": true,
+      "phase": "done",
+      "attempts": 1,
+      "status": 200,
+      "outcome": "ok",
+      "chunks": 3,
+      "duration": 1,
+      "usage": {
+        "input": 100,
+        "output": 20,
+        "cache_read": 0,
+        "cache_write": 0,
+        "reasoning": 0
+      },
+      "cost": {
+        "amount": 0.25,
+        "currency": "USD",
+        "source": "local"
+      },
+      "trace_id": "0af7651916cd43dd8448eb211c80319c",
+      "ended": "2026-12-09T09:59:00Z"
+    }
+  },
+  "Group": {
+    "v": 1,
+    "t": {
+      "requests": 1,
+      "outcomes": {
+        "ok": 1
+      },
+      "rejected": {},
+      "tokens": {
+        "input": 100,
+        "output": 20,
+        "cache_read": 0,
+        "cache_write": 0,
+        "reasoning": 0
+      },
+      "cost": {},
+      "chunks": 0,
+      "duration_sum": 0,
+      "ttfc_sum": 0,
+      "ttfc_count": 0
+    }
+  },
+  "Slot": {
+    "v": 1,
+    "s": {
+      "at": "2026-12-09T09:59:00Z",
+      "requests": 1,
+      "errors": 0,
+      "rejected": 0,
+      "input": 0,
+      "output": 20,
+      "chunks": 0,
+      "active": 0,
+      "streams": 0
+    }
+  }
+}

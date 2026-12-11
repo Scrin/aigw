@@ -20,7 +20,7 @@ import (
 
 // SchemaVersion is the schema this aigw knows. Every provider's migrations reach it, and a store at a newer version
 // is refused: going back means restoring the copy taken before the migration.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // The errors a provider reports, which callers tell apart with errors.Is.
 var (
@@ -105,6 +105,108 @@ type Store interface {
 	Ping(ctx context.Context) (PingResult, error)
 	// Close releases the store; it's called once, last, at shutdown.
 	Close() error
+	// Live keeps the web UI's live view across restarts.
+	Live() Live
+	// Sessions keeps the web UI's sessions across a clean restart.
+	Sessions() Sessions
+}
+
+// Live keeps the web UI's live view, per instance. Its documents are bytes that internal/live encodes and decodes:
+// the store keeps them, with the columns it sorts and prunes by, and never looks inside them, so the UI's wire format
+// can change without a migration.
+type Live interface {
+	// Load reads an instance's kept view: its meta, its newest requests, its groups and its slots, as q bounds them.
+	Load(ctx context.Context, instance string, q LiveQuery) (LiveState, error)
+	// Save writes one batch in one transaction: upserts, then pruning.
+	Save(ctx context.Context, instance string, b LiveBatch) error
+	// Reset forgets an instance's kept view.
+	Reset(ctx context.Context, instance string) error
+}
+
+// LiveQuery bounds what Load reads.
+type LiveQuery struct {
+	// Requests is the most requests read, newest first by when they ended; only those that ended after EndedAfter.
+	Requests   int
+	EndedAfter time.Time
+	// SlotsAfter keeps slots that start before it out.
+	SlotsAfter time.Time
+}
+
+// LiveState is an instance's kept view.
+type LiveState struct {
+	// Found is set when the instance has a kept view; without one, the rest is empty.
+	Found bool
+	Meta  LiveMeta
+	// Requests are oldest first.
+	Requests []LiveRecord
+	Groups   []LiveGroup
+	Slots    []LiveSlot
+	// Others are the other instances that have a kept view in the store.
+	Others []string
+}
+
+// LiveMeta is an instance's view as a whole.
+type LiveMeta struct {
+	// Since is when its totals began; NextID the next request's ID.
+	Since  time.Time
+	NextID uint64
+	// Resolution is the slots' length at the resolution (ui.history.resolution) when they were saved.
+	Resolution time.Duration
+	// SavedAt is when the batch that last wrote it was saved.
+	SavedAt time.Time
+}
+
+// LiveRecord is one finished request.
+type LiveRecord struct {
+	ID    uint64
+	Ended time.Time
+	Doc   []byte
+}
+
+// LiveGroup is the totals of one group: the gateway's, a backend's, a client's, a model's or an alias's.
+type LiveGroup struct {
+	Kind, Name string
+	Doc        []byte
+}
+
+// LiveSlot is one history slot of a group.
+type LiveSlot struct {
+	Kind, Name string
+	At         time.Time
+	Doc        []byte
+}
+
+// LiveBatch is one save: what changed since the last one, and how far to prune.
+type LiveBatch struct {
+	Meta     LiveMeta
+	Requests []LiveRecord
+	Groups   []LiveGroup
+	// AllGroups says Groups are every group the instance has, so the store drops the instance's others.
+	AllGroups bool
+	Slots     []LiveSlot
+	// KeepRequests prunes the instance's requests beyond the newest this many.
+	KeepRequests int
+	// SlotsBefore prunes the instance's slots that start before the time given for their kind.
+	SlotsBefore map[string]time.Time
+	// EndedBefore prunes every instance's requests that ended before it, so no record outlives the retention.
+	EndedBefore time.Time
+}
+
+// Sessions keeps the web UI's sessions across a clean restart: put at shutdown, and taken (read and deleted at once)
+// at startup, so the store holds them only while aigw is stopped. Its documents are internal/webapi's.
+type Sessions interface {
+	// Put replaces an instance's kept sessions.
+	Put(ctx context.Context, instance string, ss []Session) error
+	// Take reads an instance's kept sessions and deletes them, in one transaction.
+	Take(ctx context.Context, instance string) ([]Session, error)
+	// Clear deletes every instance's kept sessions.
+	Clear(ctx context.Context) error
+}
+
+// Session is one kept session: the hash that identifies it, and its document.
+type Session struct {
+	Key string
+	Doc []byte
 }
 
 // Info is what a store is.

@@ -123,7 +123,7 @@ default.
 | `ui.auth.users[].role` | `viewer` | What the user may do. `viewer`, the only role for now, sees everything and changes nothing; write access will come with a role given on purpose, so no existing user gains it by an upgrade. |
 | `ui.auth.session.idle_timeout` | `8h` | A login ends after this long unused, so a working day needs one. An open page keeps it in use. |
 | `ui.auth.session.max_lifetime` | `168h` | A login ends after this long whatever its use (a week), which bounds how long a stolen cookie works. |
-| `ui.auth.session.max_sessions` | `1000` | The most logins at once, far above any team's open browsers; past it the one used longest ago ends. It bounds the memory logins take. Sessions live in memory: a restart logs everyone out. |
+| `ui.auth.session.max_sessions` | `1000` | The most logins at once, far above any team's open browsers; past it the one used longest ago ends. It bounds the memory logins take. Sessions live in memory: a restart logs everyone out, unless `store.sessions` keeps them across a clean restart. |
 | `ui.auth.session.secure_cookie` | `auto` | When the session cookie is `Secure` (and named `__Secure-aigw_ui_session`): `auto` when the client reached aigw over HTTPS, as a TLS connection or a proxy in `server.trusted_proxies` says in `X-Forwarded-Proto`; `always`; or `never`, a security relaxation (`ui_insecure_cookie`). `auto` keeps the UI usable over plain HTTP on a trusted network. |
 | `ui.links.trace` | none | A URL template that makes each request's trace ID a link into your trace viewer, such as Grafana's Explore on a Tempo data source: `{trace_id}` (required) is the ID, `{start_ms}` and `{end_ms}` the request's start and end (now, while it runs) in Unix milliseconds. JSON in the query, as Explore writes it, may be left as it is. Only requests whose spans were recorded get a link. Without a template the ID is shown to copy. |
 | `ui.recent_requests` | `1000` | How many finished requests the live view keeps, newest first: minutes of a busy gateway's calls in some 0.5 MB, all of them in the first frame a page loads. Latency percentiles come from these too. |
@@ -361,8 +361,8 @@ client's `costs.responses`, and the price each alias's target gets.
 
 Where aigw keeps state across restarts, when it's given somewhere ([store](store.md)). Without `store.driver` there's
 no store and aigw is stateless, as it always was. With one, aigw runs only while its store works: it doesn't start
-without it, and while the store is down it refuses everything but the web UI and fails both probes. Nothing keeps
-data in the store yet; later releases add what does.
+without it, and while the store is down it refuses everything but the web UI and fails both probes. What it keeps is
+switched on below, one feature at a time.
 
 | Key | Default | Description |
 |---|---|---|
@@ -372,6 +372,12 @@ data in the store yet; later releases add what does.
 | `store.ping_timeout` | `5s` | How long a check may take before it counts as failed. A heartbeat write takes milliseconds on a healthy disk; one unanswered after 5 s means the store isn't keeping up. |
 | `store.sqlite.path` | (required with `sqlite`) | The database file, on a volume that outlives the container, e.g. `/var/lib/aigw/aigw.db`. Its directory must exist and be writable by aigw (SQLite keeps a `-wal` file beside it); aigw creates the file with mode 0600. One aigw at a time: a second on the same file stops at once. Not on a network filesystem. |
 | `store.sqlite.busy_timeout` | `5s` | How long a write waits for SQLite's own lock, as during a checkpoint, before it fails. |
+| `store.live.enabled` | `false` | Keep the web UI's live view across restarts: the recent requests, the totals and the history ([store](store.md#the-live-view)). Needs `ui.enabled` and a driver. |
+| `store.live.instance` | `default` | The name this aigw's view and sessions are kept under: letters, digits, `.`, `_` or `-`. It matters only when several instances share a store. |
+| `store.live.flush_interval` | `5s` | How often what changed is saved: the most a crash can lose. Even at thousands of requests a second, a save every 5 s is one small transaction. |
+| `store.live.max_age` | `168h` | The longest a finished request is kept, whatever the instance: a quiet gateway's last requests over a long weekend, and a bound on how long client addresses stay on disk. |
+| `store.live.client_details` | `true` | Keep client addresses and user agents in the saved requests, as the UI shows them. `false` saves requests without them, and clears them from what earlier runs saved. |
+| `store.sessions.enabled` | `false` | Keep the web UI's logins across a clean restart ([store](store.md#sessions)). With it on, a restart no longer logs everyone out, so it stops being a way to end every session. Needs `ui.enabled` with users and a driver. Turning it off deletes the kept sessions at the next start. |
 
 ## Telemetry
 

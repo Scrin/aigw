@@ -56,6 +56,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.cors()
 	x.ui()
 	x.scrapes()
+	x.kept()
 	x.store()
 	x.shutdown()
 
@@ -64,7 +65,9 @@ func TestEveryMetricIsExercised(t *testing.T) {
 }
 
 // exempt are metrics no scenario can touch, and why.
-var exempt = map[string]string{}
+var exempt = map[string]string{
+	"aigw_ui_restored_total": "needs a restart with a kept view: TestLiveViewKeptAcrossRestart covers it",
+}
 
 type exercise struct {
 	hub      *live.Hub
@@ -184,11 +187,14 @@ ui:
     users: [{ name: carol, basic: { username: carol, password_hash: %q }, bearer_token_hashes: [%q] }]
     session: { idle_timeout: 300ms, max_lifetime: 600ms, max_sessions: 1 }
   stream: { ping: 20ms, max_streams: 2 }   # discovery polls every 40ms: the streams go quiet for less
+  recent_requests: 5                      # few, so saves that keep failing drop some
 store:
   driver: sqlite
   ping_interval: 100ms
   ping_timeout: 50ms
   sqlite: { path: %q }
+  live: { enabled: true, flush_interval: 100ms }
+  sessions: { enabled: true }
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
 		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
 		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"), filepath.Join(dir, "aigw.db"))
@@ -717,6 +723,26 @@ func (x *exercise) scrapes() {
 	x.waitMetric("a failed log export", "aigw_telemetry_exports_total", map[string]string{"signal": "logs", "outcome": "error"})
 }
 
+// kept makes the kept view's saves fail until more requests wait than the ring holds, so the oldest are dropped, then
+// lets a save through.
+func (x *exercise) kept() {
+	x.faulty.FailLiveSaves(errors.New("disk full"))
+	x.waitMetric("a failed save", "aigw_store_operations_total", map[string]string{"operation": "live_save", "outcome": "error"})
+	for range 6 {
+		c, _ := x.chat(bearer("aigw_agent"), "main/m1", "")
+		x.expect("a chat call while saves fail", c, 200)
+	}
+	x.waitMetric("requests dropped unsaved", "aigw_ui_persist_dropped_total", nil)
+	saved := x.metric("aigw_ui_persist_last_save_timestamp_seconds", nil)
+	x.faulty.FailLiveSaves(nil)
+	for deadline := time.Now().Add(10 * time.Second); x.metric("aigw_ui_persist_pending", nil) > 0 || x.metric("aigw_ui_persist_last_save_timestamp_seconds", nil) < saved; {
+		if time.Now().After(deadline) {
+			x.t.Fatalf("saves didn't recover\n%s", x.logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // store takes the store down, as a full disk would, then hangs a ping, then lets it recover: aigw refuses everything
 // but the web UI while it's down, fails both probes, and serves again once a ping succeeds.
 func (x *exercise) store() {
@@ -814,7 +840,8 @@ func labelSets() map[string]map[string][]string {
 		"aigw_cors_requests_total":               {"kind": {"preflight", "request"}, "result": {"allowed", "denied"}},
 		// backup needs an existing store with migrations to apply, locked a second aigw on the same store, and conflict
 		// and not_found the store's records (phases 2 and 3): internal/store's tests cover them.
-		"aigw_store_operations_total": {"operation": {"open", "migrate", "ping"}, "outcome": {"ok", "error", "timeout"}},
+		// live_reset needs the web UI's reset (phase 3), sessions_clear store.sessions off: TestLiveViewKeptAcrossRestart.
+		"aigw_store_operations_total": {"operation": {"open", "migrate", "ping", "live_load", "live_save", "sessions_load", "sessions_save"}, "outcome": {"ok", "error", "timeout"}},
 		// ui_action needs a web UI action that uses the store, which comes with the store's first records.
 		"aigw_store_refused_total": {"surface": {"api", "metrics", "other"}},
 	}

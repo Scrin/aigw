@@ -59,7 +59,8 @@ nothing and gets nothing twice. The UI being off costs nothing: no hub, no tee, 
 ## The store
 
 A store is optional ([store](store.md)). `internal/store` defines what every provider implements (`Driver` opens a
-store; `Store` reports what it is, answers pings and closes) and does what they share: `Open` picks the driver,
+store; `Store` reports what it is, answers pings and closes, and gives `Live`, which keeps the web UI's live view per
+instance, and `Sessions`, which keeps its sessions over a clean restart) and does what they share: `Open` picks the driver,
 opens the store, takes its lock and migrates it within `store.timeout`, counting and tracing every step, so no
 provider measures itself; `Health` pings it every `store.ping_interval` and says whether it's up. Consumers use the
 interfaces and never see SQL.
@@ -68,6 +69,11 @@ The core doesn't know the store. The gateway and the server are given one functi
 ask per request: while it says the store is down, the gateway refuses API requests before authentication, and the
 server refuses `/metrics`, unknown paths and API preflights and fails both probes. The web UI's routes don't ask, so
 it stays reachable to show what's wrong.
+
+What the store only keeps and gives back (the live view's requests, totals and slots; the sessions) is a versioned
+document its consumer encodes, beside the few columns the store sorts and prunes by, so a provider knows nothing of
+the UI's wire format. The hub saves behind, every `store.live.flush_interval`, taking only a copy under its lock, and
+never logs while holding it: a log line can travel back to it through OTLP and the tee.
 
 Adding a provider takes a config block, a package that implements `Driver` (on `sqlstore` if it speaks SQL), its
 migration files, one line in `cmd/aigw`'s list of drivers, rows in the docs, and `storetest.Run` passing. Migrations

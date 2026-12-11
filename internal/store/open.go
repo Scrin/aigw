@@ -64,7 +64,7 @@ func Open(ctx context.Context, o OpenOptions) (*Handle, error) {
 	if d == nil {
 		return nil, fmt.Errorf("store.driver: this build has no %q driver", cfg.Driver)
 	}
-	in := &instrument{obs: o.Observer, tracer: o.Tracer, background: o.TraceBackground, driver: d.Name()}
+	in := &instrument{obs: o.Observer, tracer: o.Tracer, background: o.TraceBackground, driver: d.Name(), timeout: cfg.Timeout.D()}
 	octx, cancel := context.WithTimeout(ctx, cfg.Timeout.D())
 	defer cancel()
 	octx, span := in.span(octx, "open", true)
@@ -99,6 +99,7 @@ func Open(ctx context.Context, o OpenOptions) (*Handle, error) {
 		"schema_version", info.SchemaVersion, "new", rep.Created, "migrations", len(rep.Migrations), "took", took)
 	h := &Handle{store: s, info: info, in: in}
 	h.health = newHealth(s, in, cfg.PingInterval.D(), cfg.PingTimeout.D(), o.Observer, o.Clock, log, o.OnChange)
+	in.kick = h.health.Kick
 	return h, nil
 }
 
@@ -110,6 +111,58 @@ func (h *Handle) Health() *Health { return h.health }
 
 // Close closes the store. The health check must have stopped.
 func (h *Handle) Close() error { return h.store.Close() }
+
+// Live is the store's live view, every call counted, traced and bounded by store.timeout.
+func (h *Handle) Live() Live { return instrumentedLive{in: h.in, l: h.store.Live()} }
+
+// Sessions is the store's kept sessions, every call counted, traced and bounded by store.timeout.
+func (h *Handle) Sessions() Sessions { return instrumentedSessions{in: h.in, s: h.store.Sessions()} }
+
+type instrumentedLive struct {
+	in *instrument
+	l  Live
+}
+
+func (i instrumentedLive) Load(ctx context.Context, instance string, q LiveQuery) (LiveState, error) {
+	var st LiveState
+	err := i.in.run(ctx, "live_load", func(ctx context.Context) error {
+		var err error
+		st, err = i.l.Load(ctx, instance, q)
+		return err
+	})
+	return st, err
+}
+
+func (i instrumentedLive) Save(ctx context.Context, instance string, b LiveBatch) error {
+	return i.in.run(ctx, "live_save", func(ctx context.Context) error { return i.l.Save(ctx, instance, b) })
+}
+
+func (i instrumentedLive) Reset(ctx context.Context, instance string) error {
+	return i.in.run(ctx, "live_reset", func(ctx context.Context) error { return i.l.Reset(ctx, instance) })
+}
+
+type instrumentedSessions struct {
+	in *instrument
+	s  Sessions
+}
+
+func (i instrumentedSessions) Put(ctx context.Context, instance string, ss []Session) error {
+	return i.in.run(ctx, "sessions_save", func(ctx context.Context) error { return i.s.Put(ctx, instance, ss) })
+}
+
+func (i instrumentedSessions) Take(ctx context.Context, instance string) ([]Session, error) {
+	var out []Session
+	err := i.in.run(ctx, "sessions_load", func(ctx context.Context) error {
+		var err error
+		out, err = i.s.Take(ctx, instance)
+		return err
+	})
+	return out, err
+}
+
+func (i instrumentedSessions) Clear(ctx context.Context) error {
+	return i.in.run(ctx, "sessions_clear", func(ctx context.Context) error { return i.s.Clear(ctx) })
+}
 
 // Outcome classifies an operation's error as a value of observe.StoreOutcomes.
 func Outcome(ctx context.Context, err error) string {
@@ -135,6 +188,9 @@ type instrument struct {
 	tracer     trace.Tracer
 	background bool
 	driver     string
+	timeout    time.Duration
+	// kick asks the health check for a ping now, after an operation that may mean the store has failed.
+	kick func()
 }
 
 // span starts an operation's span: always when a traced request caused it, and for background work only with
@@ -159,4 +215,25 @@ func (in *instrument) end(span trace.Span, outcome string) {
 		span.SetStatus(codes.Error, outcome)
 	}
 	span.End()
+}
+
+// run runs one operation within store.timeout, counted and traced. A failure that may mean the store itself has
+// failed (an error, a timeout, a lock) asks the health check for a ping at once; a conflict or a missing record is an
+// answer, not a failure.
+func (in *instrument) run(ctx context.Context, op string, f func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, in.timeout)
+	defer cancel()
+	ctx, span := in.span(ctx, op, true)
+	start := time.Now()
+	err := f(ctx)
+	outcome := Outcome(ctx, err)
+	in.obs.StoreOperation(op, outcome, time.Since(start))
+	in.end(span, outcome)
+	switch outcome {
+	case "error", "timeout", "locked":
+		if in.kick != nil {
+			in.kick()
+		}
+	}
+	return err
 }

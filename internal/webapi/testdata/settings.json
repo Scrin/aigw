@@ -395,6 +395,36 @@
     "source": "default"
   },
   {
+    "key": "store.live.enabled",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "store.live.instance",
+    "value": "default",
+    "source": "default"
+  },
+  {
+    "key": "store.live.flush_interval",
+    "value": "5s",
+    "source": "default"
+  },
+  {
+    "key": "store.live.max_age",
+    "value": "168h0m0s",
+    "source": "default"
+  },
+  {
+    "key": "store.live.client_details",
+    "value": "true",
+    "source": "default"
+  },
+  {
+    "key": "store.sessions.enabled",
+    "value": "false",
+    "source": "default"
+  },
+  {
     "key": "telemetry.resource",
     "value": "{}",
     "source": "default"

@@ -174,6 +174,21 @@ export interface StoreStats {
   operations: Record<string, Record<string, number>>
   /** Requests refused while the store was down, by surface. */
   refused: Record<string, number>
+  /** The kept live view's saves (store.live), when it's on. */
+  live?: LiveSaveView
+}
+
+export interface LiveSaveView {
+  last_save?: string
+  pending: number
+  failed_saves: number
+  dropped: number
+}
+
+/** What startup brought back of the kept view; from until to aigw's start, aigw was down. */
+export interface RestoredView {
+  requests: number
+  until: string
 }
 
 export interface History {
@@ -240,6 +255,10 @@ export interface ServerView {
   resolution: number
   window: number
   store?: StoreView
+  /** When the totals began: aigw's start, or with a kept view, when it began keeping one. */
+  since: string
+  kept: boolean
+  restored?: RestoredView
 }
 
 export interface ServerEvent {

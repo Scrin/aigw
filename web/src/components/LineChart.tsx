@@ -14,17 +14,36 @@ export interface Series {
 const w = 300
 const h = 72
 
+/** The runs of points outside the gap, as indices: a line is drawn through each run, and broken between them. */
+export function segments(times: number[], gap?: [number, number]): number[][] {
+  const out: number[][] = []
+  let run: number[] = []
+  times.forEach((t, j) => {
+    if (gap && t > gap[0] && t < gap[1]) {
+      if (run.length) out.push(run)
+      run = []
+      return
+    }
+    run.push(j)
+  })
+  if (run.length) out.push(run)
+  return out
+}
+
 export function LineChart({
   title,
   times,
   series,
   format,
+  gap,
 }: {
   title: string
   /** The points' times, in ms since the epoch, oldest first; every series has a value for each. */
   times: number[]
   series: Series[]
   format: (v: number) => string
+  /** A time range with no data, such as aigw's downtime: the lines break over it rather than claim zeros. */
+  gap?: [number, number]
 }) {
   const [at, setAt] = useState<number>()
   if (times.length < 2) {
@@ -73,14 +92,35 @@ export function LineChart({
         onMouseLeave={() => setAt(undefined)}
       >
         <line x1={0} x2={w} y1={h - 2} y2={h - 2} stroke="var(--color-zinc-800)" vectorEffect="non-scaling-stroke" />
+        {gap && gap[1] > t0 && gap[0] < t1 && (
+          <rect
+            x={x(Math.max(gap[0], t0))}
+            width={Math.max(x(Math.min(gap[1], t1)) - x(Math.max(gap[0], t0)), 0.5)}
+            y={0}
+            height={h}
+            fill="var(--color-zinc-800)"
+            opacity={0.4}
+          >
+            <title>aigw was down</title>
+          </rect>
+        )}
         {series.map((s) => {
-          const line = s.values
-            .map((v, j) => `${j ? 'L' : 'M'} ${x(times[j]!).toFixed(1)} ${y(v).toFixed(1)}`)
-            .join(' ')
+          const runs = segments(times, gap)
           return (
             <g key={s.name}>
-              <path d={`${line} L ${w} ${h - 2} L 0 ${h - 2} Z`} fill={s.color} opacity={0.1} />
-              <path d={line} fill="none" stroke={s.color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+              {runs.map((run) => {
+                const line = run
+                  .map((j, k) => `${k ? 'L' : 'M'} ${x(times[j]!).toFixed(1)} ${y(s.values[j] ?? 0).toFixed(1)}`)
+                  .join(' ')
+                const first = x(times[run[0]!]!).toFixed(1)
+                const last = x(times[run[run.length - 1]!]!).toFixed(1)
+                return (
+                  <g key={run[0]}>
+                    <path d={`${line} L ${last} ${h - 2} L ${first} ${h - 2} Z`} fill={s.color} opacity={0.1} />
+                    <path d={line} fill="none" stroke={s.color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                  </g>
+                )
+              })}
             </g>
           )
         })}

@@ -63,18 +63,25 @@ type uiRecorder struct {
 func (r *uiRecorder) UIRecentRequests(n int) { r.mu.Lock(); r.recent = n; r.mu.Unlock() }
 func (r *uiRecorder) UIFrame(time.Duration)  { r.mu.Lock(); r.frames++; r.mu.Unlock() }
 
-func newHub(t *testing.T) *hubFixture {
+func newHub(t *testing.T) *hubFixture { return newHubWith(t, nil) }
+
+// newHubWith is newHub with its options changed by mutate.
+func newHubWith(t *testing.T, mutate func(*Options)) *hubFixture {
 	t.Helper()
 	cfg, err := config.Parse([]byte(testConfig))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &hubFixture{t: t, clk: clock.NewManual(t0), obs: &uiRecorder{}}
-	f.hub = New(Options{
+	o := Options{
 		Config: cfg, Registry: backend.NewRegistry(cfg), Clock: f.clk, Observer: f.obs, Version: "1.2.3", GoVersion: "go1.27.4",
 		Relaxations: []Relaxation{{Setting: "metrics_auth_none", What: "/metrics is open: metrics.auth is none"}},
 		Runtime:     func() RuntimeView { return RuntimeView{Goroutines: 42, HeapBytes: 8 << 20, GCCycles: 7} },
-	})
+	}
+	if mutate != nil {
+		mutate(&o)
+	}
+	f.hub = New(o)
 	f.hub.Ready(true)
 	return f
 }
@@ -476,8 +483,11 @@ func TestConcurrentCallsAndStreams(t *testing.T) {
 // TestGolden keeps the wire format in testdata, where the web UI's tests read it: run with -update after changing it,
 // and update web/src/api/types.ts and the views to match.
 func TestGolden(t *testing.T) {
-	f := newHub(t)
-	f.hub.StoreOpened("sqlite", 1)
+	f := newHubWith(t, func(o *Options) { o.Store = memLive(t) })
+	if err := f.hub.Restore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.hub.StoreOpened("sqlite", 2)
 	f.hub.StoreOperation("open", "ok", 3*time.Millisecond)
 	f.hub.StoreOperation("migrate", "ok", time.Millisecond)
 	f.hub.StoreOperation("ping", "ok", time.Millisecond)
@@ -498,6 +508,9 @@ func TestGolden(t *testing.T) {
 	rejected.Rejected("backend_not_allowed", 404)
 	f.clk.Advance(time.Second)
 	f.hub.Frame(true)
+	if err := f.hub.Save(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	snap, sub := f.hub.Subscribe()
 	running := f.chat("restricted", "ollama/gemma4:e2b")
 	running.Responding(200)

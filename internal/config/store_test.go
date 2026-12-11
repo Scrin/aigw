@@ -19,6 +19,13 @@ func TestStoreDefaults(t *testing.T) {
 	if cfg.Telemetry.Traces.Store {
 		t.Error("the store's background work is traced by default")
 	}
+	l := st.Live
+	if l.Enabled || l.Instance != "default" || l.FlushInterval.D() != 5*time.Second || l.MaxAge.D() != 7*24*time.Hour || !l.ClientDetails {
+		t.Errorf("store.live defaults: %+v", l)
+	}
+	if st.Sessions.Enabled {
+		t.Error("sessions are kept by default")
+	}
 }
 
 func TestStoreSQLite(t *testing.T) {
@@ -41,6 +48,14 @@ func TestStoreValidation(t *testing.T) {
 		{"store: { ping_interval: 0s }", "store.ping_interval: must be more than 0"},
 		{"store: { ping_timeout: -1s }", "store.ping_timeout: must be more than 0"},
 		{"store: { sqlite: { busy_timeout: 0s } }", "store.sqlite.busy_timeout: must be more than 0"},
+		{"store: { live: { enabled: true } }", "store.live.enabled: needs a store: set store.driver"},
+		{"store: { driver: sqlite, sqlite: { path: /tmp/a.db }, live: { enabled: true } }", "store.live.enabled: keeps the web UI's live view: set ui.enabled"},
+		{"store: { live: { instance: 'a b' } }", "store.live.instance: \"a b\" must be letters"},
+		{"store: { live: { flush_interval: 0s } }", "store.live.flush_interval: must be more than 0"},
+		{"store: { live: { max_age: 0s } }", "store.live.max_age: must be more than 0"},
+		{"store: { sessions: { enabled: true } }", "store.sessions.enabled: needs a store: set store.driver"},
+		{"store: { driver: sqlite, sqlite: { path: /tmp/a.db }, sessions: { enabled: true } }", "store.sessions.enabled: keeps the web UI's sessions: set ui.enabled"},
+		{"store: { driver: sqlite, sqlite: { path: /tmp/a.db }, sessions: { enabled: true } }\nui: { enabled: true, auth: none }", "with ui.auth: none there are none"},
 	} {
 		_, err := Parse([]byte(minimal + tc.yaml + "\n"))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

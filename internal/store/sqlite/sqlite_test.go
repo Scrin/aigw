@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,7 +127,8 @@ func TestCopyBeforeMigrating(t *testing.T) {
 		t.Error("a new store was copied")
 	}
 	_ = s.Close()
-	stale := cfg.Store.SQLite.Path + ".before-v1"
+	n := store.SchemaVersion
+	stale := fmt.Sprintf("%s.before-v%d", cfg.Store.SQLite.Path, n)
 	if err := os.WriteFile(stale, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -137,21 +139,21 @@ func TestCopyBeforeMigrating(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return append(files, sqlstore.File{Version: len(files) + 1, Name: "0002_more.sql", SQL: "CREATE TABLE more (x INTEGER)"}), nil
+		return append(files, sqlstore.File{Version: len(files) + 1, Name: "9999_more.sql", SQL: "CREATE TABLE more (x INTEGER)"}), nil
 	}
 	s, rep, err = openStore(t, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if rep.Backup == nil || rep.Backup.Path != cfg.Store.SQLite.Path+".before-v2" {
+	if rep.Backup == nil || rep.Backup.Path != fmt.Sprintf("%s.before-v%d", cfg.Store.SQLite.Path, n+1) {
 		t.Fatalf("the copy: %+v", rep.Backup)
 	}
-	if len(rep.Migrations) != 1 || rep.Migrations[0].Version != 2 {
+	if len(rep.Migrations) != 1 || rep.Migrations[0].Version != n+1 {
 		t.Errorf("migrations applied: %+v", rep.Migrations)
 	}
-	if s.Info().SchemaVersion != 2 {
-		t.Errorf("schema version %d, want 2", s.Info().SchemaVersion)
+	if s.Info().SchemaVersion != n+1 {
+		t.Errorf("schema version %d, want %d", s.Info().SchemaVersion, n+1)
 	}
 	st, err := os.Stat(rep.Backup.Path)
 	if err != nil {
@@ -163,14 +165,14 @@ func TestCopyBeforeMigrating(t *testing.T) {
 	if _, err := os.Stat(stale); err == nil {
 		t.Error("an older copy was kept")
 	}
-	// The copy is the store as it was: at version 1.
+	// The copy is the store as it was.
 	db, err := sql.Open("sqlite", rep.Backup.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if v, err := sqlstore.Version(context.Background(), db); err != nil || v != 1 {
-		t.Errorf("the copy's version %d (%v), want 1", v, err)
+	if v, err := sqlstore.Version(context.Background(), db); err != nil || v != n {
+		t.Errorf("the copy's version %d (%v), want %d", v, err, n)
 	}
 }
 

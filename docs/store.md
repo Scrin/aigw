@@ -4,8 +4,8 @@ aigw can keep state across restarts in a store. It's optional: without `store.dr
 stateless as it always was, and every feature works as before. SQLite is the first store; others can follow behind
 the same interfaces ([architecture](architecture.md#the-store)).
 
-This release opens, migrates, watches and closes the store, but keeps nothing in it yet beyond its own bookkeeping.
-Later releases add what does: the web UI's view across restarts, then clients made in the web UI.
+What it keeps is switched on one feature at a time: the web UI's live view across restarts (`store.live`), and its
+logins across a clean restart (`store.sessions`).
 
 ## What configuring a store means
 
@@ -34,6 +34,56 @@ disabled client, a revoked token), so aigw never serves without it:
 
 So the store must be at least as available as aigw has to be. A store on a local volume of the machine aigw runs on
 is the usual choice.
+
+## The live view
+
+With `store.live.enabled`, a restart changes little in the web UI: the recent requests, the totals and the history
+are still there afterwards, and only what happened during the downtime is missing.
+
+| Kept | How it comes back |
+|---|---|
+| The recent requests (the last `ui.recent_requests`) | The newest that ended within `store.live.max_age`, with the same IDs |
+| The totals of the gateway and of each backend, client, model and alias | As at the last save; those of names no longer in the config are dropped |
+| The history: the gateway's and backends' slots, and the coarser ones of clients, models and aliases | The slots within `ui.history.window`; none of the fine ones if `ui.history.resolution` changed |
+| The next request ID, and when the totals began | Counting carries on; the UI's totals say "since" that time |
+
+| Not kept | Why |
+|---|---|
+| Requests in flight | At a clean stop they finish, or are cut, before the last save, and are kept as finished. A crash loses them, with up to one `store.live.flush_interval` of the rest |
+| Credential checks, telemetry export, HTTP requests in flight, Go's runtime | They describe the process, not the gateway's history |
+| Backend state, discovery, whether aliases route | Discovery finds them again within seconds |
+
+- **Saved behind.** Every `store.live.flush_interval` (5 s), what changed since the last save goes in one
+  transaction: the requests that ended, the totals that changed, the slots that are complete. The gateway never waits
+  for a save. A save that fails keeps what's waiting for the next, up to `ui.recent_requests` (beyond that the oldest
+  are dropped and counted), and makes aigw check the store at once: a store that has really failed is down, with all
+  that means above. The last save runs at shutdown, once every request has ended.
+- **Restored before aigw listens.** A record that can't be read is skipped and counted. If the store works but the
+  whole view can't be read, aigw starts with an empty view, logs a WARN, and its first save replaces what couldn't be
+  read.
+- **The UI says so.** The totals' panels say since when they count, a restart's banner says the totals were kept,
+  and the charts leave the downtime blank instead of drawing zeros. The Status page's Store panel shows the last save,
+  what's waiting, and failed saves.
+- **Prometheus is unchanged:** its counters start from zero at every start, as counters do. Only the UI's totals
+  carry over.
+- **Starting over:** delete the store (with aigw stopped). Turning `store.live` off leaves the kept view alone and
+  unused.
+
+## Sessions
+
+With `store.sessions.enabled`, a restart no longer logs people out. A session is kept as the SHA-256 of its ID (the
+cookie's value is never stored), its user and role, a fingerprint of the user's credentials as the config had them,
+and when it was created and last used.
+
+- **Written only at a clean shutdown**, after the server has stopped, and **taken out of the store as they're
+  loaded**. The store holds sessions only while aigw is stopped, and nothing is written at login or logout, so a
+  session that ended before the shutdown can never come back. A crash, or a store that's down at shutdown, loses the
+  sessions, and people log in again, as they did after every restart before.
+- **Dropped at startup** when they no longer hold: past their idle time or lifetime by the current settings, their
+  user removed from the config, their role changed, or their user's password or tokens changed. So changing a
+  leaked password and restarting still ends every session logged in with it.
+- **What it costs:** a restart stops being a way to end every session. To end them all, restart once with
+  `store.sessions.enabled` off (which deletes the kept sessions at startup), or change the user's credentials.
 
 ## SQLite
 
@@ -84,11 +134,15 @@ Anything written to the store since the upgrade is then lost.
 
 ## What the store holds
 
-This release keeps only the store's own bookkeeping: a random store ID, when the store was created, the time of the
-last health check, and which migrations ran, when, and from which aigw version. No personal data and no secrets.
+| What | Personal data | Kept for |
+|---|---|---|
+| The store's bookkeeping: its ID, when it was created, the last health check, the migrations applied and by which aigw version | None | The store's life |
+| With `store.live`: finished requests, as the web UI shows them: client name, client address and user agent (left out with `store.live.client_details: false`), model, backend, outcome, timings, tokens, cost, trace ID. No prompts or outputs | Client addresses and user agents, in many jurisdictions | At most `store.live.max_age` (7 days), and only the last `ui.recent_requests`, whatever the instance |
+| With `store.live`: totals and history slots by gateway, backend, client, model and alias | None beyond client names | Totals until reset; slots for `ui.history.window` |
+| With `store.sessions`: sessions as hashes, with their UI user's name | UI user names | Only while aigw is stopped |
 
-Later releases list what they add here, with how long each is kept. Encryption at rest is the volume's job: the file
-isn't encrypted, so give the volume, and its backups, the protection the data in it needs.
+No secrets: never a token, password or session ID. Encryption at rest is the volume's job: the file isn't encrypted,
+so give the volume, and its backups, the protection the data in it needs.
 
 ## Watching it
 

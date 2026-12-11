@@ -115,6 +115,7 @@ describe('the pages', () => {
     expect(within(store).getByText('sqlite')).toBeInTheDocument()
     expect(within(store).getByText(/^up since/)).toBeInTheDocument()
     expect(within(store).getByText('migrate')).toBeInTheDocument()
+    expect(within(store).getByText(/last saved .* ago, 0 waiting/)).toBeInTheDocument()
   })
 
   it('says when the store is down, and what aigw refuses', async () => {
@@ -142,10 +143,15 @@ describe('the pages', () => {
     expect(screen.getByRole('heading', { name: 'In flight (1)' })).toBeInTheDocument()
   })
 
-  it('says when aigw restarted', async () => {
+  it('says when aigw restarted, and whether the totals were kept', async () => {
     await live('/')
-    FakeEventSource.last.emit('snapshot', { ...fixtures.snapshot, epoch: '2026-12-09T11:00:00Z' })
-    expect(screen.getByText(/aigw restarted/)).toBeInTheDocument()
+    const notKept = { ...fixtures.snapshot.server, kept: false }
+    FakeEventSource.last.emit('snapshot', { ...fixtures.snapshot, epoch: '2026-12-09T11:00:00Z', server: notKept })
+    expect(screen.getByText(/aigw restarted/)).toHaveTextContent('every total started again from zero')
+    const kept = { ...fixtures.snapshot.server, started: '2026-12-09T12:00:00Z' }
+    FakeEventSource.last.emit('snapshot', { ...fixtures.snapshot, epoch: '2026-12-09T12:00:00Z', server: kept })
+    expect(screen.getByText(/aigw restarted/)).toHaveTextContent('the totals and history from before were kept')
+    expect(screen.getByRole('heading', { name: /^Since .*aigw up/ })).toBeInTheDocument()
   })
 })
 

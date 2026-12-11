@@ -172,6 +172,11 @@ func (m *Metrics) Init(b Bounds) {
 		for _, e := range observe.UIEvents {
 			m.uiStreamEvents.WithLabelValues(e)
 		}
+		for _, k := range observe.UIRestoreKinds {
+			for _, r := range observe.UIRestoreResults {
+				m.uiRestored.WithLabelValues(k, r)
+			}
+		}
 	}
 	if b.Store {
 		for _, op := range observe.StoreOperations {
@@ -443,6 +448,13 @@ func (m *Metrics) UIStreamRefused(reason string) { m.uiStreamRefuse.WithLabelVal
 func (m *Metrics) UIStreamEnded(reason string)   { m.uiStreamEnds.WithLabelValues(reason).Inc() }
 func (m *Metrics) UIFrame(d time.Duration)       { m.uiFrame.Observe(d.Seconds()) }
 func (m *Metrics) UIRecentRequests(n int)        { m.uiRecent.Set(float64(n)) }
+func (m *Metrics) UIPersistPending(n int)        { m.uiPending.Set(float64(n)) }
+func (m *Metrics) UIPersistDropped(n int)        { m.uiDropped.Add(float64(n)) }
+func (m *Metrics) UIPersistSaved(at time.Time)   { m.uiLastSave.Set(float64(at.Unix())) }
+func (m *Metrics) UIRestored(kind, result string, n int) {
+	m.uiRestored.WithLabelValues(kind, result).Add(float64(n))
+}
+
 func (m *Metrics) UIStreamEvent(event string, bytes int) {
 	m.uiStreamEvents.WithLabelValues(event).Inc()
 	m.uiStreamBytes.Add(float64(bytes))

@@ -19,6 +19,13 @@ groups:
           summary: "aigw's store went down"
           description: "{{ $labels.instance }}'s store failed a health check in the last hour, and aigw refused requests until it was back (aigw_store_down_seconds_total says for how long). Look at aigw's log, component store."
 
+      - alert: AigwLiveViewNotSaved
+        expr: aigw_ui_persist_last_save_timestamp_seconds > 0 and (time() - aigw_ui_persist_last_save_timestamp_seconds) > 300
+        labels: { severity: warning }
+        annotations:
+          summary: "aigw hasn't saved the web UI's live view for 5 minutes"
+          description: "{{ $labels.instance }}'s saves of the kept live view (store.live) keep failing while its store answers health checks; finished requests wait (aigw_ui_persist_pending) and, past ui.recent_requests, are dropped. aigw_store_operations_total{operation=\"live_save\"} and the ui component's log say why."
+
       - alert: AigwNotReady
         expr: aigw_ready == 0 and aigw_shutting_down == 0
         for: 5m

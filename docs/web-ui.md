@@ -1,7 +1,8 @@
 # The web UI
 
-aigw can serve a web UI that shows what it's doing as it happens. It's read-only: it changes nothing in aigw. It keeps
-nothing between restarts, so every total is since aigw started. It's off by default; `ui.enabled: true` and
+aigw can serve a web UI that shows what it's doing as it happens. It's read-only: it changes nothing in aigw. Without a
+store it keeps nothing between restarts, so every total is since aigw started; a store can keep the view and the
+logins across restarts ([store](store.md#the-live-view)). It's off by default; `ui.enabled: true` and
 `ui.auth` turn it on ([configuration](configuration.md#web-ui)).
 
 ```yaml
@@ -62,7 +63,8 @@ Text that comes from requests (model names, user agents, client names) is shown 
 
 ## The live view
 
-The UI shows what aigw is doing as it happens, kept in aigw's memory, since aigw started:
+The UI shows what aigw is doing as it happens, kept in aigw's memory, since aigw started, or with `store.live`
+since the store began keeping it ([store](store.md#the-live-view)):
 
 - **Requests:** those in flight, with their phase (routing, waiting for the backend, waiting to retry, streaming),
   attempts and retries, and chunks so far; and the last `ui.recent_requests` (1000) that finished, with outcome,
@@ -70,7 +72,7 @@ The UI shows what aigw is doing as it happens, kept in aigw's memory, since aigw
   authentication, those refused before reaching a backend included. Failed logins and model-list requests are
   counted, not listed, so neither a flood of wrong credentials nor an agent polling `/v1/models` pushes real calls
   out of the list. No prompts or outputs, whatever the capture mode.
-- **Totals since startup**, for the gateway and by backend, client, model and alias: requests by outcome, refusals
+- **Totals** since startup (or since the kept view began), for the gateway and by backend, client, model and alias: requests by outcome, refusals
   by reason, tokens by class, cost by currency, chunks, mean duration and time to first chunk; a backend's attempts
   and retries.
 - **Rates** over 10 s, 1 min and 5 min, and for the gateway and each backend **charts** over `ui.history.window`
@@ -132,7 +134,8 @@ scripts.
   take as long, so the page doesn't say which users exist.
 - **A session** follows a login, held in aigw's memory, in a cookie that's `HttpOnly` and `SameSite=Strict`. It ends
   at logout, after `ui.auth.session.idle_timeout` (8 h) unused, after `max_lifetime` (a week) in any case, or when
-  `max_sessions` (1000) are open and a newer login needs the room. A restart logs everyone out.
+  `max_sessions` (1000) are open and a newer login needs the room. A restart logs everyone out, unless
+  `store.sessions` keeps the sessions across a clean restart ([store](store.md#sessions)).
 - **The cookie is `Secure`** when the browser reached aigw over HTTPS: a reverse proxy in `server.trusted_proxies`
   says so with `X-Forwarded-Proto: https`. Over plain HTTP, on a trusted network or `localhost`, it isn't, so the UI
   still works there. `ui.auth.session.secure_cookie` can make it `always` or `never` (a security relaxation).

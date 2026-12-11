@@ -47,10 +47,11 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
   client address, the client's scheme), probes, `/metrics`, the web UI's mount and root redirect, graceful shutdown.
 - `internal/live`: the web UI's live view: the hub the core reports to (through `observe.Tee` and `observe.Calls`),
   keeping requests in flight and just finished, totals, history slots, rates and internals, and turning changes into
-  frames of server-sent events, encoded once for every stream. Its golden files in `testdata` are real events, which
-  the web UI's tests load.
+  frames of server-sent events, encoded once for every stream; with `store.live`, it saves its view behind and
+  restores it at startup, logging only outside its lock. Its golden files in `testdata` are real events, which the
+  web UI's tests load.
 - `internal/webapi`: the web UI's HTTP API under its mount: login, logout, the session, the stream, sessions in
-  memory, and the checks that keep other sites out (same-origin JSON writes, no Basic challenge, without auth only
+  memory (kept across a clean restart with `store.sessions`), and the checks that keep other sites out (same-origin JSON writes, no Basic challenge, without auth only
   aigw's own names).
 - `internal/webui`: serves the web UI's build, embedded with `-tags embed`, with `<base href>` written into its page;
   without the tag there's no UI and no need for Node. It also embeds the web packages' notices.

@@ -6,11 +6,12 @@ import {
   formatCompact,
   formatCosts,
   formatCount,
+  formatFull,
   formatPercent,
   formatRate,
   formatSeconds,
 } from '../lib/format'
-import { failures, meanDuration, meanTTFC } from '../lib/groups'
+import { failures, meanDuration, meanTTFC, sinceText } from '../lib/groups'
 import { useNow } from '../lib/now'
 import { useLive } from '../store/live'
 
@@ -61,7 +62,10 @@ export default function ModelsPage() {
                 <td className={num}>{formatPercent(failures(g), g.requests)}</td>
                 <td className={num}>{formatSeconds(meanDuration(g))}</td>
                 <td className={num}>{formatSeconds(meanTTFC(g))}</td>
-                <td className={num} title="output tokens over the time calls took, since aigw started">
+                <td
+                  className={num}
+                  title={`output tokens over the time calls took, ${sinceText(server, formatFull(server.since))}`}
+                >
                   {g.duration_sum ? formatRate(g.tokens.output / g.duration_sum) : '–'}
                 </td>
                 <td className={num}>{`${formatCompact(g.tokens.input)} / ${formatCompact(g.tokens.output)}`}</td>

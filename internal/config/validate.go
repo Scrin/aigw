@@ -875,6 +875,27 @@ func (c *Config) validateStore(e *errs) {
 	default:
 		e.add("store.driver", "unknown driver %q (want one of %s, or leave it out for no store)", st.Driver, strings.Join(StoreDrivers, ", "))
 	}
+	if st.Live.Enabled {
+		switch {
+		case st.Driver == "":
+			e.add("store.live.enabled", "needs a store: set store.driver")
+		case !c.UI.Enabled:
+			e.add("store.live.enabled", "keeps the web UI's live view: set ui.enabled, or turn it off")
+		}
+	}
+	if !clientNameRE.MatchString(st.Live.Instance) {
+		e.add("store.live.instance", "%q must be letters, digits, '.', '_' or '-', starting with a letter or digit", st.Live.Instance)
+	}
+	if st.Sessions.Enabled {
+		switch {
+		case st.Driver == "":
+			e.add("store.sessions.enabled", "needs a store: set store.driver")
+		case !c.UI.Enabled:
+			e.add("store.sessions.enabled", "keeps the web UI's sessions: set ui.enabled, or turn it off")
+		case c.UI.Auth.None:
+			e.add("store.sessions.enabled", "keeps the web UI's sessions, and with ui.auth: none there are none: turn it off")
+		}
+	}
 	for _, d := range []struct {
 		key string
 		v   Duration
@@ -883,6 +904,8 @@ func (c *Config) validateStore(e *errs) {
 		{"store.ping_interval", st.PingInterval},
 		{"store.ping_timeout", st.PingTimeout},
 		{"store.sqlite.busy_timeout", st.SQLite.BusyTimeout},
+		{"store.live.flush_interval", st.Live.FlushInterval},
+		{"store.live.max_age", st.Live.MaxAge},
 	} {
 		if d.v <= 0 {
 			e.add(d.key, "must be more than 0")

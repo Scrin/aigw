@@ -273,6 +273,12 @@ A stream is refused for `limit` (`ui.stream.max_streams` open). It ends for `cli
 `write_timeout` (a write didn't complete within `server.write_timeout`). `event` is `snapshot`, `requests`,
 `stats`, `backends`, `aliases`, `server`, `ping` or `bye` ([the stream](web-ui.md#the-stream)).
 
+With a kept view ([store](store.md#the-live-view)), `kind` on `aigw_ui_restored_total` is `requests`, `groups`
+(totals), `slots` (history) or `sessions`, and `result` is `restored` or `dropped`: removed from the config,
+unreadable, too old, or kept at another `ui.history.resolution`; a session expired, or its user removed or with
+other credentials. `aigw_ui_persist_dropped_total` growing means saves keep failing while the store answers pings
+(the store's operations say why); the shipped rules' `AigwLiveViewNotSaved` watches the last save's time.
+
 | Metric | Type | Labels | Records |
 |---|---|---|---|
 | `aigw_ui_sessions` | gauge |  | Web UI sessions now. |
@@ -285,6 +291,10 @@ A stream is refused for `limit` (`ui.stream.max_streams` open). It ends for `cli
 | `aigw_ui_stream_bytes_total` | counter |  | Bytes written to web UI streams, all streams together. |
 | `aigw_ui_frame_duration_seconds` | histogram |  | Building and encoding one frame of the live view's changes, once for every stream. |
 | `aigw_ui_recent_requests` | gauge |  | Finished requests the live view keeps (up to ui.recent_requests). |
+| `aigw_ui_persist_pending` | gauge |  | Finished requests waiting for the next save of the kept live view (store.live). |
+| `aigw_ui_persist_dropped_total` | counter |  | Finished requests dropped unsaved because saves of the kept live view kept failing. |
+| `aigw_ui_persist_last_save_timestamp_seconds` | gauge |  | When the last save of the kept live view succeeded, as a Unix time. |
+| `aigw_ui_restored_total` | counter | `kind`, `result` | What startup brought back of the kept live view and sessions, by kind (requests, groups, slots, sessions) and result (restored, dropped). |
 
 What a change means: `unknown_host` means someone reaches an open UI by a name it doesn't know (add it to
 `ui.allowed_hosts`) or a page tries to (DNS rebinding); `cross_site` is a page on another site trying to act through
@@ -297,7 +307,9 @@ the stream); `aigw_ui_frame_duration_seconds` growing means the live view costs 
 The store, when aigw has one ([store](store.md)); its series exist only with `store.driver` set.
 
 `operation` is `open` (opening the store at startup, its lock included), `migrate` (one migration applied), `backup`
-(the copy taken before migrating an existing store) or `ping` (the health check's heartbeat write). `outcome` is
+(the copy taken before migrating an existing store), `ping` (the health check's heartbeat write), `live_load`,
+`live_save` and `live_reset` (the web UI's kept live view), or `sessions_save`, `sessions_load` and
+`sessions_clear` (its kept sessions). `outcome` is
 `ok`, `error`, `timeout` (past `store.timeout`, or a ping past `store.ping_timeout`), `conflict` (a change that
 conflicts with what the store holds), `not_found` (about something it doesn't hold) or `locked` (another aigw holds
 the store). `surface` is where a request was refused while the store was down: `api`, `metrics`, `ui_action` (a web

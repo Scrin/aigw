@@ -37,6 +37,17 @@ function StorePanel({ store, stats, now }: { store: StoreView; stats?: StoreStat
             <dd className="font-mono tabular-nums">{formatBytes(stats.size)}</dd>
           </>
         )}
+        {stats?.live && (
+          <>
+            <dt className="text-zinc-500">Live view kept</dt>
+            <dd>
+              {stats.live.last_save ? `last saved ${formatUptime(stats.live.last_save, now)} ago` : 'not saved yet'}
+              {`, ${formatCount(stats.live.pending)} waiting`}
+              {stats.live.failed_saves > 0 && `, ${formatCount(stats.live.failed_saves)} saves failed`}
+              {stats.live.dropped > 0 && `, ${formatCount(stats.live.dropped)} dropped unsaved`}
+            </dd>
+          </>
+        )}
         <dt className="text-zinc-500">Refused while down</dt>
         <dd>
           {refused.length === 0

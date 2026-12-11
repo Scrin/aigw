@@ -5,13 +5,12 @@ version may change configuration or metrics, and its entry here says how.
 
 ## Unreleased
 
-An optional store, where aigw can keep state across restarts. Without `store.driver` nothing changes: aigw stays
-stateless, and no existing setting or metric changes.
+An optional store, where aigw can keep state across restarts: the web UI's live view, and its logins. Without
+`store.driver` nothing changes: aigw stays stateless, and no existing setting or metric changes.
 
 ### The store
 
-- **Optional:** `store.driver: sqlite` with `store.sqlite.path`; none by default. This release opens, migrates,
-  watches and closes the store, and keeps nothing in it yet beyond its own bookkeeping.
+- **Optional:** `store.driver: sqlite` with `store.sqlite.path`; none by default.
 - **Fail fast and loud:** with a store configured, aigw runs only while it works. A store that can't be opened stops
   aigw at startup. While running, a health check every `store.ping_interval` (5 s) writes a heartbeat; one that fails,
   or doesn't answer within `store.ping_timeout` (5 s), marks the store down, and then aigw refuses every API request
@@ -26,17 +25,35 @@ stateless, and no existing setting or metric changes.
 - **Behind interfaces:** `internal/store` defines what a store provider implements, with a conformance suite every
   provider passes, so others (PostgreSQL) can follow.
 
+### The web UI across restarts
+
+- **The live view kept** (`store.live.enabled`): the recent requests, every total and the history are saved behind
+  every `store.live.flush_interval` (5 s), in one transaction, and restored before aigw listens, with request IDs
+  carrying on. Totals say since when they count; a restart's banner says they were kept; charts leave the downtime
+  blank. What the config no longer has is dropped at startup, and a changed `ui.history.resolution` drops the old
+  history. Saves never hold up the gateway; one that fails keeps what's waiting, up to `ui.recent_requests`.
+  Finished requests are kept at most `store.live.max_age` (7 days); `store.live.client_details: false` keeps client
+  addresses and user agents out of the store. Prometheus's counters still start from zero, as counters do.
+- **Logins kept** (`store.sessions.enabled`, off by default): sessions are written at a clean shutdown as hashes and
+  taken out of the store at startup, so a logged-out session can never come back; a session whose user was removed,
+  or whose role, password or tokens changed, is dropped. Turning it off deletes the kept sessions.
+
 ### Settings
 
 - New: `store.driver`, `store.timeout`, `store.ping_interval`, `store.ping_timeout`, `store.sqlite.path`,
-  `store.sqlite.busy_timeout`, `telemetry.traces.store`; `logging.levels` takes `store`.
+  `store.sqlite.busy_timeout`, `store.live.enabled`, `store.live.instance`, `store.live.flush_interval`,
+  `store.live.max_age`, `store.live.client_details`, `store.sessions.enabled`, `telemetry.traces.store`;
+  `logging.levels` takes `store`.
 
 ### Metrics, logs and alerts
 
 - New: `aigw_store_info`, `aigw_store_schema_version`, `aigw_store_size_bytes`, `aigw_store_operations_total`,
   `aigw_store_operation_duration_seconds`, `aigw_store_outages_total`, `aigw_store_down_seconds_total`,
-  `aigw_store_refused_total`, only with a store. `aigw_log_messages_total`'s `component` gains `store`.
-- New alert rules: `AigwDown` (aigw's scrape failing; set its job name) and `AigwStoreOutage`. The dashboard gets a
+  `aigw_store_refused_total`, only with a store; `aigw_ui_persist_pending`, `aigw_ui_persist_dropped_total`,
+  `aigw_ui_persist_last_save_timestamp_seconds`, `aigw_ui_restored_total`. `aigw_log_messages_total`'s `component`
+  gains `store`.
+- New alert rules: `AigwDown` (aigw's scrape failing; set its job name), `AigwStoreOutage` and
+  `AigwLiveViewNotSaved`. The dashboard gets a
   Store row. The web UI's Status page gets a Store panel, and a banner while the store is down.
 
 ## 0.2.0

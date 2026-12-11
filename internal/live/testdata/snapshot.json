@@ -22,10 +22,12 @@
     "window": 60,
     "store": {
       "driver": "sqlite",
-      "schema_version": 1,
+      "schema_version": 2,
       "up": true,
       "since": "2026-12-09T10:00:00Z"
-    }
+    },
+    "since": "2026-12-09T10:00:00Z",
+    "kept": true
   },
   "clients": [
     {
@@ -2633,7 +2635,13 @@
           "ok": 1
         }
       },
-      "refused": {}
+      "refused": {},
+      "live": {
+        "last_save": "2026-12-09T10:00:02.25Z",
+        "pending": 0,
+        "failed_saves": 0,
+        "dropped": 0
+      }
     }
   }
 }

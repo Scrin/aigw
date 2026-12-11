@@ -224,3 +224,14 @@ func (t Tee) StorePinged(at time.Time, size int64) {
 }
 
 func (t Tee) StoreRefused(surface string) { t.A.StoreRefused(surface); t.B.StoreRefused(surface) }
+
+func (t Tee) UIPersistPending(n int) { t.A.UIPersistPending(n); t.B.UIPersistPending(n) }
+
+func (t Tee) UIPersistDropped(n int) { t.A.UIPersistDropped(n); t.B.UIPersistDropped(n) }
+
+func (t Tee) UIPersistSaved(at time.Time) { t.A.UIPersistSaved(at); t.B.UIPersistSaved(at) }
+
+func (t Tee) UIRestored(kind, result string, n int) {
+	t.A.UIRestored(kind, result, n)
+	t.B.UIRestored(kind, result, n)
+}

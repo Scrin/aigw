@@ -188,6 +188,15 @@ type UI interface {
 	UIFrame(d time.Duration)
 	// UIRecentRequests is the number of finished requests the live view keeps.
 	UIRecentRequests(n int)
+	// UIPersistPending is the number of finished requests waiting for the next save of the kept view.
+	UIPersistPending(n int)
+	// UIPersistDropped is finished requests dropped unsaved because saves kept failing.
+	UIPersistDropped(n int)
+	// UIPersistSaved is a save of the kept view that succeeded, and when.
+	UIPersistSaved(at time.Time)
+	// UIRestored is what startup brought back of the kept view and sessions, or dropped: kind one of UIRestoreKinds,
+	// result one of UIRestoreResults.
+	UIRestored(kind, result string, n int)
 }
 
 // Store is told about the store, when aigw has one.
@@ -354,15 +363,19 @@ func (Nop) Ready(bool)        {}
 func (Nop) ShuttingDown(bool) {}
 func (Nop) ShutdownCut(int)   {}
 
-func (Nop) UISessions(int)            {}
-func (Nop) UISessionEnded(string)     {}
-func (Nop) UIRefused(string)          {}
-func (Nop) UIStreams(int)             {}
-func (Nop) UIStreamRefused(string)    {}
-func (Nop) UIStreamEnded(string)      {}
-func (Nop) UIStreamEvent(string, int) {}
-func (Nop) UIFrame(time.Duration)     {}
-func (Nop) UIRecentRequests(int)      {}
+func (Nop) UISessions(int)                 {}
+func (Nop) UISessionEnded(string)          {}
+func (Nop) UIRefused(string)               {}
+func (Nop) UIStreams(int)                  {}
+func (Nop) UIStreamRefused(string)         {}
+func (Nop) UIStreamEnded(string)           {}
+func (Nop) UIStreamEvent(string, int)      {}
+func (Nop) UIFrame(time.Duration)          {}
+func (Nop) UIRecentRequests(int)           {}
+func (Nop) UIPersistPending(int)           {}
+func (Nop) UIPersistDropped(int)           {}
+func (Nop) UIPersistSaved(time.Time)       {}
+func (Nop) UIRestored(string, string, int) {}
 
 func (Nop) StoreOpened(string, int)                      {}
 func (Nop) StoreOperation(string, string, time.Duration) {}
@@ -408,11 +421,17 @@ var (
 	// UIStreamEndReasons are how a UI stream ended: the page went, it fell behind, its session ended, aigw shut down,
 	// or a write to it didn't complete within server.write_timeout.
 	UIStreamEndReasons = []string{"client_gone", "slow", "session_ended", "shutdown", "write_timeout"}
+	// UIRestoreKinds are what startup brings back of the kept view, and the kept sessions.
+	UIRestoreKinds = []string{"requests", "groups", "slots", "sessions"}
+	// UIRestoreResults are whether something kept was brought back, or dropped (removed from the config, unreadable,
+	// too old, or kept at another resolution; a session expired, or its user removed or changed).
+	UIRestoreResults = []string{"restored", "dropped"}
 	// UIEvents are the events a UI stream sends.
 	UIEvents = []string{"snapshot", "requests", "stats", "backends", "aliases", "server", "ping", "bye"}
 	// StoreOperations are the store's operations: opening it, applying migrations, the copy taken before migrating,
-	// and the health check.
-	StoreOperations = []string{"open", "migrate", "backup", "ping"}
+	// the health check, loading, saving and resetting the web UI's kept live view, and saving, loading and clearing its
+	// kept sessions.
+	StoreOperations = []string{"open", "migrate", "backup", "ping", "live_load", "live_save", "live_reset", "sessions_save", "sessions_load", "sessions_clear"}
 	// StoreOutcomes are how a store operation ends: done, failed, out of time, refused as conflicting with what the
 	// store holds, about something the store doesn't hold, or refused because another aigw holds the store.
 	StoreOutcomes = []string{"ok", "error", "timeout", "conflict", "not_found", "locked"}

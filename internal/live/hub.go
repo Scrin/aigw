@@ -25,6 +25,7 @@ import (
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/sse"
+	"github.com/Scrin/aigw/internal/store"
 )
 
 // Clients, models and aliases keep their rates in coarser slots than the history's: ten seconds, five minutes' worth,
@@ -49,7 +50,9 @@ type Options struct {
 	Relaxations        []Relaxation
 	// Runtime reads Go's runtime figures; nil reads the real ones.
 	Runtime func() RuntimeView
-	Log     *slog.Logger
+	// Store keeps the live view across restarts (store.live); nil keeps nothing.
+	Store store.Live
+	Log   *slog.Logger
 }
 
 // Hub is the live view. It implements observe.All (through a Tee beside the metrics) and observe.Calls.
@@ -97,6 +100,14 @@ type Hub struct {
 	stopping   bool
 	store      *StoreView
 	storeStats *StoreStats
+
+	// The kept view (store.live): when the totals began, what startup restored, the finished requests waiting for
+	// the next save, and the saver's state. saveMu keeps to one save at a time.
+	saveMu     sync.Mutex
+	since      time.Time
+	restored   *RestoredView
+	pending    []RequestView
+	persist    persistState
 	dirtyBE    map[string]bool
 	dirtyAlias map[string]bool
 	dirtySrv   bool
@@ -113,6 +124,8 @@ type group struct {
 	ring *ring
 	// fine marks the gateway and backends: history at the resolution, and latency.
 	fine bool
+	// dirty marks totals changed since the last save of the kept view.
+	dirty bool
 }
 
 func newTotals() Totals {
@@ -153,6 +166,8 @@ func New(o Options) *Hub {
 		h.telemetry[s] = &TelemetryView{}
 	}
 	h.lastSlot = h.epoch.Truncate(h.res).Add(-h.res)
+	h.since = h.epoch
+	h.persist.savedFine, h.persist.savedCoarse = h.epoch.Truncate(h.res), h.epoch.Truncate(coarseStep)
 	return h
 }
 
@@ -290,6 +305,7 @@ func (r *record) Rejected(reason string, status int) {
 	for _, g := range h.groupsOf(&r.v, "") {
 		g.t.Rejected[reason]++
 		g.t.LastSeen = &now
+		g.dirty = true
 		g.ring.at(now).Rejected++
 	}
 	h.end(r, now)
@@ -319,6 +335,7 @@ func (r *record) Finished(e observe.CallEnd) {
 	}
 	for _, g := range h.groupsOf(v, key) {
 		t := &g.t
+		g.dirty = true
 		t.Requests++
 		t.Outcomes[e.Outcome]++
 		t.DurationSum += e.Duration.Seconds()
@@ -368,6 +385,7 @@ func (h *Hub) countChunks(r *record, now time.Time) {
 	r.seen = n
 	for _, g := range h.groupsOf(&r.v, r.modelKey) {
 		g.t.Chunks += d
+		g.dirty = true
 		g.ring.at(now).Chunks += d
 	}
 }
@@ -378,13 +396,8 @@ func (h *Hub) end(r *record, now time.Time) {
 	r.v.Ended = &now
 	h.fill(r)
 	h.ended = append(h.ended, r)
-	limit := h.cfg.UI.RecentRequests
-	if len(h.recent) < limit {
-		h.recent = append(h.recent, r.v)
-	} else {
-		h.recent[h.recentAt] = r.v
-	}
-	h.recentAt = (h.recentAt + 1) % limit
+	h.addRecent(r.v)
+	h.keep(r.v)
 	h.obs.UIRecentRequests(len(h.recent))
 }
 
@@ -475,6 +488,7 @@ func (h *Hub) UpstreamAttempt(b, outcome string) {
 			g.t.Attempts = map[string]int64{}
 		}
 		g.t.Attempts[outcome]++
+		g.dirty = true
 	}
 }
 
@@ -486,6 +500,7 @@ func (h *Hub) UpstreamRetry(b, reason string, _ time.Duration) {
 			g.t.Retries = map[string]int64{}
 		}
 		g.t.Retries[reason]++
+		g.dirty = true
 	}
 }
 
@@ -949,9 +964,26 @@ func (h *Hub) internals() Internals {
 			n := *st.Size
 			c.Size = &n
 		}
+		if h.o.Store != nil {
+			lv := LiveSaveView{Pending: len(h.pending), FailedSaves: h.persist.failed, Dropped: h.persist.dropped}
+			if !h.persist.lastSave.IsZero() {
+				t := h.persist.lastSave
+				lv.LastSave = &t
+			}
+			c.Live = &lv
+		}
 		in.Store = &c
 	}
 	return in
+}
+
+// restoredView is what startup restored, a copy, or nil. Under h.mu.
+func (h *Hub) restoredView() *RestoredView {
+	if h.restored == nil {
+		return nil
+	}
+	v := *h.restored
+	return &v
 }
 
 // storeView is the store's state, a copy, or nil without a store. Under h.mu.
@@ -1028,6 +1060,7 @@ func (h *Hub) serverView() ServerView {
 		Readiness: h.cfg.Server.Readiness, Relaxations: rel, Costs: h.cfg.Costs.Enabled, TraceLink: h.cfg.UI.Links.Trace,
 		RecentLimit: h.cfg.UI.RecentRequests,
 		Resolution:  h.res.Seconds(), Window: h.cfg.UI.History.Window.D().Seconds(), Store: h.storeView(),
+		Since: h.since, Kept: h.o.Store != nil, Restored: h.restoredView(),
 	}
 }
 

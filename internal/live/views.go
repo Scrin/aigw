@@ -205,6 +205,24 @@ type StoreStats struct {
 	// surface.
 	Operations map[string]map[string]int64 `json:"operations"`
 	Refused    map[string]int64            `json:"refused"`
+	// Live is the kept view's saves (store.live), when it's on.
+	Live *LiveSaveView `json:"live,omitempty"`
+}
+
+// LiveSaveView is the kept view's saves: the last that succeeded, the finished requests waiting for the next, the
+// saves that failed and the requests dropped unsaved since aigw started.
+type LiveSaveView struct {
+	LastSave    *time.Time `json:"last_save,omitempty"`
+	Pending     int        `json:"pending"`
+	FailedSaves int64      `json:"failed_saves"`
+	Dropped     int64      `json:"dropped"`
+}
+
+// RestoredView is what startup brought back of the kept view: how many requests, and when it was last saved before
+// this start. The time between that and aigw's start is the downtime the charts leave blank.
+type RestoredView struct {
+	Requests int       `json:"requests"`
+	Until    time.Time `json:"until"`
 }
 
 // TelemetryView is one OTLP signal's export.
@@ -292,6 +310,11 @@ type ServerView struct {
 	Window      float64 `json:"window"`
 	// Store is the store's state, when aigw has one.
 	Store *StoreView `json:"store,omitempty"`
+	// Since is when the totals began: aigw's start, or with a kept view (Kept), when it began keeping one.
+	Since time.Time `json:"since"`
+	Kept  bool      `json:"kept"`
+	// Restored is what startup brought back of the kept view, if anything.
+	Restored *RestoredView `json:"restored,omitempty"`
 }
 
 // ServerEvent is sent when readiness, the shutdown or the store's state changes.

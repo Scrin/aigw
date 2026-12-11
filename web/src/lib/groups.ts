@@ -18,3 +18,13 @@ export function perSecond(slots: Slot[], resolution: number, pick: (s: Slot) => 
 }
 
 export const timesOf = (slots: Slot[]) => slots.map((s) => Date.parse(s.at))
+
+/** The downtime before this start, which charts leave blank: from the kept view's last save to aigw's start. */
+export function downtime(server: { started: string; restored?: { until: string } }): [number, number] | undefined {
+  if (!server.restored) return undefined
+  return [Date.parse(server.restored.until), Date.parse(server.started)]
+}
+
+/** What the totals are counted since, for labels: aigw's start, or with a kept view, its first. */
+export const sinceText = (server: { kept: boolean }, since: string) =>
+  server.kept ? `since ${since}` : 'since aigw started'

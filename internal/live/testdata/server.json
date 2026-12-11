@@ -5,7 +5,7 @@
   "shutting_down": true,
   "store": {
     "driver": "sqlite",
-    "schema_version": 1,
+    "schema_version": 2,
     "up": false,
     "since": "2026-12-09T10:00:03.25Z",
     "error": "aigw's store is unavailable: writing to /var/lib/aigw/aigw.db: disk full"

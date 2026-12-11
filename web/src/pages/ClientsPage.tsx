@@ -1,8 +1,8 @@
 import { Link } from 'react-router'
 import { Loading, Panel } from '../components/ui'
 import { num, Table, td } from '../components/Table'
-import { formatAgo, formatCompact, formatCosts, formatCount, formatRate, humanise } from '../lib/format'
-import { sum } from '../lib/groups'
+import { formatAgo, formatCompact, formatCosts, formatCount, formatFull, formatRate, humanise } from '../lib/format'
+import { sinceText, sum } from '../lib/groups'
 import { useNow } from '../lib/now'
 import { useLive } from '../store/live'
 
@@ -65,7 +65,7 @@ export default function ClientsPage() {
         })}
       </Table>
       <p className="mt-3 text-xs text-zinc-500">
-        Requests per second over the last minute; the rest since aigw started.
+        Requests per second over the last minute; the rest {sinceText(server, formatFull(server.since))}.
       </p>
     </Panel>
   )

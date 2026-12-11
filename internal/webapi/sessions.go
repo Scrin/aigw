@@ -16,8 +16,11 @@ import (
 type session struct {
 	key        [32]byte
 	user, role string
-	created    time.Time
-	used       time.Time
+	// fp is the user's credentials as the config had them at login, hashed: a session kept across a restart is
+	// dropped if they changed.
+	fp      string
+	created time.Time
+	used    time.Time
 	// ended is closed when the session ends, so what it holds open (the UI's streams) can end with it.
 	ended chan struct{}
 }
@@ -43,13 +46,14 @@ func NewSessions(clk clock.Clock, obs observe.UI, idle, lifetime time.Duration, 
 
 func keyOf(id string) [32]byte { return sha256.Sum256([]byte(id)) }
 
-// Create starts a session for a user and returns its ID, the cookie's value: 32 random bytes.
-func (s *Sessions) Create(user, role string) (string, *session) {
+// Create starts a session for a user, whose credentials have the fingerprint fp, and returns its ID, the cookie's
+// value: 32 random bytes.
+func (s *Sessions) Create(user, role, fp string) (string, *session) {
 	var b [32]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read doesn't fail
 	id := base64.RawURLEncoding.EncodeToString(b[:])
 	now := s.clk.Now()
-	ss := &session{key: keyOf(id), user: user, role: role, created: now, used: now, ended: make(chan struct{})}
+	ss := &session{key: keyOf(id), user: user, role: role, fp: fp, created: now, used: now, ended: make(chan struct{})}
 	s.mu.Lock()
 	s.sweepLocked(now)
 	for len(s.byID) >= s.max {
