@@ -154,6 +154,26 @@ export interface Internals {
   telemetry: Record<string, TelemetryView>
   http_active: Record<string, number>
   runtime: { goroutines: number; heap_bytes: number; gc_cycles: number }
+  /** The store's figures since aigw started, when it has a store. */
+  store?: StoreStats
+}
+
+/** The store's state: while it's down, aigw refuses everything but the web UI. */
+export interface StoreView {
+  driver: string
+  schema_version: number
+  up: boolean
+  since: string
+  error?: string
+}
+
+export interface StoreStats {
+  last_ping?: string
+  size?: number
+  /** By operation, then outcome. */
+  operations: Record<string, Record<string, number>>
+  /** Requests refused while the store was down, by surface. */
+  refused: Record<string, number>
 }
 
 export interface History {
@@ -219,6 +239,7 @@ export interface ServerView {
   recent_limit: number
   resolution: number
   window: number
+  store?: StoreView
 }
 
 export interface ServerEvent {
@@ -226,6 +247,7 @@ export interface ServerEvent {
   now: string
   ready: boolean
   shutting_down: boolean
+  store?: StoreView
 }
 
 export interface BackendsEvent {

@@ -32,6 +32,8 @@ type Bounds struct {
 	LogLevels, Components        []string
 	// UI is set when the web UI is on, so its series exist.
 	UI bool
+	// Store is set when aigw has a store, so its series exist.
+	Store bool
 }
 
 // AliasBound is an alias and its target's backend.
@@ -169,6 +171,17 @@ func (m *Metrics) Init(b Bounds) {
 		}
 		for _, e := range observe.UIEvents {
 			m.uiStreamEvents.WithLabelValues(e)
+		}
+	}
+	if b.Store {
+		for _, op := range observe.StoreOperations {
+			m.storeOpDur.WithLabelValues(op)
+			for _, o := range observe.StoreOutcomes {
+				m.storeOps.WithLabelValues(op, o)
+			}
+		}
+		for _, s := range observe.StoreSurfaces {
+			m.storeRefused.WithLabelValues(s)
 		}
 	}
 }
@@ -434,3 +447,36 @@ func (m *Metrics) UIStreamEvent(event string, bytes int) {
 	m.uiStreamEvents.WithLabelValues(event).Inc()
 	m.uiStreamBytes.Add(float64(bytes))
 }
+
+func (m *Metrics) StoreOpened(driver string, schemaVersion int) {
+	m.storeInfo.Reset()
+	m.storeInfo.WithLabelValues(driver).Set(1)
+	m.storeSchema.Set(float64(schemaVersion))
+}
+
+func (m *Metrics) StoreOperation(op, outcome string, d time.Duration) {
+	m.storeOps.WithLabelValues(op, outcome).Inc()
+	m.storeOpDur.WithLabelValues(op).Observe(d.Seconds())
+}
+
+// StoreState counts an outage when the store goes down, and its length when it comes back.
+func (m *Metrics) StoreState(s observe.StoreState) {
+	m.storeMu.Lock()
+	defer m.storeMu.Unlock()
+	switch {
+	case !s.Up && m.storeDownSince.IsZero():
+		m.storeDownSince = s.Since
+		m.storeOutages.Inc()
+	case s.Up && !m.storeDownSince.IsZero():
+		m.storeDown.Add(s.Since.Sub(m.storeDownSince).Seconds())
+		m.storeDownSince = time.Time{}
+	}
+}
+
+func (m *Metrics) StorePinged(_ time.Time, size int64) {
+	if size >= 0 {
+		m.storeSize.Set(float64(size))
+	}
+}
+
+func (m *Metrics) StoreRefused(surface string) { m.storeRefused.WithLabelValues(surface).Inc() }

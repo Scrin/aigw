@@ -157,7 +157,7 @@ export const applyAliases = (s: LiveState, ev: AliasesEvent, now: number): LiveS
 export const applyServer = (s: LiveState, ev: ServerEvent, now: number): LiveState => ({
   ...s,
   ...seen(ev, now),
-  server: s.server && { ...s.server, ready: ev.ready, shutting_down: ev.shutting_down },
+  server: s.server && { ...s.server, ready: ev.ready, shutting_down: ev.shutting_down, store: ev.store },
 })
 
 /** What every event updates: the sequence, when it came, and the clocks' difference. */

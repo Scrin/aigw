@@ -95,6 +95,8 @@ type Hub struct {
 	aliasOn    map[string]bool
 	ready      bool
 	stopping   bool
+	store      *StoreView
+	storeStats *StoreStats
 	dirtyBE    map[string]bool
 	dirtyAlias map[string]bool
 	dirtySrv   bool
@@ -690,7 +692,7 @@ func (h *Hub) Frame(stats bool) {
 		h.dirtyAlias = map[string]bool{}
 	}
 	if h.dirtySrv {
-		srv = &ServerEvent{Now: now, Ready: h.ready, ShuttingDown: h.stopping}
+		srv = &ServerEvent{Now: now, Ready: h.ready, ShuttingDown: h.stopping, Store: h.storeView()}
 		h.dirtySrv = false
 	}
 	var st *StatsEvent
@@ -933,7 +935,87 @@ func (h *Hub) internals() Internals {
 			in.HTTPActive[r] = n
 		}
 	}
+	if st := h.storeStats; st != nil {
+		c := *st
+		c.Operations, c.Refused = map[string]map[string]int64{}, maps.Clone(st.Refused)
+		for op, m := range st.Operations {
+			c.Operations[op] = maps.Clone(m)
+		}
+		if st.LastPing != nil {
+			t := *st.LastPing
+			c.LastPing = &t
+		}
+		if st.Size != nil {
+			n := *st.Size
+			c.Size = &n
+		}
+		in.Store = &c
+	}
 	return in
+}
+
+// storeView is the store's state, a copy, or nil without a store. Under h.mu.
+func (h *Hub) storeView() *StoreView {
+	if h.store == nil {
+		return nil
+	}
+	v := *h.store
+	return &v
+}
+
+// The store's reports, for the Status page and the banner while it's down.
+
+func (h *Hub) StoreOpened(driver string, schemaVersion int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.store = &StoreView{Driver: driver, SchemaVersion: schemaVersion, Up: true, Since: h.clk.Now()}
+	h.storeStats = &StoreStats{Operations: map[string]map[string]int64{}, Refused: map[string]int64{}}
+}
+
+func (h *Hub) StoreOperation(op, outcome string, _ time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.storeStats == nil {
+		return
+	}
+	m := h.storeStats.Operations[op]
+	if m == nil {
+		m = map[string]int64{}
+		h.storeStats.Operations[op] = m
+	}
+	m[outcome]++
+}
+
+func (h *Hub) StoreState(st observe.StoreState) {
+	h.mu.Lock()
+	if h.store == nil {
+		h.mu.Unlock()
+		return
+	}
+	h.store.Up, h.store.Since, h.store.Error = st.Up, st.Since, st.Err
+	h.dirtySrv = true
+	h.mu.Unlock()
+	h.poke()
+}
+
+func (h *Hub) StorePinged(at time.Time, size int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.storeStats == nil {
+		return
+	}
+	h.storeStats.LastPing = &at
+	if size >= 0 {
+		h.storeStats.Size = &size
+	}
+}
+
+func (h *Hub) StoreRefused(surface string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.storeStats != nil {
+		h.storeStats.Refused[surface]++
+	}
 }
 
 func (h *Hub) serverView() ServerView {
@@ -945,7 +1027,7 @@ func (h *Hub) serverView() ServerView {
 		Version: h.o.Version, GoVersion: h.o.GoVersion, Started: h.epoch, Ready: h.ready, ShuttingDown: h.stopping,
 		Readiness: h.cfg.Server.Readiness, Relaxations: rel, Costs: h.cfg.Costs.Enabled, TraceLink: h.cfg.UI.Links.Trace,
 		RecentLimit: h.cfg.UI.RecentRequests,
-		Resolution:  h.res.Seconds(), Window: h.cfg.UI.History.Window.D().Seconds(),
+		Resolution:  h.res.Seconds(), Window: h.cfg.UI.History.Window.D().Seconds(), Store: h.storeView(),
 	}
 }
 

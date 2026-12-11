@@ -111,6 +111,20 @@ describe('the pages', () => {
     expect(screen.getByText('1.2.3')).toBeInTheDocument()
     expect(screen.getByText('Credential checks')).toBeInTheDocument()
     expect(screen.getByText('42')).toBeInTheDocument()
+    const store = screen.getByRole('heading', { name: 'Store' }).closest('section')!
+    expect(within(store).getByText('sqlite')).toBeInTheDocument()
+    expect(within(store).getByText(/^up since/)).toBeInTheDocument()
+    expect(within(store).getByText('migrate')).toBeInTheDocument()
+  })
+
+  it('says when the store is down, and what aigw refuses', async () => {
+    await live('/status')
+    FakeEventSource.last.emit('server', fixtures.server)
+    expect(screen.getByText(/aigw's store has been unavailable since/)).toHaveTextContent('disk full')
+    const store = screen.getByRole('heading', { name: 'Store' }).closest('section')!
+    expect(within(store).getByText(/^down since/)).toBeInTheDocument()
+    // The store, not the backends, is why aigw isn't ready: one banner says so.
+    expect(screen.queryByText(/aigw isn't ready/)).not.toBeInTheDocument()
   })
 
   it('the settings, filtered', async () => {

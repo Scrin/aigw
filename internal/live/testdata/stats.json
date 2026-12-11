@@ -335,6 +335,22 @@
       "goroutines": 42,
       "heap_bytes": 8388608,
       "gc_cycles": 7
+    },
+    "store": {
+      "last_ping": "2026-12-09T10:00:00Z",
+      "size": 20480,
+      "operations": {
+        "migrate": {
+          "ok": 1
+        },
+        "open": {
+          "ok": 1
+        },
+        "ping": {
+          "ok": 1
+        }
+      },
+      "refused": {}
     }
   }
 }

@@ -43,7 +43,13 @@ export default function Banners() {
         <Banner kind="info">aigw restarted at {formatFull(epoch)}: every total started again from zero.</Banner>
       )}
       {server?.shutting_down && <Banner kind="warn">aigw is shutting down.</Banner>}
-      {server && !server.ready && !server.shutting_down && (
+      {server?.store && !server.store.up && (
+        <Banner kind="bad">
+          aigw's store has been unavailable since {formatClock(server.store.since)}, so aigw refuses every request but
+          this UI's: the API and /metrics answer 503, and both probes fail. {server.store.error}
+        </Banner>
+      )}
+      {server && !server.ready && !server.shutting_down && server.store?.up !== false && (
         <Banner kind="warn">aigw isn't ready ({server.readiness.replaceAll('_', ' ')}): /readyz answers 503.</Banner>
       )}
     </>

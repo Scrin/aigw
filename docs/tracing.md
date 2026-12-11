@@ -16,6 +16,8 @@ Traces cover most of what happens, not strictly everything; the complete record 
 | Discovery polls, each its own root span (`discover`, with `aigw.backend`, and `aigw.discovery.alias_targets_missing` when aliases target the backend) holding the HTTP CLIENT span of the poll | on | `telemetry.traces.discovery` |
 | Probes (`/healthz`, `/readyz`) | off | `telemetry.traces.probes` |
 | `/metrics` scrapes | off | `telemetry.traces.metrics_scrapes` |
+| The web UI's API requests (never its files) | off | `telemetry.traces.ui` |
+| The store's background work: opening it and its health checks, as CLIENT spans named `store <operation>` (`store open`, `store ping`) with `db.system.name` and `db.operation.name`, and no SQL or values. Store work a traced request causes is a child of its span, whatever the switch | off | `telemetry.traces.store` |
 
 Deliberately not spans, and where they show instead:
 
@@ -42,6 +44,8 @@ telemetry:
     discovery: true                # on by default
     probes: true
     metrics_scrapes: true
+    ui: true
+    store: true
 ```
 
 For prompts and responses too, add `capture_content: SPAN_AND_EVENT` (or `SPAN_ONLY`) with `logs: { enabled: true }`

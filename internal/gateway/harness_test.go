@@ -132,6 +132,8 @@ type harnessOptions struct {
 	capture     config.CaptureMode
 	// logs turns log export on, recording the GenAI events.
 	logs bool
+	// storeErr is the store's state, as serve gives it.
+	storeErr func() error
 }
 
 func newHarness(t *testing.T, o harnessOptions, fakes map[string]*testutil.Fake) *harness {
@@ -204,7 +206,7 @@ backends:
 	h.metrics.Init(metrics.Bounds{APIs: APIs(reg), Backends: h.registry.Names(), Clients: map[string][]string{}})
 	gw := New(Options{
 		Config: cfg, Modules: reg, Backends: h.backends, Registry: h.registry, Auth: apiAuth, Observer: h.metrics,
-		Telemetry: provider, Clock: clock.NewManual(time.Unix(1_000_000, 0)), Log: root.Component(logging.Gateway),
+		StoreErr: o.storeErr, Telemetry: provider, Clock: clock.NewManual(time.Unix(1_000_000, 0)), Log: root.Component(logging.Gateway),
 	})
 	watch := router.NewAliasWatch(&router.Router{States: h.registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases, h.metrics, root.Component(logging.Discovery))
 	watch.Start()

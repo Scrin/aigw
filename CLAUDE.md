@@ -55,13 +55,18 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
 - `internal/webui`: serves the web UI's build, embedded with `-tags embed`, with `<base href>` written into its page;
   without the tag there's no UI and no need for Node. It also embeds the web packages' notices.
 - `web`: the web UI, a Vite project with React, TypeScript, Tailwind and React Router.
+- `internal/store`: the optional store's interfaces, record types, opening it through a driver (instrumented, so no
+  provider measures itself), and its health check, whose state the gateway and server ask per request.
+  `internal/store/sqlite` is the SQLite provider; `internal/store/sqlstore` what SQL providers share (the migration
+  runner, a dialect); `internal/store/memory` an in-memory provider for tests; `internal/store/storetest` the
+  conformance suite and a wrapper that makes a store fail on demand.
 - `internal/logging`: levels (TRACE to CRITICAL, with NOTICE), component loggers.
 - `internal/clock`: real and manual clocks.
 - `internal/notices`, `internal/tools/notices`: the third-party notices the binary embeds and the tool that writes them.
 - `internal/testutil`: a scriptable fake OpenAI-compatible backend (HTTP or TLS) and metric readers for tests.
 - `tools/`: a separate module for actionlint, whose yaml/v4 conflicts with the OTLP gRPC exporters' dependencies.
 - `deploy/`: the full example config, the Grafana dashboard and Prometheus alert rules.
-- `docs/`: configuration, metrics, tracing, operations, architecture.
+- `docs/`: configuration, metrics, tracing, operations, the web UI, the store, architecture.
 
 ## Conventions
 
@@ -69,7 +74,11 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
   `example.com` hosts.
 - Stdlib first. No AGPL dependencies; every dependency under a GPL-3.0-compatible licence.
 - `gateway`, `router`, `backend` and `auth` never import an API module, nor the web UI's `live`, `webapi` or
-  `webui`; a test checks the imports.
+  `webui`, nor `internal/store`; a test checks the imports.
+- The store is optional: without `store.driver`, aigw opens nothing and writes nothing. With one, aigw runs only while
+  it works (refusing everything but the web UI while it's down). A store provider passes `storetest.Run`; migrations
+  are numbered, append-only, and a version means the same schema in every provider; store drivers are wired in
+  `cmd/aigw` only.
 - Logic takes time from `internal/clock`, never `time.Now()`, so TTLs, intervals and retry waits are testable.
   Measuring latency is the exception.
 - Config decoding is strict (`KnownFields`). Custom `UnmarshalYAML` methods use the

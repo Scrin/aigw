@@ -25,6 +25,8 @@ COPY internal ./internal
 COPY --from=web /src/internal/webui/dist ./internal/webui/dist
 # The third-party notices: Go and its modules, then the web UI's packages, as `aigw version --notices` prints them.
 RUN mkdir -p /out && cat internal/notices/third-party-notices.txt internal/webui/third-party-notices.txt > /out/third-party-notices.txt
+# An empty directory for the store (docs/store.md), so a volume mounted there is writable by aigw's user.
+RUN mkdir -p /out/store
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags embed \
     -ldflags="-s -w -X github.com/Scrin/aigw/internal/version.Version=${VERSION} -X github.com/Scrin/aigw/internal/version.Revision=${REVISION}" \
@@ -36,6 +38,7 @@ LABEL org.opencontainers.image.licenses="GPL-3.0-or-later"
 COPY LICENSE /usr/share/doc/aigw/LICENSE
 COPY --from=build /out/third-party-notices.txt /usr/share/doc/aigw/third-party-notices.txt
 COPY --from=build /out/aigw /usr/bin/aigw
+COPY --from=build --chown=65532:65532 /out/store /var/lib/aigw
 USER 65532:65532
 WORKDIR /etc/aigw
 EXPOSE 8080

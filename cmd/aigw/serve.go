@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Scrin/aigw/internal/api"
 	"github.com/Scrin/aigw/internal/api/openai"
 	"github.com/Scrin/aigw/internal/auth"
@@ -28,6 +30,8 @@ import (
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/server"
+	"github.com/Scrin/aigw/internal/store"
+	"github.com/Scrin/aigw/internal/store/sqlite"
 	"github.com/Scrin/aigw/internal/telemetry"
 	"github.com/Scrin/aigw/internal/version"
 	"github.com/Scrin/aigw/internal/webapi"
@@ -58,7 +62,12 @@ type hooks struct {
 	uiFiles fs.FS
 	// hub is given the web UI's live view once it exists.
 	hub func(*live.Hub)
+	// drivers stand in for the store drivers this build has.
+	drivers []store.Driver
 }
+
+// drivers are the store drivers this build has: the only place they're wired in.
+func drivers() []store.Driver { return []store.Driver{sqlite.Driver{}} }
 
 // runServer is serve's body, with the environment and output as parameters for tests.
 func runServer(ctx context.Context, file string, env config.Env, out io.Writer, h hooks) error {
@@ -134,6 +143,44 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		root.AlsoTo(provider.AppLogs)
 	}
 
+	// The store, when there is one: aigw runs only while it works, so it's opened before anything listens, and a store
+	// that can't be opened stops aigw here.
+	var storeErr func() error
+	ready := func() bool {
+		return (storeErr == nil || storeErr() == nil) && registry.Ready(cfg.Server.Readiness)
+	}
+	if cfg.Store.Driver != "" {
+		ds := h.drivers
+		if ds == nil {
+			ds = drivers()
+		}
+		var tracer trace.Tracer
+		if tel.TracesEnabled {
+			tracer = provider.Tracer
+		}
+		st, err := store.Open(ctx, store.OpenOptions{
+			Config: cfg, Drivers: ds, Observer: obs, Clock: clk, Log: root.Component(logging.Store), Tracer: tracer,
+			TraceBackground: cfg.Telemetry.Traces.Store, Version: version.String(),
+			OnChange: func(bool) { obs.Ready(ready()) },
+		})
+		if err != nil {
+			root.Component(logging.Store).Log(ctx, logging.LevelCritical, "store unavailable", "err", err)
+			return err
+		}
+		storeErr = st.Health().Err
+		healthCtx, stopHealth := context.WithCancel(context.Background())
+		healthDone := make(chan struct{})
+		go func() { st.Health().Run(healthCtx); close(healthDone) }()
+		// Last of all: after the server has stopped and everything that writes to the store has.
+		defer func() {
+			stopHealth()
+			<-healthDone
+			if err := st.Close(); err != nil {
+				root.Component(logging.Store).Warn("closing the store", "err", err)
+			}
+		}()
+	}
+
 	apiAuth, err := auth.ForAPI(cfg, obs, clk)
 	if err != nil {
 		return err
@@ -155,11 +202,10 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 			b.CloseIdle()
 		}
 	}()
-	ready := func() bool { return registry.Ready(cfg.Server.Readiness) }
 	obs.Ready(ready())
 	gw := gateway.New(gateway.Options{
 		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: obs, Calls: calls,
-		Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
+		StoreErr: storeErr, Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
 	})
 	aliases := router.NewAliasWatch(&router.Router{States: registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases,
 		obs, root.Component(logging.Discovery))
@@ -176,7 +222,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	prices, currencies := priceSummary(cfg)
 	m.ConfigLoaded(cfg, relaxed, time.Now())
 	log.Log(ctx, logging.LevelNotice, "starting", "version", version.String(), "config", file,
-		"clients", len(cfg.Clients), "backends", len(cfg.Backends), "aliases", len(cfg.Aliases),
+		"clients", len(cfg.Clients), "backends", len(cfg.Backends), "aliases", len(cfg.Aliases), "store", cfg.Store.Driver,
 		"backends_with_credentials", withCredentials, "costs", cfg.Costs.Enabled, "prices", prices, "currencies", currencies,
 		"traces", tel.TracesEnabled, "logs_export", tel.LogsEnabled)
 	warnRelaxations(ctx, log, relaxed)
@@ -210,7 +256,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 
 	srv, err := server.New(server.Options{
 		Config: cfg, Telemetry: provider, Observer: obs, Metrics: m.Handler(), MetricsAuth: metricsAuth,
-		Ready: ready, Routes: gw.Routes(), UI: ui, Log: root.Component(logging.Server),
+		Ready: ready, StoreErr: storeErr, Routes: gw.Routes(), UI: ui, Log: root.Component(logging.Server),
 	})
 	if err != nil {
 		return err
@@ -265,6 +311,7 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 		Clients: map[string][]string{}, APIs: gateway.APIs(modules), InferenceAPIs: gateway.InferenceAPIs(modules),
 		ModelAPIs: gateway.ModelAPIs(modules), Realms: []string{auth.RealmAPI, auth.RealmMetrics},
 		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components, UI: cfg.UI.Enabled,
+		Store: cfg.Store.Driver != "",
 	}
 	if cfg.UI.Enabled {
 		b.Realms = append(b.Realms, auth.RealmUI)

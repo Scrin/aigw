@@ -70,6 +70,7 @@ func (c *Config) Validate() error {
 	c.validateBackends(&e)
 	c.validateAliases(&e)
 	validateCurrency(&e, "costs.currency", c.Costs.Currency, true)
+	c.validateStore(&e)
 	c.validateTelemetry(&e)
 	c.validateLogging(&e)
 	return errors.Join(e...)
@@ -854,6 +855,38 @@ func validateBatch(e *errs, key string, b Batch) {
 	}
 	if b.ExportTimeout < 0 {
 		e.add(key+".export_timeout", "can't be negative")
+	}
+}
+
+func (c *Config) validateStore(e *errs) {
+	st := c.Store
+	switch st.Driver {
+	case "":
+		if st.SQLite.Path != "" {
+			e.add("store.sqlite.path", "is set, but store.driver isn't sqlite: set store.driver: sqlite to use it, or remove the path")
+		}
+	case DriverSQLite:
+		switch {
+		case st.SQLite.Path == "":
+			e.add("store.sqlite.path", "must be set with store.driver: sqlite: the database file, on a volume that outlives the container, e.g. /var/lib/aigw/aigw.db")
+		case strings.ContainsAny(st.SQLite.Path, "?#"):
+			e.add("store.sqlite.path", "can't contain '?' or '#': rename the file")
+		}
+	default:
+		e.add("store.driver", "unknown driver %q (want one of %s, or leave it out for no store)", st.Driver, strings.Join(StoreDrivers, ", "))
+	}
+	for _, d := range []struct {
+		key string
+		v   Duration
+	}{
+		{"store.timeout", st.Timeout},
+		{"store.ping_interval", st.PingInterval},
+		{"store.ping_timeout", st.PingTimeout},
+		{"store.sqlite.busy_timeout", st.SQLite.BusyTimeout},
+	} {
+		if d.v <= 0 {
+			e.add(d.key, "must be more than 0")
+		}
 	}
 }
 

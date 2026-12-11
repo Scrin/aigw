@@ -145,11 +145,19 @@ the origins that need aigw (`allowed_origins: ["https://chat.example.com"]`), or
 
 ## Probes
 
-- `/healthz` answers 200 while the process serves.
+- `/healthz` answers 200 while the process serves, and 503 while a configured store is down.
 - `/readyz` answers 200 when ready by `server.readiness` (by default, once one backend's models are known) and 503
-  otherwise, and during shutdown. `aigw_ready` shows the same.
+  otherwise, during shutdown, and while a configured store is down. `aigw_ready` shows the same.
 
-Both are unauthenticated and reveal nothing else.
+Both are unauthenticated and reveal nothing else. While a configured store is down, `/metrics` answers 503 as well,
+and only the web UI stays reachable ([store](store.md#what-configuring-a-store-means)): give the liveness probe a
+few failures' grace (for example `periodSeconds: 10`, `failureThreshold: 3`), so a blip doesn't restart aigw.
+
+## The store
+
+With a store configured ([store](store.md)), aigw needs it to run, so it needs the same care as aigw: a volume that
+outlives the container, one aigw per SQLite file (one replica, `strategy: Recreate`), no network filesystem, and
+backups. aigw copies an SQLite store before migrating it, so an upgrade can be undone by putting the copy back.
 
 ## Shutdown
 

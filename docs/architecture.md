@@ -38,9 +38,13 @@ handles every request; API modules know the wire formats.
 | `internal/live` | The web UI's live view: requests in flight and just finished, totals, history slots, rates and internals, kept in memory from the core's reports (a `Tee` beside the metrics, and the per-request `observe.Calls`), and turned into frames of server-sent events encoded once for every stream. |
 | `internal/webapi` | The web UI's HTTP API: logging in and out, sessions, the stream, and the checks that keep other sites out. |
 | `internal/webui` | The web UI's build, embedded with `-tags embed`, served with `<base href>` written into its page. |
+| `internal/store` | The store's interfaces, its record types, opening it through a driver, and its health check. |
+| `internal/store/sqlite` | The SQLite store. |
+| `internal/store/sqlstore` | What SQL stores share: the migration runner, and a small dialect. |
+| `internal/store/memory`, `internal/store/storetest` | An in-memory store for tests, and the conformance suite every store passes. |
 
-A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module, no Prometheus, and
-nothing of the web UI.
+A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module, no Prometheus,
+nothing of the web UI and nothing of the store.
 
 ## The web UI's live view
 
@@ -51,6 +55,23 @@ lock briefly. A broadcaster turns what changed into a frame at most every `ui.st
 the stats; each frame is encoded once and handed to every stream's queue, and a stream whose queue is full is
 dropped rather than waited for. A new stream gets a snapshot taken at the same point in that sequence, so it misses
 nothing and gets nothing twice. The UI being off costs nothing: no hub, no tee, and the tracker is a no-op.
+
+## The store
+
+A store is optional ([store](store.md)). `internal/store` defines what every provider implements (`Driver` opens a
+store; `Store` reports what it is, answers pings and closes) and does what they share: `Open` picks the driver,
+opens the store, takes its lock and migrates it within `store.timeout`, counting and tracing every step, so no
+provider measures itself; `Health` pings it every `store.ping_interval` and says whether it's up. Consumers use the
+interfaces and never see SQL.
+
+The core doesn't know the store. The gateway and the server are given one function, the store's state, which they
+ask per request: while it says the store is down, the gateway refuses API requests before authentication, and the
+server refuses `/metrics`, unknown paths and API preflights and fails both probes. The web UI's routes don't ask, so
+it stays reachable to show what's wrong.
+
+Adding a provider takes a config block, a package that implements `Driver` (on `sqlstore` if it speaks SQL), its
+migration files, one line in `cmd/aigw`'s list of drivers, rows in the docs, and `storetest.Run` passing. Migrations
+are numbered and append-only, and a version means the same schema in every provider.
 
 ## A request's way through
 

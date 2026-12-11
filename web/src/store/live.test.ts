@@ -42,8 +42,11 @@ describe('the live store', () => {
     expect(s.backends.map((b) => b.name)).toEqual(['ollama', 'vllm'])
     s = applyAliases(s, fixtures.aliases, now)
     expect(s.aliases[0]?.available).toBe(false)
+    expect(s.server?.store?.up).toBe(true)
     s = applyServer(s, fixtures.server, now)
     expect(s.server?.shutting_down).toBe(true)
+    expect(s.server?.store?.up).toBe(false)
+    expect(s.server?.store?.error).toContain('disk full')
   })
 
   it('moves ended requests to the recent ones, newest first, once each, up to the limit', () => {

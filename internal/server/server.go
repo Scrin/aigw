@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,8 +64,11 @@ type Options struct {
 	Metrics     http.Handler
 	MetricsAuth *auth.Authenticator
 	// Ready reports whether aigw is ready, by the configured readiness rule.
-	Ready  func() bool
-	Routes []Route
+	Ready func() bool
+	// StoreErr reports a configured store that's down, nil while it's up or without a store. While it's down, every
+	// route but the web UI's is refused, and both probes fail.
+	StoreErr func() error
+	Routes   []Route
 	// UI is the web UI, or nil when it's off.
 	UI  *UI
 	Log *slog.Logger
@@ -127,7 +132,7 @@ func New(o Options) (*Server, error) {
 	} else {
 		mm := http.NewServeMux()
 		s.handle(mm, "GET", o.Config.Metrics.Path, metricsHandler, traces.MetricsScrapes, false)
-		s.handle(mm, "", "/", http.HandlerFunc(notFound), true, false)
+		s.handle(mm, "", "/", http.HandlerFunc(s.notFound), true, false)
 		s.metrics = s.httpServer(o.Config.Metrics.Listen, mm)
 	}
 	for _, r := range o.Routes {
@@ -138,17 +143,17 @@ func New(o Options) (*Server, error) {
 		if ui.Listen == "" {
 			s.mountUI(apiMux, o.Config.UIMount())
 			if ui.RootRedirect {
-				s.handle(apiMux, http.MethodGet, base+"/{$}", rootRedirect(o.Config.UIMount()+"/", false), true, false)
+				s.handle(apiMux, http.MethodGet, base+"/{$}", s.rootRedirect(o.Config.UIMount()+"/", false), true, false)
 			}
 		} else {
 			um := http.NewServeMux()
 			s.mountUI(um, o.Config.UIMount())
-			s.handle(um, http.MethodGet, "/{$}", rootRedirect(o.Config.UIMount()+"/", true), false, false)
+			s.handle(um, http.MethodGet, "/{$}", s.rootRedirect(o.Config.UIMount()+"/", true), false, false)
 			s.handle(um, "", "/", uiNotFound(o.Config.UIMount()), false, false)
 			s.ui = s.httpServer(ui.Listen, um)
 		}
 	}
-	s.handle(apiMux, "", "/", http.HandlerFunc(notFound), true, false)
+	s.handle(apiMux, "", "/", http.HandlerFunc(s.notFound), true, false)
 	s.api = s.httpServer(o.Config.Server.Listen, apiMux)
 	return s, nil
 }
@@ -167,13 +172,14 @@ func (s *Server) mountUI(mux *http.ServeMux, mount string) {
 
 // rootRedirect answers the root: a browser loading a page is sent to the UI at target with a temporary redirect,
 // anything else (API clients, scripts, probes) gets the 404 it always got. On the UI's own listener everyone is sent.
-func rootRedirect(target string, always bool) http.Handler {
+// The redirect leads to the web UI, so it stays while the store is down.
+func (s *Server) rootRedirect(target string, always bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The answer depends on these headers, so no cache may hand one client's answer to another.
 		w.Header().Set("Vary", "Accept, Sec-Fetch-Mode")
 		w.Header().Set("Cache-Control", "no-store")
 		if !always && !BrowserNavigation(r) {
-			notFound(w, r)
+			s.notFound(w, r)
 			return
 		}
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
@@ -227,10 +233,49 @@ func (s *Server) httpServer(addr string, h http.Handler) *http.Server {
 	}
 }
 
-func notFound(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) notFound(w http.ResponseWriter, _ *http.Request) {
+	if s.storeErr() != nil {
+		s.refuse(w, "other")
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = io.WriteString(w, "404 page not found: aigw serves the OpenAI-compatible API under /v1\n")
+}
+
+// storeErr is the store's state: nil while it's up, or without a store.
+func (s *Server) storeErr() error {
+	if s.o.StoreErr == nil {
+		return nil
+	}
+	return s.o.StoreErr()
+}
+
+// StoreRefusal is what aigw answers while its store is down.
+const StoreRefusal = "aigw's store is unavailable, so aigw refuses requests until it's back; try again shortly"
+
+// StoreRetryAfter is the Retry-After for a request refused while the store is down, in seconds: the store is checked
+// every store.ping_interval, so it may be back by then.
+func StoreRetryAfter(cfg *config.Config) string {
+	return strconv.FormatInt(max(1, int64(math.Ceil(cfg.Store.PingInterval.D().Seconds()))), 10)
+}
+
+// refuse answers a request with 503 while the store is down, and counts it under surface.
+func (s *Server) refuse(w http.ResponseWriter, surface string) {
+	s.o.Observer.StoreRefused(surface)
+	w.Header().Set("Retry-After", StoreRetryAfter(s.cfg))
+	http.Error(w, StoreRefusal, http.StatusServiceUnavailable)
+}
+
+// storeGate refuses every request while the store is down.
+func (s *Server) storeGate(surface string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.storeErr() != nil {
+			s.refuse(w, surface)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handle registers h on mux under the middleware. traced decides whether the request gets a SERVER span; counted
@@ -249,7 +294,7 @@ func (s *Server) handle(mux *http.ServeMux, method, path string, h http.Handler,
 	// Browsers ask an API route's path whether they may call it before they do; preflights aren't traced.
 	if counted && !s.preflights[path] {
 		s.preflights[path] = true
-		mux.Handle(http.MethodOptions+" "+path, s.middleware(route, http.HandlerFunc(s.cors.preflight), false, false))
+		mux.Handle(http.MethodOptions+" "+path, s.middleware(route, s.storeGate("api", http.HandlerFunc(s.cors.preflight)), false, false))
 	}
 }
 
@@ -347,13 +392,20 @@ func (s *Server) shutdown() error {
 	return err
 }
 
+// healthz answers 200 while aigw works, and 503 while its store is down, so an orchestrator restarts it. The body
+// says no more: the probe is unauthenticated.
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if s.storeErr() != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, "unhealthy\n")
+		return
+	}
 	_, _ = io.WriteString(w, "ok\n")
 }
 
 func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
-	ready := !s.stopping.Load() && (s.o.Ready == nil || s.o.Ready())
+	ready := !s.stopping.Load() && s.storeErr() == nil && (s.o.Ready == nil || s.o.Ready())
 	s.o.Observer.Ready(ready)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	if !ready {
@@ -370,6 +422,11 @@ func (s *Server) metricsHandler() http.Handler {
 		h = http.NotFoundHandler()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// While the store is down, the scrape fails, so the target's up drops to 0 and generic alerts fire.
+		if s.storeErr() != nil {
+			s.refuse(w, "metrics")
+			return
+		}
 		if s.o.MetricsAuth != nil {
 			o := s.o.MetricsAuth.Check(r.Context(), auth.FromAuthorization(r.Header.Get("Authorization")))
 			if o.Result == auth.ResultBusy {

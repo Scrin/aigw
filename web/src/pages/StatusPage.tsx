@@ -1,9 +1,70 @@
+import type { StoreStats, StoreView } from '../api/types'
 import { StateDot } from '../components/badges'
 import { Loading, Panel } from '../components/ui'
 import { num, Table, td } from '../components/Table'
 import { formatBytes, formatCount, formatFull, formatUptime, humanise } from '../lib/format'
 import { useNow } from '../lib/now'
 import { useLive } from '../store/live'
+
+/** The store, when aigw has one: what it is, whether it's up, and what it has done since aigw started. */
+function StorePanel({ store, stats, now }: { store: StoreView; stats?: StoreStats; now: number }) {
+  const outcomes = [...new Set(Object.values(stats?.operations ?? {}).flatMap((o) => Object.keys(o)))].sort()
+  const refused = Object.entries(stats?.refused ?? {}).filter(([, n]) => n > 0)
+  return (
+    <Panel title="Store">
+      <dl className="grid grid-cols-[13rem_1fr] gap-y-1.5 text-sm">
+        <dt className="text-zinc-500">Driver</dt>
+        <dd className="font-mono">{store.driver}</dd>
+        <dt className="text-zinc-500">Schema version</dt>
+        <dd className="font-mono tabular-nums">{store.schema_version}</dd>
+        <dt className="text-zinc-500">State</dt>
+        <dd>
+          <StateDot ok={store.up} label={`${store.up ? 'up' : 'down'} since ${formatFull(store.since)}`} />
+        </dd>
+        {store.error && (
+          <>
+            <dt className="text-zinc-500">Error</dt>
+            <dd className="text-red-300">{store.error}</dd>
+          </>
+        )}
+        <dt className="text-zinc-500">Last check</dt>
+        <dd>
+          {stats?.last_ping ? `${formatFull(stats.last_ping)} (${formatUptime(stats.last_ping, now)} ago)` : 'none yet'}
+        </dd>
+        {stats?.size !== undefined && (
+          <>
+            <dt className="text-zinc-500">Size</dt>
+            <dd className="font-mono tabular-nums">{formatBytes(stats.size)}</dd>
+          </>
+        )}
+        <dt className="text-zinc-500">Refused while down</dt>
+        <dd>
+          {refused.length === 0
+            ? 'nothing'
+            : refused.map(([surface, n]) => `${formatCount(n)} ${humanise(surface)}`).join(', ')}
+        </dd>
+      </dl>
+      {outcomes.length > 0 && (
+        <div className="mt-3">
+          <Table head={['Operation', ...outcomes.map(humanise)]} right={outcomes.map((_, i) => i + 1)}>
+            {Object.entries(stats?.operations ?? {})
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([op, o]) => (
+                <tr key={op}>
+                  <td className={td}>{op}</td>
+                  {outcomes.map((k) => (
+                    <td key={k} className={num}>
+                      {formatCount(o[k] ?? 0)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+          </Table>
+        </div>
+      )}
+    </Panel>
+  )
+}
 
 export default function StatusPage() {
   const server = useLive((s) => s.server)
@@ -46,6 +107,7 @@ export default function StatusPage() {
           </dd>
         </dl>
       </Panel>
+      {server.store && <StorePanel store={server.store} stats={internals.store} now={now} />}
       <Panel title="Runtime">
         <dl className="grid grid-cols-[13rem_1fr] gap-y-1.5 text-sm">
           <dt className="text-zinc-500">Goroutines</dt>

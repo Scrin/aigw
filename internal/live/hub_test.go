@@ -372,6 +372,28 @@ func TestServerBackendAndAliasEvents(t *testing.T) {
 	noFrame(t, sub)
 }
 
+func TestStore(t *testing.T) {
+	f := newHub(t)
+	if in := f.hub.internals(); in.Store != nil || f.hub.serverView().Store != nil {
+		t.Error("store figures without a store")
+	}
+	f.hub.StoreOpened("sqlite", 1)
+	_, sub := f.hub.Subscribe()
+	f.hub.StoreOperation("ping", "ok", time.Millisecond)
+	f.hub.StorePinged(f.clk.Now(), 4096)
+	f.hub.StoreRefused("metrics")
+	f.hub.StoreState(observe.StoreState{Since: f.clk.Now(), Err: "disk full"})
+	f.hub.Frame(false)
+	srv := decode[ServerEvent](t, next(t, sub)["server"])
+	if srv.Store == nil || srv.Store.Up || srv.Store.Error != "disk full" || srv.Store.Driver != "sqlite" {
+		t.Errorf("server event: %+v", srv.Store)
+	}
+	in := f.hub.internals()
+	if st := in.Store; st == nil || st.Operations["ping"]["ok"] != 1 || st.Refused["metrics"] != 1 || *st.Size != 4096 || st.LastPing == nil {
+		t.Errorf("store figures: %+v", in.Store)
+	}
+}
+
 func TestInternals(t *testing.T) {
 	f := newHub(t)
 	f.hub.AuthAttempt("api", "bearer", "ok")
@@ -455,6 +477,11 @@ func TestConcurrentCallsAndStreams(t *testing.T) {
 // and update web/src/api/types.ts and the views to match.
 func TestGolden(t *testing.T) {
 	f := newHub(t)
+	f.hub.StoreOpened("sqlite", 1)
+	f.hub.StoreOperation("open", "ok", 3*time.Millisecond)
+	f.hub.StoreOperation("migrate", "ok", time.Millisecond)
+	f.hub.StoreOperation("ping", "ok", time.Millisecond)
+	f.hub.StorePinged(f.clk.Now(), 20480)
 	f.hub.AliasTarget("chat", "ollama", true)
 	f.hub.DiscoveryPoll("ollama", "ok", 12*time.Millisecond)
 	f.hub.AuthAttempt("api", "bearer", "ok")
@@ -485,6 +512,10 @@ func TestGolden(t *testing.T) {
 	golden(t, "stats.json", ev["stats"])
 	f.hub.DiscoveryPoll("ollama", "timeout", 10*time.Second)
 	f.hub.AliasTarget("chat", "ollama", false)
+	f.hub.StoreOperation("ping", "error", time.Millisecond)
+	f.hub.StoreState(observe.StoreState{Since: f.clk.Now(), Err: "aigw's store is unavailable: writing to /var/lib/aigw/aigw.db: disk full"})
+	f.hub.Ready(false)
+	f.hub.StoreRefused("api")
 	f.hub.ShuttingDown(true)
 	f.hub.Frame(false)
 	ev = next(t, sub)

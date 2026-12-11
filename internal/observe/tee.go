@@ -205,3 +205,22 @@ func (t Tee) UIStreamEvent(event string, bytes int) {
 }
 func (t Tee) UIFrame(d time.Duration) { t.A.UIFrame(d); t.B.UIFrame(d) }
 func (t Tee) UIRecentRequests(n int)  { t.A.UIRecentRequests(n); t.B.UIRecentRequests(n) }
+
+func (t Tee) StoreOpened(driver string, schemaVersion int) {
+	t.A.StoreOpened(driver, schemaVersion)
+	t.B.StoreOpened(driver, schemaVersion)
+}
+
+func (t Tee) StoreOperation(op, outcome string, d time.Duration) {
+	t.A.StoreOperation(op, outcome, d)
+	t.B.StoreOperation(op, outcome, d)
+}
+
+func (t Tee) StoreState(s StoreState) { t.A.StoreState(s); t.B.StoreState(s) }
+
+func (t Tee) StorePinged(at time.Time, size int64) {
+	t.A.StorePinged(at, size)
+	t.B.StorePinged(at, size)
+}
+
+func (t Tee) StoreRefused(surface string) { t.A.StoreRefused(surface); t.B.StoreRefused(surface) }

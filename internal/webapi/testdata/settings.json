@@ -365,6 +365,36 @@
     "source": "default"
   },
   {
+    "key": "store.driver",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "store.timeout",
+    "value": "10s",
+    "source": "default"
+  },
+  {
+    "key": "store.ping_interval",
+    "value": "5s",
+    "source": "default"
+  },
+  {
+    "key": "store.ping_timeout",
+    "value": "5s",
+    "source": "default"
+  },
+  {
+    "key": "store.sqlite.path",
+    "value": "\"\"",
+    "source": "default"
+  },
+  {
+    "key": "store.sqlite.busy_timeout",
+    "value": "5s",
+    "source": "default"
+  },
+  {
     "key": "telemetry.resource",
     "value": "{}",
     "source": "default"
@@ -436,6 +466,11 @@
   },
   {
     "key": "telemetry.traces.ui",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "telemetry.traces.store",
     "value": "false",
     "source": "default"
   },

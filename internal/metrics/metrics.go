@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"runtime"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -119,6 +120,18 @@ type Metrics struct {
 	uiStreamBytes  prometheus.Counter
 	uiFrame        prometheus.Histogram
 	uiRecent       prometheus.Gauge
+
+	// The store.
+	storeInfo      *prometheus.GaugeVec
+	storeSchema    prometheus.Gauge
+	storeSize      prometheus.Gauge
+	storeOps       *prometheus.CounterVec
+	storeOpDur     *prometheus.HistogramVec
+	storeOutages   prometheus.Counter
+	storeDown      prometheus.Counter
+	storeRefused   *prometheus.CounterVec
+	storeMu        sync.Mutex
+	storeDownSince time.Time
 
 	// Config, build and lifecycle.
 	buildInfo      *prometheus.GaugeVec
@@ -233,6 +246,15 @@ func New(cfg *config.Config) *Metrics {
 	m.uiStreamBytes = m.counter1("aigw_ui_stream_bytes_total", "Bytes written to web UI streams, all streams together.")
 	m.uiFrame = m.histogram1("aigw_ui_frame_duration_seconds", "Building and encoding one frame of the live view's changes, once for every stream.", pwBuckets)
 	m.uiRecent = m.gauge1("aigw_ui_recent_requests", "Finished requests the live view keeps (up to ui.recent_requests).")
+
+	m.storeInfo = m.gauge("aigw_store_info", "The store aigw keeps state in, by driver; always 1. No series without a store.", "driver")
+	m.storeSchema = m.gauge1("aigw_store_schema_version", "The store's schema version.")
+	m.storeSize = m.gauge1("aigw_store_size_bytes", "The store's size, as the last successful ping found it, when the provider can tell.")
+	m.storeOps = m.counter("aigw_store_operations_total", "Store operations, by operation (open, migrate, backup, ping) and outcome (ok, error, timeout, conflict, not_found, locked).", "operation", "outcome")
+	m.storeOpDur = m.histogram("aigw_store_operation_duration_seconds", "How long store operations took, by operation.", pwBuckets, "operation")
+	m.storeOutages = m.counter1("aigw_store_outages_total", "Times the store went down while aigw ran: a ping failed, and aigw started refusing requests.")
+	m.storeDown = m.counter1("aigw_store_down_seconds_total", "Time the store has been down since aigw started, counted when it comes back: how much service it cost.")
+	m.storeRefused = m.counter("aigw_store_refused_total", "Requests refused because the store was down, by surface (api, metrics, ui_action, other).", "surface")
 
 	m.buildInfo = m.gauge("aigw_build_info", "Build metadata; always 1.", "version", "revision", "goversion")
 	m.configInfo = m.gauge("aigw_config_info", "The config in force, as a hash of the effective config without secrets; always 1.", "hash")

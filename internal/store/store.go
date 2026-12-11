@@ -1,0 +1,125 @@
+// Package store is where aigw keeps state across restarts, when it has a store: the interfaces every provider
+// implements, the record types they keep, opening a store through its driver, and watching its health. Consumers use
+// these interfaces and never see SQL; a provider is a package that implements them and passes internal/store/storetest.
+//
+// A configured store is part of what aigw needs to run. aigw doesn't start without it, and while it's down aigw
+// refuses everything but the web UI and fails its probes, because the store may hold configuration that stops
+// something from happening.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/Scrin/aigw/internal/clock"
+	"github.com/Scrin/aigw/internal/config"
+)
+
+// SchemaVersion is the schema this aigw knows. Every provider's migrations reach it, and a store at a newer version
+// is refused: going back means restoring the copy taken before the migration.
+const SchemaVersion = 1
+
+// The errors a provider reports, which callers tell apart with errors.Is.
+var (
+	// ErrLocked is a store another aigw holds.
+	ErrLocked = errors.New("the store is in use by another aigw")
+	// ErrSchemaNewer is a store a later aigw migrated.
+	ErrSchemaNewer = errors.New("the store's schema is newer than this aigw knows")
+	// ErrNotFound is something the store doesn't hold.
+	ErrNotFound = errors.New("not found in the store")
+	// ErrConflict is a change that conflicts with what the store holds.
+	ErrConflict = errors.New("conflicts with what the store holds")
+)
+
+// Errorf is an error of a kind (ErrLocked, …) with a message of its own: errors.Is finds the kind, and the message says
+// what happened and what to do without repeating the kind's words.
+func Errorf(kind error, format string, args ...any) error {
+	return &kindError{kind: kind, msg: fmt.Sprintf(format, args...)}
+}
+
+type kindError struct {
+	kind error
+	msg  string
+}
+
+func (e *kindError) Error() string        { return e.msg }
+func (e *kindError) Is(target error) bool { return target == e.kind }
+
+// OpError is a failure in one step of opening a store (open, migrate or backup), so it's counted under that step.
+type OpError struct {
+	Op  string
+	Err error
+}
+
+func (e *OpError) Error() string { return e.Err.Error() }
+func (e *OpError) Unwrap() error { return e.Err }
+
+// Driver opens one kind of store. cmd/aigw lists the drivers, as it lists API modules.
+type Driver interface {
+	// Name is the driver as store.driver names it.
+	Name() string
+	// Open opens the store, takes its lock and applies its migrations. It fails with ErrLocked when another aigw
+	// holds the store, and ErrSchemaNewer when its schema is newer than SchemaVersion.
+	Open(ctx context.Context, o Options) (Store, OpenReport, error)
+}
+
+// Options are what a driver needs to open its store.
+type Options struct {
+	// Config holds the driver's own block (store.sqlite, …).
+	Config *config.Config
+	// Version is aigw's version, recorded with each migration it applies.
+	Version string
+	Clock   clock.Clock
+	Log     *slog.Logger
+}
+
+// OpenReport is what opening did besides opening: the migrations applied and the copy taken before them.
+type OpenReport struct {
+	// Created is set when the store was new.
+	Created    bool
+	Migrations []Migration
+	// Backup is the copy taken before migrating, or nil when there was nothing to copy.
+	Backup *Backup
+}
+
+// Migration is one migration applied.
+type Migration struct {
+	Version int
+	Took    time.Duration
+}
+
+// Backup is a copy of the store taken before migrating it.
+type Backup struct {
+	Path string
+	Took time.Duration
+}
+
+// Store is one open store. Every call is given a context bounded by store.timeout.
+type Store interface {
+	// Info is what the store is.
+	Info() Info
+	// Ping checks the store can commit a write, and reports its size.
+	Ping(ctx context.Context) (PingResult, error)
+	// Close releases the store; it's called once, last, at shutdown.
+	Close() error
+}
+
+// Info is what a store is.
+type Info struct {
+	Driver        string
+	SchemaVersion int
+	// ID is the store's own random ID, set when it was created; Created is when.
+	ID      string
+	Created time.Time
+	// Location is where the store is, for logs and the web UI: a path, never a credential.
+	Location string
+}
+
+// PingResult is what a ping found besides the store being there.
+type PingResult struct {
+	// Size is the store's size in bytes, or negative when the provider can't tell.
+	Size int64
+}

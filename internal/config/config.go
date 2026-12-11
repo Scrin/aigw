@@ -39,6 +39,7 @@ type Config struct {
 	Backends          []Backend        `yaml:"backends"`
 	Aliases           []Alias          `yaml:"aliases"`
 	Costs             Costs            `yaml:"costs"`
+	Store             Store            `yaml:"store"`
 	Telemetry         Telemetry        `yaml:"telemetry"`
 	Logging           Logging          `yaml:"logging"`
 }
@@ -499,6 +500,32 @@ type SecretRef struct {
 	ValueEnv  string `yaml:"value_env"`
 }
 
+// Store is where aigw keeps state across restarts, if anywhere. Without a driver there's no store, and aigw is as
+// stateless as ever; with one, aigw runs only while its store works.
+type Store struct {
+	// Driver is the kind of store: "" for none, or sqlite.
+	Driver string `yaml:"driver"`
+	// Timeout bounds each store operation.
+	Timeout Duration `yaml:"timeout"`
+	// PingInterval is how often the store is checked; PingTimeout how long a check may take before it counts as failed.
+	PingInterval Duration    `yaml:"ping_interval"`
+	PingTimeout  Duration    `yaml:"ping_timeout"`
+	SQLite       StoreSQLite `yaml:"sqlite"`
+}
+
+// The store drivers.
+const DriverSQLite = "sqlite"
+
+// StoreDrivers lists the drivers, as the docs and error messages name them.
+var StoreDrivers = []string{DriverSQLite}
+
+// StoreSQLite is the SQLite store: one file, which one aigw at a time holds.
+type StoreSQLite struct {
+	Path string `yaml:"path"`
+	// BusyTimeout is how long a write waits for SQLite's own lock before it fails.
+	BusyTimeout Duration `yaml:"busy_timeout"`
+}
+
 // Telemetry is the OTLP export of traces and logs, and content capture.
 type Telemetry struct {
 	Resource               map[string]string `yaml:"resource"`
@@ -534,6 +561,7 @@ type Traces struct {
 	Probes         bool    `yaml:"probes"`
 	MetricsScrapes bool    `yaml:"metrics_scrapes"`
 	UI             bool    `yaml:"ui"`
+	Store          bool    `yaml:"store"`
 	Batch          Batch   `yaml:"batch"`
 	OTLP           *OTLP   `yaml:"otlp"`
 }
@@ -667,7 +695,18 @@ func Default() *Config {
 			CaptureContentMaxBytes: 64 << 10,
 		},
 		// US dollars by default: OpenRouter reports costs in them, and clients that show its costs assume them.
-		Costs:   Costs{Enabled: true, Responses: true, Currency: "USD"},
+		Costs: Costs{Enabled: true, Responses: true, Currency: "USD"},
+		Store: Store{
+			// Far above what a healthy local disk needs for any one operation, short enough that a hung store shows.
+			Timeout: Duration(10 * time.Second),
+			// aigw refuses requests while its store is down, so a failure must show quickly; one tiny write each time.
+			PingInterval: Duration(5 * time.Second),
+			// A heartbeat write takes milliseconds on a healthy disk; one unanswered after 5 s means the store isn't
+			// keeping up.
+			PingTimeout: Duration(5 * time.Second),
+			// How long a write waits for SQLite's own lock, as during a checkpoint, before it fails.
+			SQLite: StoreSQLite{BusyTimeout: Duration(5 * time.Second)},
+		},
 		Logging: Logging{Level: "info", Format: "json", RequestLine: true},
 	}
 }

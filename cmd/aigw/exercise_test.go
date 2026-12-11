@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -27,6 +28,9 @@ import (
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/sse"
+	"github.com/Scrin/aigw/internal/store"
+	"github.com/Scrin/aigw/internal/store/sqlite"
+	"github.com/Scrin/aigw/internal/store/storetest"
 	"github.com/Scrin/aigw/internal/testutil"
 )
 
@@ -52,6 +56,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.cors()
 	x.ui()
 	x.scrapes()
+	x.store()
 	x.shutdown()
 
 	x.check()
@@ -63,6 +68,7 @@ var exempt = map[string]string{}
 
 type exercise struct {
 	hub      *live.Hub
+	faulty   *storetest.Faulty
 	watcher  *uiStream
 	t        *testing.T
 	main     *testutil.Fake
@@ -91,7 +97,10 @@ func closedPort(t *testing.T) string {
 
 func newExercise(t *testing.T) *exercise {
 	t.Helper()
-	x := &exercise{t: t, main: testutil.NewTLSFake("m1", "e1"), slow: testutil.NewFake("m1"), flaky: testutil.NewFake("f1"), priced: testutil.NewFake("p1", "p2")}
+	x := &exercise{
+		t: t, main: testutil.NewTLSFake("m1", "e1"), slow: testutil.NewFake("m1"), flaky: testutil.NewFake("f1"), priced: testutil.NewFake("p1", "p2"),
+		faulty: &storetest.Faulty{Driver: sqlite.Driver{}},
+	}
 	x.cleanups = append(x.cleanups, x.main.Close, x.slow.Close, x.flaky.Close, x.priced.Close)
 	// The OTLP collector is slow and fails every other export, so exports fail and queues overflow.
 	var n atomic.Int64
@@ -117,7 +126,7 @@ func newExercise(t *testing.T) *exercise {
 	cfg := fmt.Sprintf(`
 server: { listen: "127.0.0.1:0", shutdown_grace: 300ms, cors: { allowed_origins: ["https://app.example.com"] } }
 auth:
-  cache: { ttl: 300ms, max_entries: 1 }
+  cache: { ttl: 2s, max_entries: 1 }   # longer than a password check takes on a loaded machine
   password_check_concurrency: 1
   password_check_queue: 1
   anonymous: { client: guest }
@@ -175,9 +184,14 @@ ui:
     users: [{ name: carol, basic: { username: carol, password_hash: %q }, bearer_token_hashes: [%q] }]
     session: { idle_timeout: 300ms, max_lifetime: 600ms, max_sessions: 1 }
   stream: { ping: 20ms, max_streams: 2 }   # discovery polls every 40ms: the streams go quiet for less
+store:
+  driver: sqlite
+  ping_interval: 100ms
+  ping_timeout: 50ms
+  sqlite: { path: %q }
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
 		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
-		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"))
+		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"), filepath.Join(dir, "aigw.db"))
 	file := filepath.Join(dir, "aigw.yaml")
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
@@ -194,6 +208,7 @@ ui:
 			modules:   []api.Module{echoModule{}},
 			uiFiles:   testUI,
 			hub:       func(h *live.Hub) { x.hub = h },
+			drivers:   []store.Driver{x.faulty},
 		})
 	}()
 	x.m = <-mch
@@ -305,7 +320,7 @@ func (x *exercise) authentication() {
 	x.expect("bob", c, 200)
 	c, _ = x.do("GET", "/v1/models", basic("alice", "wrong"), "", nil)
 	x.expect("wrong password", c, 401)
-	time.Sleep(350 * time.Millisecond)
+	time.Sleep(2100 * time.Millisecond)
 	c, _ = x.do("GET", "/v1/models", basic("bob", "pw-bob"), "", nil) // bob's entry has expired
 	x.expect("bob again", c, 200)
 	// A burst of password checks: one runs, one waits, the rest are turned away as busy.
@@ -629,18 +644,23 @@ func (x *exercise) ui() {
 	x.expect("the session pushed out", session(c1), 401)
 	x.expect("the newer session", session(c2), 200)
 
-	// Streams: the watcher and this one make ui.stream.max_streams (2), so a third is refused. Logging out ends this
-	// one; another ends when its page goes.
-	s := x.openStream(nil, c2)
-	x.expect("a page's stream", s.status, 200)
-	x.expect("a stream past the cap", x.openStream(nil, c2).status, 503)
-	x.expect("logout", x.uiDo("POST", "/ui/api/logout", "{}", map[string]string{"Content-Type": "application/json"}, c2).StatusCode, 204)
-	s.ended(x, "the logged out stream")
-	s = x.openStream(map[string]string{"Authorization": bearer("aigw_ui_carol")}, nil)
+	// Streams: the watcher and this one make ui.stream.max_streams (2), so a third is refused. A script's token has no
+	// session, which on a loaded machine could run out (its lifetime is 600ms) while a page's first frame is sent.
+	carol := map[string]string{"Authorization": bearer("aigw_ui_carol")}
+	s := x.openStream(carol, nil)
+	x.expect("a script's stream", s.status, 200)
+	x.expect("a stream past the cap", x.openStream(carol, nil).status, 503)
 	time.Sleep(300 * time.Millisecond) // a ping or two
 	s.cancel()
 	s.ended(x, "the stream whose page went")
 	x.waitMetric("the page going", "aigw_ui_stream_ends_total", map[string]string{"reason": "client_gone"})
+	// A page's stream ends with its session: at logout, or at its lifetime's end if that comes first.
+	_, c3 := x.uiLogin("pw-alice")
+	s = x.openStream(nil, c3)
+	x.expect("a page's stream", s.status, 200)
+	_ = x.uiDo("POST", "/ui/api/logout", "{}", map[string]string{"Content-Type": "application/json"}, c3)
+	s.ended(x, "the logged out stream")
+	x.waitMetric("a stream ending with its session", "aigw_ui_stream_ends_total", map[string]string{"reason": "session_ended"})
 }
 
 // consistent checks the live view's totals against the metrics': the same calls, counted twice over.
@@ -697,6 +717,50 @@ func (x *exercise) scrapes() {
 	x.waitMetric("a failed log export", "aigw_telemetry_exports_total", map[string]string{"signal": "logs", "outcome": "error"})
 }
 
+// store takes the store down, as a full disk would, then hangs a ping, then lets it recover: aigw refuses everything
+// but the web UI while it's down, fails both probes, and serves again once a ping succeeds.
+func (x *exercise) store() {
+	x.faulty.FailPings(errors.New("disk full"))
+	x.waitMetric("the store going down", "aigw_store_outages_total", nil)
+	code, body := x.chat(bearer("aigw_agent"), "main/m1", "")
+	x.expect("a chat call while the store is down", code, 503)
+	if !strings.Contains(body, "store_unavailable") {
+		x.t.Errorf("the refusal's body: %s", body)
+	}
+	for _, p := range []struct{ what, path, authz string }{
+		{"metrics", "/metrics", bearer("aigw_metrics")},
+		{"healthz", "/healthz", ""},
+		{"readyz", "/readyz", ""},
+		{"an unknown path", "/nowhere", ""},
+		{"the root, not a browser", "/", ""},
+	} {
+		c, _ := x.do("GET", p.path, p.authz, "", nil)
+		x.expect(p.what+" while the store is down", c, 503)
+	}
+	c, _ := x.do("OPTIONS", "/v1/chat/completions", "", "", map[string]string{"Origin": "https://app.example.com", "Access-Control-Request-Method": "POST"})
+	x.expect("a preflight while the store is down", c, 503)
+	x.expect("the UI while the store is down", x.uiDo("GET", "/ui/api/session", "", map[string]string{"Authorization": bearer("aigw_ui_carol")}, nil).StatusCode, 200)
+	x.expect("a browser at the root while the store is down", x.uiDo("GET", "/", "", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil).StatusCode, 307)
+	// A ping that hangs past store.ping_timeout counts as failed too.
+	release := x.faulty.HangPings()
+	x.faulty.FailPings(nil)
+	x.waitMetric("a ping timing out", "aigw_store_operations_total", map[string]string{"operation": "ping", "outcome": "timeout"})
+	release()
+	// The downtime is counted, in seconds, once the store is back; this one lasts well under a second.
+	for deadline := time.Now().Add(10 * time.Second); x.metric("aigw_store_down_seconds_total", nil) <= 0; {
+		if time.Now().After(deadline) {
+			x.t.Fatalf("timed out waiting for the store to come back\n%s", x.logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	c, _ = x.do("GET", "/healthz", "", "", nil)
+	x.expect("healthz once the store is back", c, 200)
+	c, _ = x.do("GET", "/readyz", "", "", nil)
+	x.expect("readyz once the store is back", c, 200)
+	c, _ = x.chat(bearer("aigw_agent"), "main/m1", "")
+	x.expect("a chat call once the store is back", c, 200)
+}
+
 func (x *exercise) shutdown() {
 	defer x.watcher.ended(x, "the watcher at shutdown")
 	x.main.Script(testutil.Step{StallAfter: 1, StallFor: 10 * time.Second})
@@ -748,6 +812,11 @@ func labelSets() map[string]map[string][]string {
 		"aigw_upstream_connect_duration_seconds": {"phase": {"dns", "connect", "tls"}},
 		"aigw_discovery_model_changes_total":     {"change": {"added", "removed"}},
 		"aigw_cors_requests_total":               {"kind": {"preflight", "request"}, "result": {"allowed", "denied"}},
+		// backup needs an existing store with migrations to apply, locked a second aigw on the same store, and conflict
+		// and not_found the store's records (phases 2 and 3): internal/store's tests cover them.
+		"aigw_store_operations_total": {"operation": {"open", "migrate", "ping"}, "outcome": {"ok", "error", "timeout"}},
+		// ui_action needs a web UI action that uses the store, which comes with the store's first records.
+		"aigw_store_refused_total": {"surface": {"api", "metrics", "other"}},
 	}
 }
 

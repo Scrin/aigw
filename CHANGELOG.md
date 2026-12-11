@@ -3,6 +3,42 @@
 What each release of aigw changed. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor
 version may change configuration or metrics, and its entry here says how.
 
+## Unreleased
+
+An optional store, where aigw can keep state across restarts. Without `store.driver` nothing changes: aigw stays
+stateless, and no existing setting or metric changes.
+
+### The store
+
+- **Optional:** `store.driver: sqlite` with `store.sqlite.path`; none by default. This release opens, migrates,
+  watches and closes the store, and keeps nothing in it yet beyond its own bookkeeping.
+- **Fail fast and loud:** with a store configured, aigw runs only while it works. A store that can't be opened stops
+  aigw at startup. While running, a health check every `store.ping_interval` (5 s) writes a heartbeat; one that fails,
+  or doesn't answer within `store.ping_timeout` (5 s), marks the store down, and then aigw refuses every API request
+  (503, `store_unavailable`, with `Retry-After`), `/metrics`, unknown paths and API preflights, and fails `/readyz`
+  (whatever `server.readiness` says) and `/healthz`. The web UI stays reachable and shows why. Requests already
+  running finish; the next successful check lifts every refusal, with no restart.
+- **SQLite:** pure Go (no cgo), WAL with `synchronous=FULL`, the file created with mode 0600, one aigw per file (a
+  second stops at once), refused on a filesystem without WAL. An existing store is copied to
+  `<path>.before-v<N>` before a migration, and a store newer than aigw knows is refused, naming the release that
+  migrated it.
+- **The image** has an empty `/var/lib/aigw` owned by aigw's user, for a volume.
+- **Behind interfaces:** `internal/store` defines what a store provider implements, with a conformance suite every
+  provider passes, so others (PostgreSQL) can follow.
+
+### Settings
+
+- New: `store.driver`, `store.timeout`, `store.ping_interval`, `store.ping_timeout`, `store.sqlite.path`,
+  `store.sqlite.busy_timeout`, `telemetry.traces.store`; `logging.levels` takes `store`.
+
+### Metrics, logs and alerts
+
+- New: `aigw_store_info`, `aigw_store_schema_version`, `aigw_store_size_bytes`, `aigw_store_operations_total`,
+  `aigw_store_operation_duration_seconds`, `aigw_store_outages_total`, `aigw_store_down_seconds_total`,
+  `aigw_store_refused_total`, only with a store. `aigw_log_messages_total`'s `component` gains `store`.
+- New alert rules: `AigwDown` (aigw's scrape failing; set its job name) and `AigwStoreOutage`. The dashboard gets a
+  Store row. The web UI's Status page gets a Store panel, and a banner while the store is down.
+
 ## 0.2.0
 
 A web UI: a live, read-only view of what aigw is doing, served from the binary, with its own users. It's off by

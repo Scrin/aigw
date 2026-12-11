@@ -18,6 +18,7 @@ type All interface {
 	Aliases
 	Lifecycle
 	UI
+	Store
 }
 
 // Auth is told about credential checks.
@@ -189,6 +190,28 @@ type UI interface {
 	UIRecentRequests(n int)
 }
 
+// Store is told about the store, when aigw has one.
+type Store interface {
+	// StoreOpened is the store opened: its driver and schema version.
+	StoreOpened(driver string, schemaVersion int)
+	// StoreOperation is one store operation, one of StoreOperations, by outcome, one of StoreOutcomes.
+	StoreOperation(op, outcome string, d time.Duration)
+	// StoreState is the store going up or down: since when, and while down, why.
+	StoreState(s StoreState)
+	// StorePinged is a successful ping, and the store's size it found; size is negative when the provider can't tell.
+	StorePinged(at time.Time, size int64)
+	// StoreRefused is a request refused because the store was down, from one of StoreSurfaces.
+	StoreRefused(surface string)
+}
+
+// StoreState is the store's health: up or down since a time, and while down, the error.
+type StoreState struct {
+	Up    bool
+	Since time.Time
+	// Err says why the store is down; "" while it's up.
+	Err string
+}
+
 // Calls is told about each inference request, from the moment it passed authentication to its end, for the web UI's
 // live view. The gateway keeps the Call it gets for the request's life.
 type Calls interface {
@@ -341,6 +364,12 @@ func (Nop) UIStreamEvent(string, int) {}
 func (Nop) UIFrame(time.Duration)     {}
 func (Nop) UIRecentRequests(int)      {}
 
+func (Nop) StoreOpened(string, int)                      {}
+func (Nop) StoreOperation(string, string, time.Duration) {}
+func (Nop) StoreState(StoreState)                        {}
+func (Nop) StorePinged(time.Time, int64)                 {}
+func (Nop) StoreRefused(string)                          {}
+
 var _ All = Nop{}
 
 // The fixed sets of label values. Metrics create every series from them at startup, and the docs list them.
@@ -381,4 +410,13 @@ var (
 	UIStreamEndReasons = []string{"client_gone", "slow", "session_ended", "shutdown", "write_timeout"}
 	// UIEvents are the events a UI stream sends.
 	UIEvents = []string{"snapshot", "requests", "stats", "backends", "aliases", "server", "ping", "bye"}
+	// StoreOperations are the store's operations: opening it, applying migrations, the copy taken before migrating,
+	// and the health check.
+	StoreOperations = []string{"open", "migrate", "backup", "ping"}
+	// StoreOutcomes are how a store operation ends: done, failed, out of time, refused as conflicting with what the
+	// store holds, about something the store doesn't hold, or refused because another aigw holds the store.
+	StoreOutcomes = []string{"ok", "error", "timeout", "conflict", "not_found", "locked"}
+	// StoreSurfaces are where requests are refused while the store is down: the API, /metrics, a web UI action that
+	// needs the store, and anything else (unknown paths, the root).
+	StoreSurfaces = []string{"api", "metrics", "ui_action", "other"}
 )

@@ -182,6 +182,29 @@ type Internals struct {
 	Telemetry  map[string]TelemetryView    `json:"telemetry"`
 	HTTPActive map[string]int              `json:"http_active"`
 	Runtime    RuntimeView                 `json:"runtime"`
+	// Store is the store's figures since aigw started, when it has a store.
+	Store *StoreStats `json:"store,omitempty"`
+}
+
+// StoreView is the store's state: what it is, and whether it's up, since when, and while down, why. While it's down,
+// aigw refuses everything but the web UI.
+type StoreView struct {
+	Driver        string    `json:"driver"`
+	SchemaVersion int       `json:"schema_version"`
+	Up            bool      `json:"up"`
+	Since         time.Time `json:"since"`
+	Error         string    `json:"error,omitempty"`
+}
+
+// StoreStats are the store's figures since aigw started.
+type StoreStats struct {
+	// LastPing is when a ping last succeeded; Size the store's size it found, when the provider can tell.
+	LastPing *time.Time `json:"last_ping,omitempty"`
+	Size     *int64     `json:"size,omitempty"`
+	// Operations are counted by operation, then outcome; Refused are the requests refused while it was down, by
+	// surface.
+	Operations map[string]map[string]int64 `json:"operations"`
+	Refused    map[string]int64            `json:"refused"`
 }
 
 // TelemetryView is one OTLP signal's export.
@@ -267,14 +290,17 @@ type ServerView struct {
 	RecentLimit int     `json:"recent_limit"`
 	Resolution  float64 `json:"resolution"`
 	Window      float64 `json:"window"`
+	// Store is the store's state, when aigw has one.
+	Store *StoreView `json:"store,omitempty"`
 }
 
-// ServerEvent is sent when readiness or the shutdown changes.
+// ServerEvent is sent when readiness, the shutdown or the store's state changes.
 type ServerEvent struct {
-	Seq          uint64    `json:"seq"`
-	Now          time.Time `json:"now"`
-	Ready        bool      `json:"ready"`
-	ShuttingDown bool      `json:"shutting_down"`
+	Seq          uint64     `json:"seq"`
+	Now          time.Time  `json:"now"`
+	Ready        bool       `json:"ready"`
+	ShuttingDown bool       `json:"shutting_down"`
+	Store        *StoreView `json:"store,omitempty"`
 }
 
 // BackendsEvent carries the backends whose state changed.

@@ -292,6 +292,34 @@ someone's browser; a run of `unauthenticated` with `aigw_auth_attempts_total{rea
 someone guessing passwords. `slow` ends mean pages that can't keep up (a slow link, or a reverse proxy buffering
 the stream); `aigw_ui_frame_duration_seconds` growing means the live view costs more CPU as traffic grows.
 
+## Store
+
+The store, when aigw has one ([store](store.md)); its series exist only with `store.driver` set.
+
+`operation` is `open` (opening the store at startup, its lock included), `migrate` (one migration applied), `backup`
+(the copy taken before migrating an existing store) or `ping` (the health check's heartbeat write). `outcome` is
+`ok`, `error`, `timeout` (past `store.timeout`, or a ping past `store.ping_timeout`), `conflict` (a change that
+conflicts with what the store holds), `not_found` (about something it doesn't hold) or `locked` (another aigw holds
+the store). `surface` is where a request was refused while the store was down: `api`, `metrics`, `ui_action` (a web
+UI action that needs the store) or `other` (unknown paths, and the root for anything but a browser).
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_store_info` | gauge | `driver` | The store aigw keeps state in, by driver; always 1. No series without a store. |
+| `aigw_store_schema_version` | gauge |  | The store's schema version. |
+| `aigw_store_size_bytes` | gauge |  | The store's size, as the last successful ping found it, when the provider can tell. |
+| `aigw_store_operations_total` | counter | `operation`, `outcome` | Store operations, by operation and outcome. |
+| `aigw_store_operation_duration_seconds` | histogram | `operation` | How long store operations took, by operation. |
+| `aigw_store_outages_total` | counter |  | Times the store went down while aigw ran: a ping failed, and aigw started refusing requests. |
+| `aigw_store_down_seconds_total` | counter |  | Time the store has been down since aigw started, counted when it comes back: how much service it cost. |
+| `aigw_store_refused_total` | counter | `surface` | Requests refused because the store was down, by surface. |
+
+While the store is down, `/metrics` itself answers 503, so no metric can say "down" during an outage: the failing
+scrape says it, `up` drops to 0, and a generic "target down" alert fires (the shipped rules have `AigwDown`). That's
+why there's no gauge for the store being up: it could only ever be scraped as 1. The counters say afterwards how
+many outages there were, how long they lasted and what they refused (`AigwStoreOutage`), and the web UI shows the
+store's state live.
+
 ## Config, build and lifecycle
 
 `setting` is `metrics_auth_none`, `anonymous_access`, `insecure_skip_verify` (with its backend),

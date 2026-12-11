@@ -40,7 +40,10 @@ type Options struct {
 	Auth     *auth.Authenticator
 	Observer observe.All
 	// Calls is told about each inference request's steps, for the web UI's live view; nil tracks nothing.
-	Calls     observe.Calls
+	Calls observe.Calls
+	// StoreErr reports a configured store that's down; while it is, every request is refused before authentication,
+	// as the client set in memory may lack something the store holds. nil without a store.
+	StoreErr  func() error
 	Telemetry *telemetry.Provider
 	Clock     clock.Clock
 	Log       *slog.Logger
@@ -144,6 +147,10 @@ func (g *Gateway) handler(m api.Module, ep api.Endpoint) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rq := &request{g: g, w: w, r: r, mod: m, in: m.Inbound(), ep: ep, start: time.Now(), live: observe.NopCall{}}
 		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("aigw.api", ep.Name))
+		if g.o.StoreErr != nil && g.o.StoreErr() != nil {
+			rq.storeDown()
+			return
+		}
 		if !rq.authenticate() {
 			return
 		}
@@ -197,6 +204,15 @@ func (rq *request) ctx() context.Context { return rq.r.Context() }
 func (rq *request) challenge() string {
 	realm := rq.g.cfg.Auth.Realm
 	return fmt.Sprintf(`Bearer realm="%s", Basic realm="%s"`, realm, realm)
+}
+
+// storeDown refuses a request while the store is down, in its API's shape, with Retry-After.
+func (rq *request) storeDown() {
+	rq.g.obs.StoreRefused("api")
+	trace.SpanFromContext(rq.ctx()).SetAttributes(attribute.String("error.type", "store_unavailable"))
+	rq.w.Header().Set("Retry-After", server.StoreRetryAfter(rq.g.cfg))
+	rq.in.WriteError(rq.w, api.Errorf(api.ErrUnavailable, "store_unavailable", server.StoreRefusal), "")
+	rq.logLine(http.StatusServiceUnavailable, "store_unavailable", nil)
 }
 
 // authenticate checks the request's credential, answering 401 when it fails.

@@ -1,6 +1,13 @@
 {
   "seq": 2,
   "now": "2026-12-09T10:00:03.25Z",
-  "ready": true,
-  "shutting_down": true
+  "ready": false,
+  "shutting_down": true,
+  "store": {
+    "driver": "sqlite",
+    "schema_version": 1,
+    "up": false,
+    "since": "2026-12-09T10:00:03.25Z",
+    "error": "aigw's store is unavailable: writing to /var/lib/aigw/aigw.db: disk full"
+  }
 }

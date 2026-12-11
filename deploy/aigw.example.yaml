@@ -154,6 +154,15 @@ costs:
   currency: USD                    # every backend's currency unless it sets its own; a backend that reports its own
                                    # cost, as OpenRouter does, needs no prices
 
+# store:                          # state kept across restarts; none by default (docs/store.md). With one, aigw runs
+#   driver: sqlite                 # only while it works: it refuses everything but the web UI while it's down
+#   timeout: 10s                   # each store operation
+#   ping_interval: 5s              # the health check: a tiny write
+#   ping_timeout: 5s
+#   sqlite:
+#     path: /var/lib/aigw/aigw.db  # on a volume; one aigw per file; not a network filesystem
+#     busy_timeout: 5s
+
 telemetry:
   resource: { deployment.environment.name: example }
   otlp:                            # shared by traces and logs; OTEL_EXPORTER_OTLP_* fill what's unset
@@ -168,6 +177,8 @@ telemetry:
     discovery: true
     probes: false
     metrics_scrapes: false
+    ui: false
+    store: false
     batch: { max_queue_size: 2048, max_export_batch_size: 512, schedule_delay: 5s, export_timeout: 30s }
   logs:                            # OTLP log export; needed for GenAI events
     enabled: true                  # not a default
@@ -184,6 +195,8 @@ telemetry:
   #   discovery: true
   #   probes: true
   #   metrics_scrapes: true
+  #   ui: true
+  #   store: true
   # and, for content too: capture_content: SPAN_AND_EVENT with logs.enabled: true, and no backend or client
   # setting lowering it.
 

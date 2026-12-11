@@ -49,9 +49,9 @@ Tracing turns on once an OTLP endpoint is set, in the file or with `OTEL_EXPORTE
 | `server.idle_timeout` | `2m` | How long an idle keep-alive connection stays open. |
 | `server.shutdown_grace` | `30s` | How long requests may finish after a shutdown starts; requests still running then are cancelled and counted. |
 | `server.trusted_proxies` | none | Addresses or CIDR ranges whose `X-Forwarded-For` sets a request's client address. Others' headers are ignored. |
-| `server.paths.healthz` | `/healthz` | The liveness probe: 200 while the process serves. Unauthenticated. |
+| `server.paths.healthz` | `/healthz` | The liveness probe: 200 while the process serves; 503 while a configured store is down ([store](#store)). Unauthenticated. |
 | `server.paths.readyz` | `/readyz` | The readiness probe: 200 when ready by `server.readiness`, else 503. Unauthenticated. |
-| `server.readiness` | `any_backend` | When aigw is ready: `any_backend` (one backend's models are known), `all_backends`, or `always`. Never during shutdown. |
+| `server.readiness` | `any_backend` | When aigw is ready: `any_backend` (one backend's models are known), `all_backends`, or `always`. Never during shutdown, and never while a configured store is down, whatever the rule. |
 | `server.trace_headers.traceresponse` | `true` | Return `traceresponse: 00-<trace-id>-<span-id>-<flags>` on every traced response. |
 | `server.trace_headers.x_trace_id` | `true` | Return `X-Trace-Id: <trace-id>` on every traced response. |
 | `server.cors.allowed_origins` | `["*"]` | The origins whose pages may call the API from a browser: `*` for any, or origins such as `https://chat.example.com`. An empty list turns CORS off. Preflights (`OPTIONS`) are answered without credentials; responses never allow credentials, as clients send their token themselves. |
@@ -357,6 +357,22 @@ sets neither `input` nor `output` or has an invalid glob, and when an entry can 
 after `"*"`). `aigw check-config` shows each backend's currency and prices with their defaults filled in, each
 client's `costs.responses`, and the price each alias's target gets.
 
+## Store
+
+Where aigw keeps state across restarts, when it's given somewhere ([store](store.md)). Without `store.driver` there's
+no store and aigw is stateless, as it always was. With one, aigw runs only while its store works: it doesn't start
+without it, and while the store is down it refuses everything but the web UI and fails both probes. Nothing keeps
+data in the store yet; later releases add what does.
+
+| Key | Default | Description |
+|---|---|---|
+| `store.driver` | none | The kind of store: `sqlite`, or none. |
+| `store.timeout` | `10s` | Bounds each store operation, opening it included: far above what a healthy local disk needs, short enough that a hung store shows. |
+| `store.ping_interval` | `5s` | How often aigw checks the store with a tiny write. aigw refuses requests while the store is down, so a failure must show quickly: within one interval and one ping timeout. |
+| `store.ping_timeout` | `5s` | How long a check may take before it counts as failed. A heartbeat write takes milliseconds on a healthy disk; one unanswered after 5 s means the store isn't keeping up. |
+| `store.sqlite.path` | (required with `sqlite`) | The database file, on a volume that outlives the container, e.g. `/var/lib/aigw/aigw.db`. Its directory must exist and be writable by aigw (SQLite keeps a `-wal` file beside it); aigw creates the file with mode 0600. One aigw at a time: a second on the same file stops at once. Not on a network filesystem. |
+| `store.sqlite.busy_timeout` | `5s` | How long a write waits for SQLite's own lock, as during a checkpoint, before it fails. |
+
 ## Telemetry
 
 Traces and logs are exported over OTLP. [Tracing](tracing.md) describes the spans, events and environment variables.
@@ -384,6 +400,7 @@ Traces and logs are exported over OTLP. [Tracing](tracing.md) describes the span
 | `telemetry.traces.probes` | `false` | Trace `/healthz` and `/readyz`. |
 | `telemetry.traces.metrics_scrapes` | `false` | Trace `/metrics`. |
 | `telemetry.traces.ui` | `false` | Trace the web UI's API requests (its files never are). |
+| `telemetry.traces.store` | `false` | Trace the store's background work: opening it and its health checks. Store work a traced request causes is traced with it. |
 | `telemetry.<signal>.batch.max_queue_size` | `2048` | Items waiting for export at most; more are dropped and counted. `telemetry.traces.batch` and `telemetry.logs.batch` take the same keys. |
 | `telemetry.<signal>.batch.max_export_batch_size` | `512` | Items per export at most. |
 | `telemetry.<signal>.batch.schedule_delay` | `5s` (traces), `1s` (logs) | The longest an item waits before its batch is sent. |
@@ -403,5 +420,5 @@ The batch settings have no default in the file: unset values come from `OTEL_BSP
 |---|---|---|
 | `logging.level` | `info` | `trace`, `debug`, `info`, `notice`, `warn`, `error` or `critical`. `trace` writes request and response bodies: a security relaxation. |
 | `logging.format` | `json` | `json` or `text`. |
-| `logging.levels` | none | Levels per component: `main`, `config`, `server`, `auth`, `gateway`, `backend`, `discovery`, `telemetry`. |
+| `logging.levels` | none | Levels per component: `main`, `config`, `server`, `auth`, `gateway`, `backend`, `discovery`, `telemetry`, `ui`, `store`. |
 | `logging.request_line` | `true` | One INFO line per request. |

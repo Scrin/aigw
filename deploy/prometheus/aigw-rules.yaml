@@ -3,6 +3,22 @@
 groups:
   - name: aigw
     rules:
+      - alert: AigwDown
+        # Set job to the name of aigw's scrape job.
+        expr: up{job="aigw"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "aigw can't be scraped"
+          description: "{{ $labels.instance }} hasn't answered a scrape for a minute: it's down, unreachable, or, with a store configured, its store is down, in which case it refuses every request but the web UI's (docs/store.md). Its log and web UI say which."
+
+      - alert: AigwStoreOutage
+        expr: increase(aigw_store_outages_total[1h]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "aigw's store went down"
+          description: "{{ $labels.instance }}'s store failed a health check in the last hour, and aigw refused requests until it was back (aigw_store_down_seconds_total says for how long). Look at aigw's log, component store."
+
       - alert: AigwNotReady
         expr: aigw_ready == 0 and aigw_shutting_down == 0
         for: 5m

@@ -51,8 +51,10 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
 - **Models:** each model's requests, failures, mean duration and time to first chunk, output tokens per second,
   tokens and cost; each alias's target and whether it routes now.
 - **Status:** the version, uptime, readiness and its rule, the security relaxations, credential checks by realm and
-  result, the auth cache and password-check queue, the OTLP export, HTTP requests in flight by route, and Go's
-  runtime.
+  result, the auth cache and password-check queue, the OTLP export, HTTP requests in flight by route, Go's runtime,
+  and the store, when there is one: its driver, schema version, state, last check, size and operations
+  ([store](store.md)). While the store is down, aigw refuses everything but the web UI, and every page says so in a
+  banner with the store's error.
 - **Settings:** every effective setting and where its value came from, as `aigw check-config` prints it: hashes
   masked, secrets only ever named, under a banner naming the security relaxations in force. Every UI user sees them.
 
