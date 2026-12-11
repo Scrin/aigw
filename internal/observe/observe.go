@@ -77,6 +77,9 @@ type HTTP interface {
 type Requests interface {
 	// RequestRejected is a request refused before reaching a backend.
 	RequestRejected(client, api, reason, alias string)
+	// AuthSuperseded is an API request refused after its credential checked out, because an admin deleted or
+	// disabled its client while it was checked.
+	AuthSuperseded()
 	// RequestStarted is a routed request on its way to a backend.
 	RequestStarted(client, backend, alias string)
 	// RequestFinished is a routed request done, by outcome.
@@ -338,6 +341,7 @@ func (Nop) HTTPActive(string, int)                                       {}
 func (Nop) CORS(string, string)                                          {}
 
 func (Nop) RequestRejected(string, string, string, string)         {}
+func (Nop) AuthSuperseded()                                        {}
 func (Nop) RequestStarted(string, string, string)                  {}
 func (Nop) RequestFinished(string, string, string, string, string) {}
 
@@ -443,7 +447,7 @@ var (
 	// wins), or it no longer passes validation against the file.
 	HeldBackReasons = []string{"file_defines", "invalid"}
 	// UIActions are the web UI's admin actions.
-	UIActions = []string{"client_create", "client_update", "client_delete", "token_add", "token_revoke", "basic_set", "basic_remove", "credential_generate", "live_reset"}
+	UIActions = []string{"client_create", "client_update", "client_delete", "token_add", "token_revoke", "basic_set", "basic_remove", "client_export", "credential_generate", "live_reset"}
 	// UIActionResults are how an admin action went: done, refused as invalid, conflicting with a change made since
 	// (or a name taken), not allowed for the user's role, about something that doesn't exist, or failed in the store.
 	UIActionResults = []string{"ok", "invalid", "conflict", "forbidden", "not_found", "store_error"}

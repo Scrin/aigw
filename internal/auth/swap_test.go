@@ -114,3 +114,43 @@ func TestSwapWhileChecking(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestOneBadIdentityFailsClosed: an identity whose hash auth can't read is left out, and the rest go in force anyway,
+// so a revoked token stops working even when the same change carries a bad hash.
+func TestOneBadIdentityFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	pw, _ := HashPassword("pw")
+	a, err := New(Options{Realm: RealmAPI, Clock: clock.Real{}, Identities: []Identity{
+		{Name: "victim", TokenHashes: []string{HashToken("aigw_leaked")}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = a.SetIdentities([]Identity{
+		{Name: "victim", TokenHashes: []string{HashToken("aigw_new")}},
+		{Name: "bad", Basic: &config.Basic{Username: "bad", PasswordHash: "$argon2id$v=19$m=0,t=1,p=1$AAAA$AAAA"}},
+		{Name: "fine", Basic: &config.Basic{Username: "fine", PasswordHash: pw}},
+	})
+	if err == nil {
+		t.Fatal("a bad hash wasn't reported")
+	}
+	for _, c := range []struct {
+		cred Credential
+		want string
+	}{
+		{Credential{Scheme: SchemeBearer, Token: "aigw_leaked"}, ResultUnknown},
+		{Credential{Scheme: SchemeBearer, Token: "aigw_new"}, ResultOK},
+		{Credential{Scheme: SchemeBasic, Username: "bad", Password: "x"}, ResultUnknown},
+		{Credential{Scheme: SchemeBasic, Username: "fine", Password: "pw"}, ResultOK},
+	} {
+		if o := a.Check(ctx, c.cred); o.Result != c.want {
+			t.Errorf("%+v: %s, want %s", c.cred, o.Result, c.want)
+		}
+	}
+	// At startup, the same bad hash stops aigw.
+	if _, err := New(Options{Realm: RealmAPI, Clock: clock.Real{}, Identities: []Identity{
+		{Name: "bad", Basic: &config.Basic{Username: "bad", PasswordHash: "$argon2id$v=19$m=0,t=1,p=1$AAAA$AAAA"}},
+	}}); err == nil {
+		t.Error("a bad hash at startup was taken")
+	}
+}

@@ -341,50 +341,67 @@ func Generate(kind string) (string, error) {
 	return "", fail(KindInvalid, "kind: want token or password, not %q", kind)
 }
 
-// Export is a client as YAML for the config file's clients list, with its credentials' hashes: the way to move a
-// client made in the web UI into the file.
-func (d *Directory) Export(name string) (string, error) {
-	for _, e := range d.Entries() {
-		if e.Name != name {
-			continue
+// Export is a client made in the web UI as YAML for the config file's clients list, with its credentials' hashes:
+// the way to move it into the file. Only the store's clients: a file client's entry is in the file already, and the
+// web UI never hands out its hashes (a held-back move into the store exports its own, not the file's). As it hands
+// out hashes, an export is written to the audit before it's answered, and refused if it can't be.
+func (d *Directory) Export(ctx context.Context, a Actor, name string) (string, error) {
+	var y string
+	err := d.edit(ctx, a, "client_export", name, func(entry store.AuditEntry, detail *audit) error {
+		if _, err := d.current(name); err != nil {
+			return err
 		}
-		type basic struct {
-			Username     string `yaml:"username"`
-			PasswordHash string `yaml:"password_hash"`
+		out, err := exportYAML(d.entry(name).Client)
+		if err != nil {
+			return err
 		}
-		type streaming struct {
-			ForwardUsage string `yaml:"forward_usage"`
+		b, _ := json.Marshal(detail)
+		entry.Detail = string(b)
+		if err := d.o.Store.Record(ctx, entry); err != nil {
+			return err
 		}
-		type costs struct {
-			Responses bool `yaml:"responses"`
-		}
-		type out struct {
-			Name              string     `yaml:"name"`
-			BearerTokenHashes []string   `yaml:"bearer_token_hashes,omitempty"`
-			Basic             *basic     `yaml:"basic,omitempty"`
-			Backends          []string   `yaml:"backends,omitempty"`
-			MaxRequestBody    string     `yaml:"max_request_body,omitempty"`
-			Streaming         *streaming `yaml:"streaming,omitempty"`
-			Costs             *costs     `yaml:"costs,omitempty"`
-		}
-		c := e.Client
-		o := out{Name: c.Name, BearerTokenHashes: c.BearerTokenHashes, Backends: c.Backends}
-		if c.Basic != nil {
-			o.Basic = &basic{c.Basic.Username, c.Basic.PasswordHash}
-		}
-		if c.MaxRequestBody != nil {
-			o.MaxRequestBody = c.MaxRequestBody.String()
-		}
-		if c.Streaming != nil {
-			o.Streaming = &streaming{c.Streaming.ForwardUsage}
-		}
-		if c.Costs != nil && c.Costs.Responses != nil {
-			o.Costs = &costs{*c.Costs.Responses}
-		}
-		b, err := yaml.Marshal([]out{o})
-		return string(b), err
+		y = out
+		return nil
+	})
+	return y, err
+}
+
+// exportYAML writes a client as one entry of the config file's clients list.
+func exportYAML(c config.Client) (string, error) {
+	type basic struct {
+		Username     string `yaml:"username"`
+		PasswordHash string `yaml:"password_hash"`
 	}
-	return "", fail(KindNotFound, "no client is named %q", name)
+	type streaming struct {
+		ForwardUsage string `yaml:"forward_usage"`
+	}
+	type costs struct {
+		Responses bool `yaml:"responses"`
+	}
+	type out struct {
+		Name              string     `yaml:"name"`
+		BearerTokenHashes []string   `yaml:"bearer_token_hashes,omitempty"`
+		Basic             *basic     `yaml:"basic,omitempty"`
+		Backends          []string   `yaml:"backends,omitempty"`
+		MaxRequestBody    string     `yaml:"max_request_body,omitempty"`
+		Streaming         *streaming `yaml:"streaming,omitempty"`
+		Costs             *costs     `yaml:"costs,omitempty"`
+	}
+	o := out{Name: c.Name, BearerTokenHashes: c.BearerTokenHashes, Backends: c.Backends}
+	if c.Basic != nil {
+		o.Basic = &basic{c.Basic.Username, c.Basic.PasswordHash}
+	}
+	if c.MaxRequestBody != nil {
+		o.MaxRequestBody = c.MaxRequestBody.String()
+	}
+	if c.Streaming != nil {
+		o.Streaming = &streaming{c.Streaming.ForwardUsage}
+	}
+	if c.Costs != nil && c.Costs.Responses != nil {
+		o.Costs = &costs{*c.Costs.Responses}
+	}
+	b, err := yaml.Marshal([]out{o})
+	return string(b), err
 }
 
 // Actor is who makes a change: a UI user, how they were recognised (session or header), and from where.

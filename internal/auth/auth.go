@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -173,39 +175,50 @@ type user struct {
 	disabled bool
 }
 
-// buildTable parses identities' hashes into a table, so a bad one fails before it's in force.
+// buildTable parses identities' hashes into a table. An identity with a hash that doesn't parse is left out whole, so
+// its credentials fail closed, and the error names it; the others are in the table regardless.
 func buildTable(ids []Identity) (*table, error) {
 	t := &table{tokens: map[[32]byte]ident{}, users: map[string]user{}}
+	var errs []error
 	for _, id := range ids {
+		sums := make([][32]byte, 0, len(id.TokenHashes))
+		var bad error
 		for _, h := range id.TokenHashes {
 			sum, err := ParseTokenHash(h)
 			if err != nil {
-				return nil, err
+				bad = err
+				break
 			}
+			sums = append(sums, sum)
+		}
+		var hash *Hash
+		if bad == nil && id.Basic != nil {
+			hash, bad = ParseHash(id.Basic.PasswordHash)
+		}
+		if bad != nil {
+			errs = append(errs, fmt.Errorf("client %s, left out: %w", id.Name, bad))
+			continue
+		}
+		for _, sum := range sums {
 			t.tokens[sum] = ident{client: id.Name, disabled: id.Disabled}
 		}
-		if id.Basic != nil {
-			h, err := ParseHash(id.Basic.PasswordHash)
-			if err != nil {
-				return nil, err
-			}
-			t.users[id.Basic.Username] = user{client: id.Name, hash: h, disabled: id.Disabled}
+		if hash != nil {
+			t.users[id.Basic.Username] = user{client: id.Name, hash: hash, disabled: id.Disabled}
 			if t.dummy == nil {
-				t.dummy = h.dummy()
+				t.dummy = hash.dummy()
 			}
 		}
 	}
-	return t, nil
+	return t, errors.Join(errs...)
 }
 
-// SetIdentities puts a new set of identities in force at once, for the requests that arrive from now on.
+// SetIdentities puts a new set of identities in force at once, for the requests that arrive from now on. One whose
+// hash doesn't parse is left out (its credentials refused) and named in the error, and the rest are in force anyway:
+// an older table, with credentials since revoked, never stays in force because of one bad identity.
 func (a *Authenticator) SetIdentities(ids []Identity) error {
 	t, err := buildTable(ids)
-	if err != nil {
-		return err
-	}
 	a.t.Store(t)
-	return nil
+	return err
 }
 
 // DropCached forgets the cached password checks of clients, as when their credentials change or they're disabled or
@@ -248,6 +261,7 @@ func New(o Options) (*Authenticator, error) {
 	if o.CacheTTL > 0 && o.CacheSize > 0 {
 		a.cache = newCache(o.CacheSize, o.CacheTTL, o.Clock, o.Observer)
 	}
+	// At startup a bad hash stops aigw: the config's validation has already refused it, so this is a second line.
 	if err := a.SetIdentities(o.Identities); err != nil {
 		return nil, err
 	}

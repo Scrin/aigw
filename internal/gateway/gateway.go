@@ -246,9 +246,20 @@ func (rq *request) authenticate() bool {
 		rq.logLine(http.StatusUnauthorized, "auth_"+o.Result, nil)
 		return false
 	}
-	rq.client = o.Client
 	// The client's settings as they are now: a request keeps them to its end, whatever an admin changes meanwhile.
-	rq.cs, _ = rq.g.clients().Settings(o.Client)
+	set := rq.g.clients()
+	cs, ok := set.Settings(o.Client)
+	if !ok || set.Disabled[o.Client] {
+		// Auth's table and the client set are put in force one after the other, so a request checked against the
+		// table an admin's change just replaced can find its client deleted or disabled. It's refused as it would be
+		// now, never served with settings its client no longer has.
+		rq.g.obs.AuthSuperseded()
+		span.SetAttributes(attribute.String("error.type", "auth_superseded"))
+		rq.in.WriteError(rq.w, api.Errorf(api.ErrUnauthenticated, "invalid_api_key", "invalid credentials"), rq.challenge())
+		rq.logLine(http.StatusUnauthorized, "auth_superseded", nil)
+		return false
+	}
+	rq.client, rq.cs = o.Client, cs
 	span.SetAttributes(attribute.String("aigw.client", o.Client))
 	return true
 }

@@ -49,11 +49,14 @@ and no existing setting or metric changes.
   unique across both, and the file may have no clients. A store client that no longer fits the file is held back
   (refused), never repaired. A client has a description, an enabled switch, its backends, a body limit up to
   `server.max_request_body`, usage in streams, whether it sees costs, up to `store.clients.max_tokens` tokens and a
-  Basic password. Credentials are typed, generated (as `aigw token` makes them) or given as hashes; only hashes are
-  stored; disabling, revoking and deleting apply from the next request, cached passwords included. Edits name the
-  revision they read. Moving a client between the file and the store works both ways without a gap.
-- **The audit:** every change and every refused one, with who, how, from where and what changed (never a
-  credential), kept for `store.clients.audit_max_age` (a year), shown to admins; plus a NOTICE line per action.
+  Basic password. Credentials are typed, generated (as `aigw token` makes them) or given as hashes, read with the
+  parser authentication uses, so a damaged one is refused; only hashes are stored; disabling, revoking and deleting
+  apply from the next request, cached passwords included, and a client whose credentials auth can't read is left out
+  on its own, never keeping older credentials in force. Edits name the revision they read. Moving a client between
+  the file and the store works both ways without a gap; Export gives a store client's YAML, never a config-file
+  client's hashes.
+- **The audit:** every change, every export and every refused change, with who, how, from where and what changed
+  (never a credential), kept for `store.clients.audit_max_age` (a year), shown to admins; plus a NOTICE line per action.
 - **Reset:** admins can reset the live view's totals, history and finished requests, here and in the store; every
   open page gets a fresh snapshot.
 
@@ -65,6 +68,9 @@ and no existing setting or metric changes.
   `store.clients.max_clients`, `store.clients.max_tokens`, `store.clients.max_description`,
   `store.clients.audit_max_age`, `telemetry.traces.store`; `logging.levels` takes `store`;
   `ui.auth.users[].role` takes `admin`. With `store.clients`, `clients` may be empty.
+- Changed: a password hash in the config (clients, `metrics.auth`, UI users) is read with the parser authentication
+  uses, so one shaped like an argon2id hash but unreadable (a parameter of 0, part of the salt lost) fails
+  `check-config`, where before only `serve` refused it.
 
 ### Metrics, logs and alerts
 
@@ -72,7 +78,7 @@ and no existing setting or metric changes.
   `aigw_store_operation_duration_seconds`, `aigw_store_outages_total`, `aigw_store_down_seconds_total`,
   `aigw_store_refused_total`, only with a store; `aigw_ui_persist_pending`, `aigw_ui_persist_dropped_total`,
   `aigw_ui_persist_last_save_timestamp_seconds`, `aigw_ui_restored_total`, `aigw_ui_actions_total`, `aigw_clients`,
-  `aigw_clients_held_back`. `aigw_auth_attempts_total`'s `result` gains `disabled`,
+  `aigw_clients_held_back`, `aigw_auth_superseded_total`. `aigw_auth_attempts_total`'s `result` gains `disabled`,
   `aigw_auth_cache_evictions_total`'s `reason` gains `changed`, `aigw_ui_stream_events_total`'s `event` gains
   `clients`, and `aigw_log_messages_total`'s `component` gains `store`. A client deleted in the web UI takes its
   series with it.

@@ -153,7 +153,8 @@ func (f *Faulty) FailLiveSaves(err error) {
 	f.saveErr = err
 }
 
-// FailClientWrites makes writes of clients (create, update, delete) fail with err; nil lets them through.
+// FailClientWrites makes writes of clients and the audit (create, update, delete, record) fail with err; nil lets
+// them through.
 func (f *Faulty) FailClientWrites(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -248,6 +249,13 @@ func (c faultyClients) Delete(ctx context.Context, name string, rev int64, a sto
 		return err
 	}
 	return c.Clients.Delete(ctx, name, rev, a)
+}
+
+func (c faultyClients) Record(ctx context.Context, a store.AuditEntry) error {
+	if err := c.err(); err != nil {
+		return err
+	}
+	return c.Clients.Record(ctx, a)
 }
 
 type faultyLive struct {

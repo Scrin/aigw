@@ -215,9 +215,10 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 			for _, c := range set.Clients {
 				ids = append(ids, auth.Identity{Name: c.Name, TokenHashes: c.BearerTokenHashes, Basic: c.Basic, Disabled: set.Disabled[c.Name]})
 			}
+			// The directory refuses, or holds back, a client whose credentials auth can't read, so this fails only on a
+			// bug: the client named is left out (its credentials refused), and every other change takes effect anyway.
 			if err := apiAuth.SetIdentities(ids); err != nil {
-				log.Error("putting the clients in force failed", "err", err)
-				return
+				log.Error("a client's credentials can't be put in force", "err", err)
 			}
 			apiAuth.DropCached(changed...)
 			m.ClientsChanged(set)

@@ -55,6 +55,7 @@ type Metrics struct {
 	authCacheLookups *prometheus.CounterVec
 	authCacheEntries prometheus.Gauge
 	authCacheEvict   *prometheus.CounterVec
+	authSuperseded   prometheus.Counter
 	pwDuration       *prometheus.HistogramVec
 	pwWaiting        prometheus.Gauge
 	pwWait           prometheus.Histogram
@@ -201,6 +202,7 @@ func New(cfg *config.Config) *Metrics {
 	m.authCacheLookups = m.counter("aigw_auth_cache_lookups_total", "Lookups in the Basic-auth verification cache, by result (hit, miss).", "result")
 	m.authCacheEntries = m.gauge1("aigw_auth_cache_entries", "Entries in the Basic-auth verification cache.")
 	m.authCacheEvict = m.counter("aigw_auth_cache_evictions_total", "Entries dropped from the Basic-auth verification cache, by reason (expired, capacity, changed).", "reason")
+	m.authSuperseded = m.counter1("aigw_auth_superseded_total", "API requests refused after their credential checked out, because an admin deleted or disabled the client while it was checked.")
 	m.pwDuration = m.histogram("aigw_password_check_duration_seconds", "argon2id password checks, by result.", pwBuckets, "result")
 	m.pwWaiting = m.gauge1("aigw_password_checks_waiting", "Password checks queued behind the concurrency bound.")
 	m.pwWait = m.histogram1("aigw_password_check_wait_seconds", "Time password checks spent queued behind the concurrency bound.", pwBuckets)

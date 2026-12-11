@@ -69,6 +69,8 @@ func TestEveryMetricIsExercised(t *testing.T) {
 // exempt are metrics no scenario can touch, and why.
 var exempt = map[string]string{
 	"aigw_ui_restored_total": "needs a restart with a kept view: TestLiveViewKeptAcrossRestart covers it",
+	"aigw_auth_superseded_total": "needs an admin's change to land between a request's credential check and its settings: " +
+		"internal/gateway's TestClientGoneWhileChecked covers it",
 }
 
 type exercise struct {
@@ -794,6 +796,7 @@ func (x *exercise) admin() {
 	x.expect("a revoked token", c, 401)
 	x.expect("a new password", do(asAdmin, "PUT", "/clients/ci/basic", `{"username":"ci","password":"pw-ci-2"}`), 200)
 	x.expect("no password", do(asAdmin, "DELETE", "/clients/ci/basic", "{}"), 200)
+	x.expect("an export", do(asAdmin, "GET", "/clients/ci/export", ""), 200)
 	x.faulty.FailClientWrites(errors.New("disk full"))
 	x.expect("a change the store can't write", do(asAdmin, "PATCH", "/clients/ci", `{"revision":7,"description":"x"}`), 503)
 	x.faulty.FailClientWrites(nil)

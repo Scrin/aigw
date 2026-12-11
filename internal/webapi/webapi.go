@@ -112,7 +112,7 @@ func (a *API) Routes() []server.UIRoute {
 		{Method: http.MethodDelete, Path: "/api/clients/{name}/tokens/{id}", Handler: a.guard(a.write(a.action(permClientsWrite, "token_revoke", true, a.revokeToken)))},
 		{Method: http.MethodPut, Path: "/api/clients/{name}/basic", Handler: a.guard(a.write(a.action(permClientsWrite, "basic_set", true, a.setBasic)))},
 		{Method: http.MethodDelete, Path: "/api/clients/{name}/basic", Handler: a.guard(a.write(a.action(permClientsWrite, "basic_remove", true, a.removeBasic)))},
-		{Method: http.MethodGet, Path: "/api/clients/{name}/export", Handler: a.guard(a.action(permClientsWrite, "", false, a.exportClient))},
+		{Method: http.MethodGet, Path: "/api/clients/{name}/export", Handler: a.guard(a.action(permClientsWrite, "client_export", true, a.exportClient))},
 		{Method: http.MethodPost, Path: "/api/credentials/generate", Handler: a.guard(a.write(a.action(permClientsWrite, "credential_generate", false, a.generate)))},
 		{Method: http.MethodGet, Path: "/api/audit", Handler: a.guard(a.action(permAuditRead, "", true, a.audit))},
 		{Method: http.MethodPost, Path: "/api/live/reset", Handler: a.guard(a.write(a.action(permLiveReset, "live_reset", true, a.resetLive)))},

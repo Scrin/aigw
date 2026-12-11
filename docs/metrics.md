@@ -72,7 +72,8 @@ let a client grow the series without bound. The SERVER span's name and `http.req
 credentials served as the anonymous client), `busy` (a password check turned away because
 `auth.password_check_queue` checks were already waiting) or `disabled` (a right credential of a client an admin
 disabled in the web UI; it gets the same answer as an unknown one). A cache entry is evicted for `expired`,
-`capacity`, or `changed` (its client's credentials changed, or it was disabled or deleted, in the web UI).
+`capacity`, or `changed` (its client's credentials changed, or it was disabled or deleted, in the web UI). A request whose credential checked out just as an admin deleted or disabled its
+client is refused with 401 and counted in `aigw_auth_superseded_total`: rare, and only around an admin's change.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
@@ -80,6 +81,7 @@ disabled in the web UI; it gets the same answer as an unknown one). A cache entr
 | `aigw_auth_cache_lookups_total` | counter | `result` | Lookups in the Basic-auth verification cache, by result (hit, miss). |
 | `aigw_auth_cache_entries` | gauge |  | Entries in the Basic-auth verification cache. |
 | `aigw_auth_cache_evictions_total` | counter | `reason` | Entries dropped from the Basic-auth verification cache, by reason (expired, capacity, changed). |
+| `aigw_auth_superseded_total` | counter |  | API requests refused after their credential checked out, because an admin deleted or disabled the client while it was checked. |
 | `aigw_password_check_duration_seconds` | histogram | `result` | argon2id password checks, by result. |
 | `aigw_password_checks_waiting` | gauge |  | Password checks queued behind the concurrency bound. |
 | `aigw_password_check_wait_seconds` | histogram |  | Time password checks spent queued behind the concurrency bound. |
@@ -282,7 +284,7 @@ other credentials. `aigw_ui_persist_dropped_total` growing means saves keep fail
 (the store's operations say why); the shipped rules' `AigwLiveViewNotSaved` watches the last save's time.
 
 Admins' actions ([store](store.md#clients)): `action` is `client_create`, `client_update`, `client_delete`,
-`token_add`, `token_revoke`, `basic_set`, `basic_remove`, `credential_generate` or `live_reset`, and `result` is
+`token_add`, `token_revoke`, `basic_set`, `basic_remove`, `client_export`, `credential_generate` or `live_reset`, and `result` is
 `ok`, `invalid` (refused: what to change is in the answer), `conflict` (the client changed since it was read, or its
 name is taken), `forbidden` (the user isn't an admin), `not_found` or `store_error` (the store didn't write it;
 nothing changed). `source` on `aigw_clients` is `file` or `store`; `reason` on `aigw_clients_held_back` is

@@ -34,7 +34,6 @@ var (
 	clientNameRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	tokenHashRE   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	headerNameRE  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
-	argon2idRE    = regexp.MustCompile(`^\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+$`)
 	currencyRE    = regexp.MustCompile(`^[A-Z]{3}$`)
 )
 
@@ -383,8 +382,9 @@ func validateBasic(e *errs, key string, b *Basic) {
 	if b.Username == "" || strings.Contains(b.Username, ":") {
 		e.add(key+".username", "must be set and can't contain ':'")
 	}
-	if !argon2idRE.MatchString(b.PasswordHash) {
-		e.add(key+".password_hash", "isn't an argon2id hash ($argon2id$v=19$m=…,t=…,p=…$salt$hash); make one with `aigw hash`")
+	// The parser auth uses, so a hash taken here is one auth can check.
+	if _, err := ParsePasswordHash(b.PasswordHash); err != nil {
+		e.add(key+".password_hash", "%v; make one with `aigw hash`", err)
 	}
 }
 

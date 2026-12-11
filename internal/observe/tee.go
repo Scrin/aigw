@@ -65,6 +65,8 @@ func (t Tee) HTTPActive(route string, delta int) {
 
 func (t Tee) CORS(kind, result string) { t.A.CORS(kind, result); t.B.CORS(kind, result) }
 
+func (t Tee) AuthSuperseded() { t.A.AuthSuperseded(); t.B.AuthSuperseded() }
+
 func (t Tee) RequestRejected(client, api, reason, alias string) {
 	t.A.RequestRejected(client, api, reason, alias)
 	t.B.RequestRejected(client, api, reason, alias)

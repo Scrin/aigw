@@ -238,6 +238,8 @@ func (m *Metrics) AuthCacheLookup(hit bool) {
 func (m *Metrics) AuthCacheEntries(n int)          { m.authCacheEntries.Set(float64(n)) }
 func (m *Metrics) AuthCacheEviction(reason string) { m.authCacheEvict.WithLabelValues(reason).Inc() }
 
+func (m *Metrics) AuthSuperseded() { m.authSuperseded.Inc() }
+
 func (m *Metrics) PasswordCheck(d time.Duration, result string) {
 	m.pwDuration.WithLabelValues(result).Observe(d.Seconds())
 }

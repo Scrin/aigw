@@ -353,8 +353,9 @@ func (a *API) removeBasic(w http.ResponseWriter, r *http.Request, v Viewer) {
 	writeJSON(w, toJSON(e, true))
 }
 
-func (a *API) exportClient(w http.ResponseWriter, r *http.Request, _ Viewer) {
-	y, err := a.o.Clients.Export(r.PathValue("name"))
+// exportClient gives a client made in the web UI as YAML for the config file, audited as it hands out hashes.
+func (a *API) exportClient(w http.ResponseWriter, r *http.Request, v Viewer) {
+	y, err := a.o.Clients.Export(r.Context(), a.actor(r, v), r.PathValue("name"))
 	if err != nil {
 		editError(w, err)
 		return

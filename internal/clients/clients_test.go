@@ -315,13 +315,89 @@ func TestExport(t *testing.T) {
 	f := newFixture(t, parse(t, fileConfig), memory.New())
 	_, _ = f.dir.Create(ctx, admin, "agent", Input{Set: []string{"backends", "forward_usage"}, Backends: []string{"ollama"}, ForwardUsage: "always"},
 		&TokenInput{Token: "aigw_agent"}, &BasicInput{Username: "agent", PasswordHash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"})
-	y, err := f.dir.Export("agent")
+	y, err := f.dir.Export(ctx, admin, "agent")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := parse(t, "clients:\n"+indent(y)+fileConfigWithoutClients)
 	if c := cfg.Clients[0]; c.Name != "agent" || c.BearerTokenHashes[0] != auth.HashToken("aigw_agent") || c.Basic == nil || c.Streaming.ForwardUsage != "always" {
 		t.Errorf("the export didn't parse back: %+v\n%s", c, y)
+	}
+	got, _ := f.dir.Audit(ctx, store.AuditQuery{Limit: 20})
+	if len(got) == 0 || got[0].Action != "client_export" || got[0].Target != "agent" || got[0].Result != "ok" {
+		t.Errorf("the export isn't in the audit: %+v", got)
+	}
+
+	// A file client's hashes are never handed out: its entry is in the file already.
+	y, err = f.dir.Export(ctx, admin, "laptop")
+	if kind(err) != KindInvalid || y != "" {
+		t.Errorf("a file client exported: %v\n%s", err, y)
+	}
+	// A move into the store, held back while the file defines it, exports its own credentials, not the file's.
+	if _, err := f.dir.Create(ctx, admin, "laptop", Input{}, &TokenInput{Token: "aigw_mine"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	y, err = f.dir.Export(ctx, admin, "laptop")
+	if err != nil || !strings.Contains(y, auth.HashToken("aigw_mine")) || strings.Contains(y, auth.HashToken("aigw_laptop")) {
+		t.Errorf("a held-back move exported the wrong client: %v\n%s", err, y)
+	}
+	if _, err := f.dir.Export(ctx, admin, "nobody"); kind(err) != KindNotFound {
+		t.Errorf("an unknown client: %v", err)
+	}
+	// An export that can't be audited isn't answered.
+	f.faulty.FailClientWrites(errors.New("disk full"))
+	if y, err := f.dir.Export(ctx, admin, "agent"); kind(err) != KindStoreError || y != "" {
+		t.Errorf("an export the audit didn't record: %v\n%s", err, y)
+	}
+	f.faulty.FailClientWrites(nil)
+	if f.obs.actions["client_export/ok"] != 2 || f.obs.actions["client_export/invalid"] != 1 || f.obs.actions["client_export/store_error"] != 1 {
+		t.Errorf("exports counted: %v", f.obs.actions)
+	}
+}
+
+// TestHashAuthCantRead: a password hash that looks right but that auth can't read (a parameter of 0, part of it lost
+// when pasted) is refused as a new credential, and one already in the store is held back, so it never reaches auth.
+func TestHashAuthCantRead(t *testing.T) {
+	ctx := context.Background()
+	mem := memory.New()
+	f := newFixture(t, parse(t, fileConfig), mem)
+	good := "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
+	for _, h := range []string{
+		"$argon2id$v=19$m=0,t=1,p=1$AAAA$AAAA",
+		"$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2Fsd$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g", // a salt character lost
+		"$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc",  // two hash characters lost
+		"$argon2id$v=19$m=19456,t=2,p=256$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g",
+	} {
+		if _, err := f.dir.Create(ctx, admin, "p", Input{}, nil, &BasicInput{Username: "p", PasswordHash: h}); kind(err) != KindInvalid {
+			t.Errorf("%s: %v", h, err)
+		}
+	}
+	if _, err := f.dir.Create(ctx, admin, "p", Input{}, nil, &BasicInput{Username: "p", PasswordHash: good}); err != nil {
+		t.Fatalf("a good hash: %v", err)
+	}
+	if _, err := f.dir.Create(ctx, admin, "q", Input{}, &TokenInput{Token: "aigw_q"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.dir.SetBasic(ctx, admin, "q", BasicInput{Username: "q", PasswordHash: "$argon2id$v=19$m=0,t=1,p=1$AAAA$AAAA"}); kind(err) != KindInvalid {
+		t.Errorf("a password set as a bad hash: %v", err)
+	}
+
+	// One written by an older aigw, or by hand: held back, and the other clients' changes still go through.
+	_, _ = f.st.Clients().Create(ctx, store.Client{Name: "old", Enabled: true, Basic: &store.Basic{Username: "old", PasswordHash: "$argon2id$v=19$m=0,t=1,p=1$AAAA$AAAA"}}, store.AuditEntry{})
+	if err := f.dir.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var held Entry
+	for _, e := range f.dir.Entries() {
+		if e.Name == "old" {
+			held = e
+		}
+	}
+	if held.HeldBack != HeldInvalid {
+		t.Errorf("a stored bad hash isn't held back: %+v", held)
+	}
+	if _, ok := f.dir.Set().Settings("old"); ok {
+		t.Error("a client with a bad hash is in force")
 	}
 }
 

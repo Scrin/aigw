@@ -74,6 +74,10 @@ func TestUIValidation(t *testing.T) {
 		{"ui: { auth: { users: [" + alice + ", " + alice + "] } }", "two UI users are named"},
 		{"ui: { auth: { users: [{ name: a, bearer_token_hashes: [nope] }] } }", "isn't sha256"},
 		{"ui: { auth: { users: [{ name: a, basic: { username: a, password_hash: x } }] } }", "isn't an argon2id hash"},
+		// Shaped like a hash, but one auth couldn't check: the config reads hashes with auth's parser.
+		{"ui: { auth: { users: [{ name: a, basic: { username: a, password_hash: '$argon2id$v=19$m=0,t=1,p=1$AAAA$AAAA' } }] } }", "argon2id needs m, t and p"},
+		{"ui: { auth: { users: [{ name: a, basic: { username: a, password_hash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2Fsd$aGFzaA' } }] } }", "salt isn't base64"},
+		{"ui: { auth: { users: [{ name: a, basic: { username: a, password_hash: '$argon2id$v=19$m=1,m=2,t=1,p=1$AAAA$AAAA' } }] } }", "given twice"},
 		{"ui: { auth: { users: [{ name: 'a b', bearer_token_hashes: [] }] } }", "must be letters"},
 		{"ui: { auth: { users: [{ name: a, bearer_token_hashes: [\"sha256:" + strings.Repeat("ab", 32) + "\"], role: operator }] } }", "isn't one of viewer, admin"},
 		{"ui: { auth: { session: { idle_timeout: 0s } } }", "ui.auth.session.idle_timeout"},

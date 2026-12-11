@@ -105,7 +105,9 @@ record; aigw serves from the set in memory, so API requests never wait for the s
   with a label; and a Basic username and password. Content capture stays in the config file.
 - **Credentials.** The admin types the token or password they want, or presses Generate: aigw makes a token as
   `aigw token` does, or a password of the same strength, and keeps nothing of it. Or the admin gives its hash
-  (`sha256:…` from `aigw token`, `$argon2id$…` from `aigw hash`), so the secret never passes through the browser.
+  (`sha256:…` from `aigw token`, `$argon2id$…` from `aigw hash`), so the secret never passes through the browser. A
+  hash is read with the same parser authentication uses, so one that's damaged (part of it lost when pasted, say) is
+  refused, never stored.
   There's no minimum strength for a typed one: choosing it is the admin's job, and since aigw doesn't throttle wrong
   guesses on the API, a generated one is the safe choice. aigw stores only hashes, and never shows, logs, traces or
   audits a credential. A password is hashed with argon2id under the same concurrency bound as password checks.
@@ -125,10 +127,14 @@ record; aigw serves from the set in memory, so API requests never wait for the s
   over, with no gap.
 - **From the store into the file:** "Export as YAML" gives the client ready to paste under `clients:`, with its
   credentials' hashes. Paste it and restart: the file's copy wins, and the store's is held back until you delete it.
+  Only clients made in the UI are exported: the UI never hands out a config-file client's hashes, and a store client
+  held back under a file client's name exports its own. An export is written to the audit before it's answered, and
+  refused while the store is down.
 
 ### The audit
 
-Every change, and every admin's change refused (invalid, or a conflict), is written to the store's audit with when, who, how they were recognised (session or header), from which address, the action, the client, the
+Every change, every export, and every admin's change refused (invalid, or a conflict), is written to the store's
+audit with when, who, how they were recognised (session or header), from which address, the action, the client, the
 result and what changed; a credential's kind and whether it was given as a value or a hash, never the credential or
 its hash. A reset of the live view is audited too. It's kept for `store.clients.audit_max_age` (a year), and admins
 see it on the Clients page. Each change is also a NOTICE log line (`ui action`) and a count in

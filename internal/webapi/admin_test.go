@@ -153,6 +153,13 @@ func TestAdminManagesClients(t *testing.T) {
 	if code != 200 || !strings.Contains(body, auth.HashToken("aigw_ci2")) || !strings.Contains(body, `"yaml":"- name: ci`) {
 		t.Errorf("export: %d %s", code, body)
 	}
+	// A config-file client's hashes are never handed out.
+	if code, body, _ = f.as("ada", "GET", "/api/clients/laptop/export", ""); code != 400 || strings.Contains(body, "sha256:") || !strings.Contains(body, "config file") {
+		t.Errorf("a file client's export: %d %s", code, body)
+	}
+	if code, body, _ = f.as("ada", "POST", "/api/clients", `{"name":"p","basic":{"username":"p","password_hash":"$argon2id$v=19$m=0,t=1,p=1$AAAA$AAAA"}}`); code != 400 || !strings.Contains(body, "argon2id") {
+		t.Errorf("a password hash auth can't read: %d %s", code, body)
+	}
 	if code, body, _ = f.as("ada", "POST", "/api/clients", `{"name":"x","backends":[]}`); code != 400 || !strings.Contains(body, "backends") {
 		t.Errorf("an invalid client: %d %s", code, body)
 	}

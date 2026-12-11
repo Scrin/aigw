@@ -5,12 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"golang.org/x/crypto/argon2"
+
+	"github.com/Scrin/aigw/internal/config"
 )
 
 // TokenPrefix starts every token aigw generates, so secret scanners and people can recognise one.
@@ -32,18 +31,12 @@ func HashToken(token string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// ParseTokenHash reads a config hash, sha256:<hex>.
+// ParseTokenHash reads a config hash, sha256:<hex>, with the parser the config's validation uses.
 func ParseTokenHash(s string) ([32]byte, error) {
-	var sum [32]byte
-	hexPart, ok := strings.CutPrefix(s, "sha256:")
-	if !ok {
-		return sum, errors.New(`a token hash starts with "sha256:"`)
+	sum, err := config.ParseTokenHash(s)
+	if err != nil {
+		return sum, fmt.Errorf("token hash: %w", err)
 	}
-	b, err := hex.DecodeString(hexPart)
-	if err != nil || len(b) != len(sum) {
-		return sum, errors.New("a token hash is sha256: and 64 hex digits")
-	}
-	copy(sum[:], b)
 	return sum, nil
 }
 
@@ -83,47 +76,13 @@ func (h *Hash) String() string {
 		base64.RawStdEncoding.EncodeToString(h.salt), base64.RawStdEncoding.EncodeToString(h.key))
 }
 
-// ParseHash reads an argon2id hash in the PHC string format.
+// ParseHash reads an argon2id hash in the PHC string format, with the parser the config's validation uses.
 func ParseHash(s string) (*Hash, error) {
-	parts := strings.Split(s, "$")
-	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" {
-		return nil, errors.New("not an argon2id hash ($argon2id$v=19$m=…,t=…,p=…$salt$hash)")
+	p, err := config.ParsePasswordHash(s)
+	if err != nil {
+		return nil, fmt.Errorf("password hash: %w", err)
 	}
-	if parts[2] != "v="+strconv.Itoa(argon2.Version) {
-		return nil, fmt.Errorf("argon2 version %q isn't v=%d", parts[2], argon2.Version)
-	}
-	h := &Hash{}
-	for kv := range strings.SplitSeq(parts[3], ",") {
-		k, v, _ := strings.Cut(kv, "=")
-		n, err := strconv.ParseUint(v, 10, 32)
-		if err != nil {
-			return nil, fmt.Errorf("argon2id parameter %q isn't a number", kv)
-		}
-		switch k {
-		case "m":
-			h.memory = uint32(n)
-		case "t":
-			h.time = uint32(n)
-		case "p":
-			if n > 255 {
-				return nil, errors.New("argon2id parallelism is at most 255")
-			}
-			h.threads = uint8(n)
-		default:
-			return nil, fmt.Errorf("unknown argon2id parameter %q", k)
-		}
-	}
-	if h.memory == 0 || h.time == 0 || h.threads == 0 {
-		return nil, errors.New("argon2id needs m, t and p, each more than 0")
-	}
-	var err error
-	if h.salt, err = base64.RawStdEncoding.DecodeString(parts[4]); err != nil || len(h.salt) == 0 {
-		return nil, errors.New("the argon2id salt isn't base64")
-	}
-	if h.key, err = base64.RawStdEncoding.DecodeString(parts[5]); err != nil || len(h.key) == 0 || len(h.key) > 1024 {
-		return nil, errors.New("the argon2id hash isn't base64")
-	}
-	return h, nil
+	return &Hash{memory: p.Memory, time: p.Time, threads: p.Threads, salt: p.Salt, key: p.Key}, nil
 }
 
 // Verify reports whether password matches, comparing in constant time.
