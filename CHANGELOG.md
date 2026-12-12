@@ -3,11 +3,12 @@
 What each release of aigw changed. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor
 version may change configuration or metrics, and its entry here says how.
 
-## Unreleased
+## 0.3.0
 
 An optional store, where aigw can keep state across restarts: the web UI's live view and logins, and clients that
 admins make in the web UI, in force without a restart. Without `store.driver` nothing changes: aigw stays stateless,
-and no existing setting or metric changes.
+and no existing setting or metric changes. The one stricter check refuses only configs that couldn't start before:
+a password hash auth can't read now fails `check-config`, not just `serve`.
 
 ### The store
 
@@ -49,16 +50,22 @@ and no existing setting or metric changes.
   unique across both, and the file may have no clients. A store client that no longer fits the file is held back
   (refused), never repaired. A client has a description, an enabled switch, its backends, a body limit up to
   `server.max_request_body`, usage in streams, whether it sees costs, up to `store.clients.max_tokens` tokens and a
-  Basic password. Credentials are typed, generated (as `aigw token` makes them) or given as hashes, read with the
-  parser authentication uses, so a damaged one is refused; only hashes are stored; disabling, revoking and deleting
-  apply from the next request, cached passwords included, and a client whose credentials auth can't read is left out
-  on its own, never keeping older credentials in force. Edits name the revision they read. Moving a client between
-  the file and the store works both ways without a gap; Export gives a store client's YAML, never a config-file
-  client's hashes.
-- **The audit:** every change, every export and every refused change, with who, how, from where and what changed
-  (never a credential), kept for `store.clients.audit_max_age` (a year), shown to admins; plus a NOTICE line per action.
+  Basic password. Credentials are typed, generated (as `aigw token` makes them) or given as hashes, read with the parser
+  authentication uses, so one it couldn't check is refused; only hashes are stored; disabling, revoking and deleting
+  apply from the next request, cached passwords included, and a client whose credentials auth can't read is left out on
+  its own, never keeping older credentials in force. Edits name the revision they read. Moving a client between the file
+  and the store works both ways without a gap; Export gives a store client's YAML, never a config-file client's hashes.
+- **The audit:** every change, every export and every admin's refused change, with who, how, from where and what
+  changed (never a credential), kept for `store.clients.audit_max_age` (a year), shown to admins; plus a NOTICE line
+  per action, which is also all a viewer's refused attempt leaves.
 - **Reset:** admins can reset the live view's totals, history and finished requests, here and in the store; every
   open page gets a fresh snapshot.
+
+### Building
+
+- Built with Go 1.27.5 and golang.org/x/net v0.64.0, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052 (in net/http and its HTTP/2 support, mime/multipart and encoding/json)
+  that 0.2.0's build has: worth upgrading for, with or without a store.
 
 ### Settings
 
@@ -69,22 +76,29 @@ and no existing setting or metric changes.
   `store.clients.audit_max_age`, `telemetry.traces.store`; `logging.levels` takes `store`;
   `ui.auth.users[].role` takes `admin`. With `store.clients`, `clients` may be empty.
 - Changed: a password hash in the config (clients, `metrics.auth`, UI users) is read with the parser authentication
-  uses, so one shaped like an argon2id hash but unreadable (a parameter of 0, part of the salt lost) fails
-  `check-config`, where before only `serve` refused it.
+  uses, so one shaped like an argon2id hash but unreadable (a parameter of 0, a part missing, base64 that doesn't
+  decode) fails `check-config`, where before only `serve` refused it.
 
 ### Metrics, logs and alerts
 
 - New: `aigw_store_info`, `aigw_store_schema_version`, `aigw_store_size_bytes`, `aigw_store_operations_total`,
   `aigw_store_operation_duration_seconds`, `aigw_store_outages_total`, `aigw_store_down_seconds_total`,
-  `aigw_store_refused_total`, only with a store; `aigw_ui_persist_pending`, `aigw_ui_persist_dropped_total`,
-  `aigw_ui_persist_last_save_timestamp_seconds`, `aigw_ui_restored_total`, `aigw_ui_actions_total`, `aigw_clients`,
-  `aigw_clients_held_back`, `aigw_auth_superseded_total`. `aigw_auth_attempts_total`'s `result` gains `disabled`,
-  `aigw_auth_cache_evictions_total`'s `reason` gains `changed`, `aigw_ui_stream_events_total`'s `event` gains
-  `clients`, and `aigw_log_messages_total`'s `component` gains `store`. A client deleted in the web UI takes its
-  series with it.
+  `aigw_store_refused_total` (the labelled ones only with a store, the rest at 0 without one);
+  `aigw_ui_persist_pending`, `aigw_ui_persist_dropped_total`, `aigw_ui_persist_last_save_timestamp_seconds`,
+  `aigw_ui_restored_total`, `aigw_ui_actions_total`, `aigw_clients`, `aigw_clients_held_back`,
+  `aigw_auth_superseded_total`. `aigw_auth_attempts_total`'s `result` gains `disabled`,
+  `aigw_auth_cache_evictions_total`'s `reason` gains `changed`, `aigw_ui_stream_events_total`'s `event` gains `clients`,
+  and `aigw_log_messages_total`'s `component` gains `store`. A client deleted in the web UI takes its series with it.
 - New alert rules: `AigwDown` (aigw's scrape failing; set its job name), `AigwStoreOutage` and
   `AigwLiveViewNotSaved`. The dashboard gets a
   Store row. The web UI's Status page gets a Store panel, and a banner while the store is down.
+
+### Known limitations
+
+- SQLite is the only store, so one aigw per store. The store's interfaces and conformance suite are there for others
+  (PostgreSQL) to follow.
+- Only clients can be managed in the web UI; backends, aliases and every other setting stay in the config file, and
+  the file's clients are read-only in the UI.
 
 ## 0.2.0
 

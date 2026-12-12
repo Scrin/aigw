@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/store"
 	"github.com/Scrin/aigw/internal/store/memory"
@@ -426,5 +428,34 @@ func TestGenerate(t *testing.T) {
 	}
 	if _, err := Generate("pin"); err == nil {
 		t.Error("an unknown kind")
+	}
+}
+
+// TestRefusedWhileOff: with store.clients off, a change is refused, and counted and logged like any refusal.
+func TestRefusedWhileOff(t *testing.T) {
+	ctx := context.Background()
+	obs := &recorder{actions: map[string]int{}, inForce: map[string]int{}, held: map[string]int{}}
+	var logs strings.Builder
+	cfg := parse(t, fileConfig)
+	st, _, err := memory.Driver{Store: memory.New()}.Open(ctx, store.Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	d, err := New(ctx, Options{
+		Config: cfg, Store: st.Clients(), Editable: false, Observer: obs,
+		Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: logging.LevelNotice})),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Create(ctx, admin, "x", Input{}, &TokenInput{Token: "aigw_x"}, nil); kind(err) != KindInvalid {
+		t.Errorf("a change with store.clients off: %v", err)
+	}
+	if obs.actions["client_create/invalid"] != 1 {
+		t.Errorf("the refusal wasn't counted: %v", obs.actions)
+	}
+	if !strings.Contains(logs.String(), "ui action") || !strings.Contains(logs.String(), "result=invalid") {
+		t.Errorf("the refusal wasn't logged: %s", logs.String())
 	}
 }

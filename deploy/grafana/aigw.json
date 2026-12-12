@@ -1,7 +1,7 @@
 {
   "title": "aigw",
   "uid": "aigw",
-  "description": "aigw, the self-hosted AI gateway: requests, tokens, aliases, costs, backends, clients and its own telemetry. Every metric is described in aigw's docs/metrics.md.",
+  "description": "aigw, the self-hosted AI gateway: requests, tokens, aliases, costs, backends, clients, its own telemetry, the web UI and the store. Every metric is described in aigw's docs/metrics.md.",
   "tags": [
     "aigw",
     "genai"

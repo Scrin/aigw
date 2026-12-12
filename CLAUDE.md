@@ -27,9 +27,10 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
 ## Layout
 
 - `cmd/aigw`: the CLI, one file per subcommand (`serve`, `check-config`, `token`, `hash`, `version`); the only place
-  API modules are wired in.
+  API modules and store drivers are wired in.
 - `internal/config`: YAML schema, defaults, strict decoding, validation, merged per-backend and per-client settings,
-  the effective-settings report.
+  the effective-settings report, and the credential-hash parsers auth uses too (`hashes.go`), so a hash the config or
+  the web UI takes is always one auth can check.
 - `internal/gateway`: the API-neutral core: the pipeline from authentication to the backend call, retries, relay and
   instrumentation.
 - `internal/api`: the API-neutral types and the interfaces API modules implement; `internal/api/openai` is the OpenAI
@@ -44,15 +45,17 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
 - `internal/telemetry`: settings from config and `OTEL_*`, the tracer, sampler, propagation, OTLP export of spans and
   log records with aigw's own batching, GenAI names, app logs over OTLP.
 - `internal/server`: listeners, routes under the base path, middleware (SERVER span, trace headers, HTTP metrics,
-  client address, the client's scheme), probes, `/metrics`, the web UI's mount and root redirect, graceful shutdown.
+  client address, the client's scheme), probes, `/metrics`, the web UI's mount and root redirect, the refusals while a
+  configured store is down, graceful shutdown.
 - `internal/live`: the web UI's live view: the hub the core reports to (through `observe.Tee` and `observe.Calls`),
   keeping requests in flight and just finished, totals, history slots, rates and internals, and turning changes into
   frames of server-sent events, encoded once for every stream; with `store.live`, it saves its view behind and
   restores it at startup, logging only outside its lock. Its golden files in `testdata` are real events, which the
   web UI's tests load.
 - `internal/webapi`: the web UI's HTTP API under its mount: login, logout, the session, the stream, sessions in
-  memory (kept across a clean restart with `store.sessions`), and the checks that keep other sites out (same-origin JSON writes, no Basic challenge, without auth only
-  aigw's own names).
+  memory (kept across a clean restart with `store.sessions`), admins' actions behind the roles' permissions table,
+  and the checks that keep other sites out (same-origin JSON writes, no Basic challenge, without auth only aigw's own
+  names).
 - `internal/webui`: serves the web UI's build, embedded with `-tags embed`, with `<base href>` written into its page;
   without the tag there's no UI and no need for Node. It also embeds the web packages' notices.
 - `web`: the web UI, a Vite project with React, TypeScript, Tailwind and React Router.
@@ -77,7 +80,7 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
 - Generic product: no names, hosts or labels from any real deployment in code, docs, tests or examples. Use
   `example.com` hosts.
 - Stdlib first. No AGPL dependencies; every dependency under a GPL-3.0-compatible licence.
-- `gateway`, `router`, `backend` and `auth` never import an API module, nor the web UI's `live`, `webapi` or
+- `gateway`, `router`, `backend`, `auth` and `api` never import an API module, nor the web UI's `live`, `webapi` or
   `webui`, nor `internal/store` or `internal/clients`; a test checks the imports.
 - The store is optional: without `store.driver`, aigw opens nothing and writes nothing. With one, aigw runs only while
   it works (refusing everything but the web UI while it's down). A store provider passes `storetest.Run`; migrations

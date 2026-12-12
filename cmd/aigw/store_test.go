@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,9 @@ import (
 	"github.com/Scrin/aigw/internal/auth"
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/server"
+	"github.com/Scrin/aigw/internal/store"
+	"github.com/Scrin/aigw/internal/store/sqlite"
+	"github.com/Scrin/aigw/internal/store/storetest"
 )
 
 // TestServeWithoutStoreWritesNothing: without a store, a whole run of aigw leaves its working directory as it found
@@ -91,4 +95,31 @@ func runStoreLogs(t *testing.T, yaml string, logs *syncBuffer) error {
 	defer cancel()
 	e := config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}
 	return runServer(ctx, file, e, logs, hooks{listening: func(server.Addrs) { cancel() }})
+}
+
+// TestServeStoreClientsUnreadable: with store.clients, clients the store can't give back stop aigw at startup with a
+// CRITICAL line, though the store itself works; no line says aigw starts without them.
+func TestServeStoreClientsUnreadable(t *testing.T) {
+	faulty := &storetest.Faulty{Driver: sqlite.Driver{}}
+	faulty.FailClientLoads(errors.New("a record that can't be read"))
+	yaml := testConfig(auth.HashToken("aigw_metrics")) + "store: { driver: sqlite, sqlite: { path: " +
+		filepath.Join(t.TempDir(), "aigw.db") + " }, clients: { enabled: true } }\n"
+	file := filepath.Join(t.TempDir(), "aigw.yaml")
+	if err := os.WriteFile(file, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	logs := &syncBuffer{}
+	e := config.Env{Getenv: func(string) string { return "" }, ReadFile: os.ReadFile}
+	err := runServer(ctx, file, e, logs, hooks{listening: func(server.Addrs) { cancel() }, drivers: []store.Driver{faulty}})
+	if err == nil || !strings.Contains(err.Error(), "reading the clients made in the web UI") {
+		t.Errorf("unreadable clients: %v", err)
+	}
+	if !strings.Contains(logs.String(), `"level":"CRITICAL","msg":"the store's clients can't be read"`) {
+		t.Errorf("no CRITICAL line:\n%s", logs)
+	}
+	if strings.Contains(logs.String(), "starting without it") {
+		t.Errorf("a line says aigw starts without the clients, though it stops:\n%s", logs)
+	}
 }

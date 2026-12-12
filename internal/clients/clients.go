@@ -451,6 +451,8 @@ type audit struct {
 // its own when refused), the log and the metric.
 func (d *Directory) edit(ctx context.Context, a Actor, action, target string, f func(entry store.AuditEntry, detail *audit) error) error {
 	if !d.Enabled() {
+		// Counted and logged like any refusal; there's no audit to write it to without store.clients.
+		d.done(ctx, a, action, target, KindInvalid)
 		return fail(KindInvalid, "clients can't be changed here: store.clients is off")
 	}
 	d.mu.Lock()
@@ -476,10 +478,15 @@ func (d *Directory) edit(ctx context.Context, a Actor, action, target string, f 
 			}
 		}
 	}
+	d.done(ctx, a, action, target, result)
+	return err
+}
+
+// done counts an admin's action by its result and writes its NOTICE line.
+func (d *Directory) done(ctx context.Context, a Actor, action, target, result string) {
 	d.obs.UIAction(action, result)
 	d.log.Log(ctx, logging.LevelNotice, "ui action", "user", a.User, "via", a.Via, "client_address", a.ClientAddress,
 		"action", action, "client", target, "result", result)
-	return err
 }
 
 // classify turns a store error into an edit's: a conflict, a missing client, or the store failing.
@@ -825,9 +832,7 @@ func (d *Directory) Audit(ctx context.Context, q store.AuditQuery) ([]store.Audi
 // doesn't allow it (forbidden) stays out of the store, so a viewer can't grow the audit without bound: its log line
 // and count say it.
 func (d *Directory) Record(ctx context.Context, a Actor, action, target, result, why string) {
-	d.obs.UIAction(action, result)
-	d.log.Log(ctx, logging.LevelNotice, "ui action", "user", a.User, "via", a.Via, "client_address", a.ClientAddress,
-		"action", action, "client", target, "result", result)
+	d.done(ctx, a, action, target, result)
 	if d.o.Store == nil || result == "forbidden" {
 		return
 	}

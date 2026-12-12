@@ -1,7 +1,8 @@
 # Metrics reference
 
 Everything that happens in aigw has a metric at `/metrics`: every unit of work (HTTP requests on every route, routed
-calls, upstream attempts, discovery polls, password checks, telemetry exports, config loading), every decision
+calls, upstream attempts, discovery polls, password checks, telemetry exports, config loading, store operations,
+admins' actions), every decision
 (authentication, routing, restriction, retries, sampling, content capture, truncation, usage chunks), every failure by
 a reason from a fixed set, and the level of every bounded resource. Metrics are the complete record; traces and logs
 add detail to it ([tracing](tracing.md)).
@@ -9,7 +10,8 @@ add detail to it ([tracing](tracing.md)).
 - **Every series starts at zero.** Series whose labels the config bounds (clients, backends, APIs and the fixed sets
   of outcomes and reasons below) exist from startup, so `rate()` and `increase()` see their first event, and a
   missing series means something is broken.
-- **Bounded labels.** Every label value is bounded by the config (clients, backends, aliases), by discovery
+- **Bounded labels.** Every label value is bounded by the config (clients, backends, aliases; clients made in the web
+  UI by `store.clients.max_clients`), by discovery
   (models), or by the code (APIs, outcomes, reasons). `metrics.labels.client`, `metrics.labels.model` and
   `metrics.labels.alias` can leave those labels empty ([configuration](configuration.md#metrics)).
 - **Names.** GenAI metrics follow OpenTelemetry's GenAI semantic conventions (v0.1.0) in their Prometheus form, HTTP
@@ -72,8 +74,9 @@ let a client grow the series without bound. The SERVER span's name and `http.req
 credentials served as the anonymous client), `busy` (a password check turned away because
 `auth.password_check_queue` checks were already waiting) or `disabled` (a right credential of a client an admin
 disabled in the web UI; it gets the same answer as an unknown one). A cache entry is evicted for `expired`,
-`capacity`, or `changed` (its client's credentials changed, or it was disabled or deleted, in the web UI). A request whose credential checked out just as an admin deleted or disabled its
-client is refused with 401 and counted in `aigw_auth_superseded_total`: rare, and only around an admin's change.
+`capacity`, or `changed` (its client's credentials changed, or it was disabled or deleted, in the web UI). A request
+whose credential checked out just as an admin deleted or disabled its client is refused with 401 and counted in
+`aigw_auth_superseded_total`: rare, and only around an admin's change.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
@@ -265,7 +268,8 @@ components.
 ## Web UI
 
 The web UI's own work ([web UI](web-ui.md)); its routes are in the [HTTP](#http) metrics too, and its logins in
-`aigw_auth_attempts_total{realm="ui"}`. Its series exist only with `ui.enabled`.
+`aigw_auth_attempts_total{realm="ui"}`. Its labelled series exist only with `ui.enabled`; the unlabelled ones are
+always there, at 0 without the UI, and so is `aigw_clients`, which counts the config file's clients too.
 
 `reason` on `aigw_ui_session_ends_total` is `logout`, `idle` (unused for `ui.auth.session.idle_timeout`), `lifetime`
 (past `max_lifetime`) or `capacity` (the oldest, pushed out at `max_sessions`). On `aigw_ui_refused_total` it's
@@ -283,13 +287,12 @@ unreadable, too old, or kept at another `ui.history.resolution`; a session expir
 other credentials. `aigw_ui_persist_dropped_total` growing means saves keep failing while the store answers pings
 (the store's operations say why); the shipped rules' `AigwLiveViewNotSaved` watches the last save's time.
 
-Admins' actions ([store](store.md#clients)): `action` is `client_create`, `client_update`, `client_delete`,
-`token_add`, `token_revoke`, `basic_set`, `basic_remove`, `client_export`, `credential_generate` or `live_reset`, and `result` is
+Admins' actions ([store](store.md#clients)): `action` is `client_create`, `client_update`, `client_delete`, `token_add`,
+`token_revoke`, `basic_set`, `basic_remove`, `client_export`, `credential_generate` or `live_reset`, and `result` is
 `ok`, `invalid` (refused: what to change is in the answer), `conflict` (the client changed since it was read, or its
-name is taken), `forbidden` (the user isn't an admin), `not_found` or `store_error` (the store didn't write it;
-nothing changed). `source` on `aigw_clients` is `file` or `store`; `reason` on `aigw_clients_held_back` is
-`file_defines` (the config file defines a client of that name, and the file's wins) or `invalid` (it no longer fits
-the file).
+name is taken), `forbidden` (the user isn't an admin), `not_found` or `store_error` (the store didn't write it; nothing
+changed). `source` on `aigw_clients` is `file` or `store`; `reason` on `aigw_clients_held_back` is `file_defines` (the
+config file defines a client of that name, and the file's wins) or `invalid` (it no longer fits the file).
 
 When an admin deletes a client, its series go with it, so `/metrics` doesn't grow as clients come and go:
 `sum(rate(…))` is unaffected, but a sum of raw counters drops by the deleted client's counts.
@@ -322,17 +325,18 @@ the stream); `aigw_ui_frame_duration_seconds` growing means the live view costs 
 
 ## Store
 
-The store, when aigw has one ([store](store.md)); its series exist only with `store.driver` set.
+The store, when aigw has one ([store](store.md)). Its labelled series exist only with `store.driver` set; the
+unlabelled ones are always there, at 0 without a store.
 
 `operation` is `open` (opening the store at startup, its lock included), `migrate` (one migration applied), `backup`
 (the copy taken before migrating an existing store), `ping` (the health check's heartbeat write), `live_load`,
-`live_save` and `live_reset` (the web UI's kept live view), `sessions_save`, `sessions_load` and
-`sessions_clear` (its kept sessions), `clients_load`, `clients_revision`, `client_create`, `client_update` and
-`client_delete` (clients made in the web UI), or `audit_record`, `audit_read` and `audit_prune` (their audit). `outcome` is
-`ok`, `error`, `timeout` (past `store.timeout`, or a ping past `store.ping_timeout`), `conflict` (a change that
-conflicts with what the store holds), `not_found` (about something it doesn't hold) or `locked` (another aigw holds
-the store). `surface` is where a request was refused while the store was down: `api`, `metrics`, `ui_action` (a web
-UI action that needs the store) or `other` (unknown paths, and the root for anything but a browser).
+`live_save` and `live_reset` (the web UI's kept live view), `sessions_save`, `sessions_load` and `sessions_clear` (its
+kept sessions), `clients_load`, `clients_revision`, `client_create`, `client_update` and `client_delete` (clients made
+in the web UI), or `audit_record`, `audit_read` and `audit_prune` (their audit). `outcome` is `ok`, `error`, `timeout`
+(past `store.timeout`, or a ping past `store.ping_timeout`), `conflict` (a change that conflicts with what the store
+holds), `not_found` (about something it doesn't hold) or `locked` (another aigw holds the store). `surface` is where a
+request was refused while the store was down: `api`, `metrics`, `ui_action` (a web UI action that needs the store) or
+`other` (unknown paths, and the root for anything but a browser).
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
@@ -362,7 +366,7 @@ store's state live.
 | `aigw_build_info` | gauge | `version`, `revision`, `goversion` | Build metadata; always 1. |
 | `aigw_config_info` | gauge | `hash` | The config in force, as a hash of the effective config without secrets; always 1. |
 | `aigw_config_load_timestamp_seconds` | gauge |  | When the config was loaded, as a Unix time. |
-| `aigw_config_clients` | gauge |  | Clients configured. |
+| `aigw_config_clients` | gauge |  | Clients in the config file (clients made in the web UI are in aigw_clients). |
 | `aigw_config_backends` | gauge |  | Backends configured. |
 | `aigw_config_aliases` | gauge |  | Aliases configured. |
 | `aigw_config_prices` | gauge |  | Price entries configured, across backends. |

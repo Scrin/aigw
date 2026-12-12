@@ -5,13 +5,15 @@ aigw reads one YAML file: the one `--config` names, else the one `$AIGW_CONFIG` 
 
 - **Strict.** A key the schema doesn't know, a wrong type, or a contradiction stops startup with a message naming the
   key and what to change. `aigw check-config` runs the same checks without serving, including reading every secret,
-  and prints every effective setting with where its value came from.
+  and prints every effective setting with where its value came from. It doesn't open the store: whether the store
+  opens, and which clients made in the web UI a new file holds back, show at startup ([store](store.md)).
 - **Sane defaults.** Every setting has one; the smallest working config is below.
 - **Overrides where they belong.** Settings about one backend or one client can be set on it and override the global
   value; an unset override inherits.
 - **Secrets are never inline.** Client and `/metrics` credentials are stored as hashes (`aigw token`, `aigw hash`);
   backend credentials and fixed header values are read from a file or an environment variable at startup.
-- **Restart to apply.** The file is read once at startup.
+- **Restart to apply.** The file is read once at startup. Clients made in the web UI, kept in the store, apply at
+  once ([store](store.md#clients)).
 - **Environment variables.** Only secret references and the standard `OTEL_*` variables are read from the
   environment; the `OTEL_*` ones fill telemetry settings the file leaves unset ([tracing](tracing.md#environment-variables)).
 
@@ -50,7 +52,7 @@ Tracing turns on once an OTLP endpoint is set, in the file or with `OTEL_EXPORTE
 | `server.shutdown_grace` | `30s` | How long requests may finish after a shutdown starts; requests still running then are cancelled and counted. |
 | `server.trusted_proxies` | none | Addresses or CIDR ranges whose `X-Forwarded-For` sets a request's client address. Others' headers are ignored. |
 | `server.paths.healthz` | `/healthz` | The liveness probe: 200 while the process serves; 503 while a configured store is down ([store](#store)). Unauthenticated. |
-| `server.paths.readyz` | `/readyz` | The readiness probe: 200 when ready by `server.readiness`, else 503. Unauthenticated. |
+| `server.paths.readyz` | `/readyz` | The readiness probe: 200 when ready by `server.readiness`, else 503, as during shutdown and while a configured store is down ([store](#store)). Unauthenticated. |
 | `server.readiness` | `any_backend` | When aigw is ready: `any_backend` (one backend's models are known), `all_backends`, or `always`. Never during shutdown, and never while a configured store is down, whatever the rule. |
 | `server.trace_headers.traceresponse` | `true` | Return `traceresponse: 00-<trace-id>-<span-id>-<flags>` on every traced response. |
 | `server.trace_headers.x_trace_id` | `true` | Return `X-Trace-Id: <trace-id>` on every traced response. |
@@ -122,7 +124,7 @@ change nothing, and admins who can also manage clients made in the UI. Off by de
 | `ui.auth.users[].basic.username` | none | The username to log in with, unique among UI users. |
 | `ui.auth.users[].basic.password_hash` | none | The argon2id hash of the password, from `aigw hash`. People choose these, and aigw doesn't throttle failed logins: choose strong passwords (a token from `aigw token` makes a good one), and put rate limits or a firewall in front of a UI served publicly. |
 | `ui.auth.users[].bearer_token_hashes` | none | Hashes of tokens a script sends as `Authorization: Bearer <token>` to the UI's API, from `aigw token`. A user needs a password, a token, or both. |
-| `ui.auth.users[].role` | `viewer` | What the user may do. A `viewer` sees everything and changes nothing. An `admin` may also make, change and delete clients (with `store.clients`), read their audit, and reset the live view's totals and history. An admin can create API credentials, so give the role on purpose, to few people, with generated passwords. `ui.auth: none` never grants it. |
+| `ui.auth.users[].role` | `viewer` | What the user may do. A `viewer` sees everything and changes nothing. An `admin` may also make, change and delete clients (with `store.clients`), read their audit, and reset the live view's totals, history and finished requests. An admin can create API credentials, so give the role on purpose, to few people, with generated passwords. `ui.auth: none` never grants it. |
 | `ui.auth.session.idle_timeout` | `8h` | A login ends after this long unused, so a working day needs one. An open page keeps it in use. |
 | `ui.auth.session.max_lifetime` | `168h` | A login ends after this long whatever its use (a week), which bounds how long a stolen cookie works. |
 | `ui.auth.session.max_sessions` | `1000` | The most logins at once, far above any team's open browsers; past it the one used longest ago ends. It bounds the memory logins take. Sessions live in memory: a restart logs everyone out, unless `store.sessions` keeps them across a clean restart. |
@@ -375,11 +377,11 @@ switched on below, one feature at a time.
 | `store.sqlite.path` | (required with `sqlite`) | The database file, on a volume that outlives the container, e.g. `/var/lib/aigw/aigw.db`. Its directory must exist and be writable by aigw (SQLite keeps a `-wal` file beside it); aigw creates the file with mode 0600. One aigw at a time: a second on the same file stops at once. Not on a network filesystem. |
 | `store.sqlite.busy_timeout` | `5s` | How long a write waits for SQLite's own lock, as during a checkpoint, before it fails. |
 | `store.live.enabled` | `false` | Keep the web UI's live view across restarts: the recent requests, the totals and the history ([store](store.md#the-live-view)). Needs `ui.enabled` and a driver. |
-| `store.live.instance` | `default` | The name this aigw's view and sessions are kept under: letters, digits, `.`, `_` or `-`. It matters only when several instances share a store. |
+| `store.live.instance` | `default` | The name this aigw's view and sessions are kept under: letters, digits, `.`, `_` or `-`. It matters only when several instances use the same store in turn (with SQLite, one aigw at a time). |
 | `store.live.flush_interval` | `5s` | How often what changed is saved: the most a crash can lose. Even at thousands of requests a second, a save every 5 s is one small transaction. |
 | `store.live.max_age` | `168h` | The longest a finished request is kept, whatever the instance: a quiet gateway's last requests over a long weekend, and a bound on how long client addresses stay on disk. |
 | `store.live.client_details` | `true` | Keep client addresses and user agents in the saved requests, as the UI shows them. `false` saves requests without them, and clears them from what earlier runs saved. |
-| `store.clients.enabled` | `false` | Let admins make clients in the web UI, kept in the store and in force at once ([store](store.md#clients)). Needs a driver. The config file's clients stay as they are, read-only in the UI. |
+| `store.clients.enabled` | `false` | Let admins make clients in the web UI, kept in the store and in force at once ([store](store.md#clients)). Needs a driver. The config file's clients stay as they are, read-only in the UI. Turning it off takes the clients made in the UI out of force (their credentials are refused) without deleting them. |
 | `store.clients.max_clients` | `1000` | The most clients the store holds: far above what one team manages by hand, and a bound on the series in `/metrics`. |
 | `store.clients.max_tokens` | `10` | The most tokens one client made in the UI may have: room for rotation and a few parallel deployments. |
 | `store.clients.max_description` | `500` | The longest description (and token label) of a client made in the UI, in characters. |
@@ -413,7 +415,7 @@ Traces and logs are exported over OTLP. [Tracing](tracing.md) describes the span
 | `telemetry.traces.probes` | `false` | Trace `/healthz` and `/readyz`. |
 | `telemetry.traces.metrics_scrapes` | `false` | Trace `/metrics`. |
 | `telemetry.traces.ui` | `false` | Trace the web UI's API requests (its files never are). |
-| `telemetry.traces.store` | `false` | Trace the store's background work: opening it and its health checks. Store work a traced request causes is traced with it. |
+| `telemetry.traces.store` | `false` | Trace the store's work that no traced request caused: opening it, its health checks, the live view's saves and restore, sessions kept and restored, clients loaded, the audit's pruning, and admins' changes whose UI request isn't traced. Off by default, as the saves and checks come every few seconds. Store work a traced request causes is traced with it. |
 | `telemetry.<signal>.batch.max_queue_size` | `2048` | Items waiting for export at most; more are dropped and counted. `telemetry.traces.batch` and `telemetry.logs.batch` take the same keys. |
 | `telemetry.<signal>.batch.max_export_batch_size` | `512` | Items per export at most. |
 | `telemetry.<signal>.batch.schedule_delay` | `5s` (traces), `1s` (logs) | The longest an item waits before its batch is sent. |

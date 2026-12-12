@@ -77,7 +77,8 @@ metrics:
     tokens: [16, 64, 256, 1024, 4096, 16384, 65536, 262144]
     cost: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1, 10]   # per call, in the cost's currency
 
-ui:                                # the read-only web UI, live; off by default
+ui:                                # the live web UI: viewers read, admins also manage clients (with store.clients);
+                                   # off by default
   enabled: false
   path: /ui                        # under server.base_path, or as is on ui.listen
   # listen: "127.0.0.1:9100"       # a listener of its own, off the API's port
@@ -162,8 +163,8 @@ costs:
 #   sqlite:
 #     path: /var/lib/aigw/aigw.db  # on a volume; one aigw per file; not a network filesystem
 #     busy_timeout: 5s
-#   live:                          # keep the web UI's live view across restarts
-#     enabled: true
+#   live:                          # keep the web UI's live view across restarts; needs ui.enabled
+#     enabled: false
 #     instance: default
 #     flush_interval: 5s           # the most a crash can lose
 #     max_age: 168h                # the longest a finished request is kept

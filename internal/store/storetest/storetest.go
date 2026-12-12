@@ -125,6 +125,7 @@ type Faulty struct {
 	openErr  error
 	saveErr  error
 	writeErr error
+	loadErr  error
 }
 
 var _ store.Driver = (*Faulty)(nil)
@@ -159,6 +160,13 @@ func (f *Faulty) FailClientWrites(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.writeErr = err
+}
+
+// FailClientLoads makes reading the clients (list) fail with err, while the store otherwise works; nil lets it through.
+func (f *Faulty) FailClientLoads(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loadErr = err
 }
 
 // HangPings makes pings block, past their context, until release is called.
@@ -228,6 +236,16 @@ func (c faultyClients) err() error {
 	c.f.mu.Lock()
 	defer c.f.mu.Unlock()
 	return c.f.writeErr
+}
+
+func (c faultyClients) List(ctx context.Context) ([]store.Client, int64, error) {
+	c.f.mu.Lock()
+	err := c.f.loadErr
+	c.f.mu.Unlock()
+	if err != nil {
+		return nil, 0, err
+	}
+	return c.Clients.List(ctx)
 }
 
 func (c faultyClients) Create(ctx context.Context, cl store.Client, a store.AuditEntry) (store.Client, error) {

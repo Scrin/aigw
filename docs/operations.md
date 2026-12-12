@@ -8,22 +8,25 @@ with no shell, for `linux/amd64` and `linux/arm64`. It reads `/etc/aigw/aigw.yam
 
 | Tag | Is | Use it for |
 |---|---|---|
-| `v<version>`, e.g. `v0.1.0` | one release, never moved | pinning exactly |
-| `<major>.<minor>`, e.g. `0.1` | the newest release of that minor version | following fixes within it |
+| `v<version>`, e.g. `v0.3.0` | one release, never moved | pinning exactly |
+| `<major>.<minor>`, e.g. `0.3` | the newest release of that minor version | following fixes within it |
 | `latest` | the newest release | trying aigw out |
 | `edge` | the main branch, rebuilt on every change | testing what's next; not for production |
 | `sha-<commit>` | one commit of the main branch | pinning a build of `edge` |
 
-Each image carries an SBOM and build provenance.
+Each image carries an SBOM and build provenance. It has an empty `/var/lib/aigw` owned by its user, for a store's
+volume: add `-v aigw-data:/var/lib/aigw` with a store ([store](store.md#sqlite)).
 
 ```sh
 docker run -d --name aigw -p 8080:8080 \
   -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro \
   -v /srv/aigw/secrets:/run/secrets:ro \
-  ghcr.io/scrin/aigw:0.1
+  ghcr.io/scrin/aigw:0.3
 ```
 
-Check a config before deploying it: `docker run --rm -v …:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.1 check-config`.
+Check a config before deploying it: `docker run --rm -v …:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.3 check-config`.
+It doesn't open the store: whether the store opens, and which clients made in the web UI a new file holds back, show
+at startup.
 The licence and third-party notices are in `/usr/share/doc/aigw/`; `aigw version --notices` prints the notices.
 
 ## Backends
@@ -52,13 +55,15 @@ What to look for with a new backend:
 
 [`deploy/grafana/aigw.json`](../deploy/grafana/aigw.json) is a Grafana dashboard: requests by outcome and refusal
 reason, latency and time to first chunk, tokens by client and model, aliases, costs, attempts, retries, backends and
-discovery, connections, authentication, aigw's own telemetry, and the web UI's streams, sessions and refusals. Import it and pick the Prometheus data source.
+discovery, connections, authentication, aigw's own telemetry, the web UI's streams, sessions and refusals, and the
+store. Import it and pick the Prometheus data source.
 
 [`deploy/prometheus/aigw-rules.yaml`](../deploy/prometheus/aigw-rules.yaml) holds alert rules: aigw or a backend not
 ready, a backend failing its polls or its model list going stale, an alias whose target is missing, calls to a
 priced backend without usage, a high error share, retries exhausted, a burst of failed credential checks, password
-checks queuing, streams without usage, telemetry exports failing or dropping, errors logged, and security relaxations
-in force. Thresholds are starting points. Both use only metrics the [metrics reference](metrics.md) describes, which
+checks queuing, streams without usage, telemetry exports failing or dropping, errors logged, security relaxations in
+force, aigw not answering scrapes (which is also how a store outage shows), a store outage, and the kept live view
+not saved. Thresholds are starting points. Both use only metrics the [metrics reference](metrics.md) describes, which
 a test checks.
 
 ## Aliases
@@ -169,7 +174,9 @@ work at once: give the role on purpose, to few people, with generated passwords,
 On SIGTERM or SIGINT aigw stops accepting connections, turns `/readyz` to 503, and lets requests finish for
 `server.shutdown_grace` (30 s). Requests still running then are cancelled (their backends stop generating), counted
 in `aigw_shutdown_cut_requests_total`, and recorded with the outcome `shutdown`. Queued spans and log records are
-sent before the process exits. A separate `/metrics` listener stays up until the API has drained.
+sent before the process exits. A separate `/metrics` listener stays up until the API has drained. With a store, the
+live view's last save and the kept sessions are written once the server has stopped, and then the store is closed; a
+store that's down by then loses them, with a WARN.
 
 ## Secrets
 
@@ -203,9 +210,15 @@ telemetry backends (Tempo, Loki), capped per attribute. Users aren't asked, and 
 the decision is the operator's. Tell your users, and give the telemetry backends the retention and access control
 that data needs.
 
+With a store, aigw keeps personal data on disk too: recent requests' client addresses and user agents (`store.live`,
+at most `store.live.max_age`; `store.live.client_details: false` leaves them out), UI user names, admins' addresses
+in the audit (`store.clients.audit_max_age`), and whatever admins type into descriptions and labels.
+[What the store holds](store.md#what-the-store-holds) lists it.
+
 ## Logs
 
 One JSON line per event on stdout (`logging.format: text` for people), with `level`, `component`, a short stable
 `msg`, and `trace_id`/`span_id` when the line belongs to a recorded trace. Levels: TRACE (every step, and bodies),
 DEBUG (each unit of work), INFO (one line per request), NOTICE (starts, stops, config loaded, backends coming up or
-going down), WARN (failures aigw carries on from), ERROR, CRITICAL.
+going down, web UI logins and logouts, admins' actions, the store opened or back), WARN (failures aigw carries on
+from), ERROR, CRITICAL.

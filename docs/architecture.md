@@ -23,7 +23,7 @@ handles every request; API modules know the wire formats.
 | Package | Role |
 |---|---|
 | `cmd/aigw` | The CLI, and the only place API modules are wired in. |
-| `internal/server` | Listeners, routes under the base path, per-request middleware (SERVER span, trace headers, HTTP metrics, client address), probes, `/metrics`, graceful shutdown. |
+| `internal/server` | Listeners, routes under the base path, per-request middleware (SERVER span, trace headers, HTTP metrics, client address), probes, `/metrics`, the refusals while a configured store is down, graceful shutdown. |
 | `internal/gateway` | The core: authentication, routing, access, path choice, the call with retries, relay, and every metric, span and log line of a call. |
 | `internal/api` | The API-neutral types (`Request`, `Usage`, `Observation`, `Content`, typed errors) and the interfaces a module implements. |
 | `internal/api/openai` | The OpenAI module. |
@@ -36,7 +36,7 @@ handles every request; API modules know the wire formats.
 | `internal/metrics` | The Prometheus implementation of the observers. |
 | `internal/telemetry` | Settings, the tracer, sampler, propagation, OTLP export with its own batching, GenAI events. |
 | `internal/live` | The web UI's live view: requests in flight and just finished, totals, history slots, rates and internals, kept in memory from the core's reports (a `Tee` beside the metrics, and the per-request `observe.Calls`), and turned into frames of server-sent events encoded once for every stream. |
-| `internal/webapi` | The web UI's HTTP API: logging in and out, sessions, the stream, and the checks that keep other sites out. |
+| `internal/webapi` | The web UI's HTTP API: logging in and out, sessions (kept across a clean restart with `store.sessions`), the stream, admins' actions behind the roles' permissions table, and the checks that keep other sites out. |
 | `internal/webui` | The web UI's build, embedded with `-tags embed`, served with `<base href>` written into its page. |
 | `internal/store` | The store's interfaces, its record types, opening it through a driver, and its health check. |
 | `internal/store/sqlite` | The SQLite store. |
@@ -45,7 +45,7 @@ handles every request; API modules know the wire formats.
 | `internal/clients` | The client directory: the config file's clients and those made in the web UI, merged and validated into the set in force, and admins' edits, each written to the store with its audit entry before it's published. |
 
 A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module, no Prometheus,
-nothing of the web UI and nothing of the store.
+nothing of the web UI, nothing of the store and not the client directory.
 
 ## The web UI's live view
 
@@ -61,15 +61,17 @@ nothing and gets nothing twice. The UI being off costs nothing: no hub, no tee, 
 
 A store is optional ([store](store.md)). `internal/store` defines what every provider implements (`Driver` opens a
 store; `Store` reports what it is, answers pings and closes, and gives `Live`, which keeps the web UI's live view per
-instance, and `Sessions`, which keeps its sessions over a clean restart) and does what they share: `Open` picks the driver,
-opens the store, takes its lock and migrates it within `store.timeout`, counting and tracing every step, so no
-provider measures itself; `Health` pings it every `store.ping_interval` and says whether it's up. Consumers use the
-interfaces and never see SQL.
+instance, `Sessions`, which keeps its sessions over a clean restart, and `Clients`, which keeps the clients made in the
+web UI, each change written with its audit entry, and the audit) and does what they share: `Open` picks the driver,
+opens the store, takes its lock and migrates it within `store.timeout`, counting and tracing every step, so no provider
+measures itself; `Health` pings it every `store.ping_interval` and says whether it's up. Consumers use the interfaces
+and never see SQL.
 
 The core doesn't know the store. The gateway and the server are given one function, the store's state, which they
 ask per request: while it says the store is down, the gateway refuses API requests before authentication, and the
 server refuses `/metrics`, unknown paths and API preflights and fails both probes. The web UI's routes don't ask, so
-it stays reachable to show what's wrong.
+it stays reachable to show what's wrong; only its actions that need the store (admins' changes, exports, the audit)
+are refused while it's down.
 
 What the store only keeps and gives back (the live view's requests, totals and slots; the sessions) is a versioned
 document its consumer encodes, beside the few columns the store sorts and prunes by, so a provider knows nothing of
@@ -91,8 +93,12 @@ are numbered and append-only, and a version means the same schema in every provi
 For `POST /v1/chat/completions`:
 
 1. The server's middleware starts the SERVER span (continuing a client's `traceparent`; the operator's sampler
-   decides whether it's recorded), sets the trace headers, and records the HTTP metrics when the request ends.
-2. The inbound side finds the credential (OpenAI: the `Authorization` header) and `auth` checks it.
+   decides whether it's recorded), sets the trace headers, and records the HTTP metrics when the request ends. While
+   a configured store is down, the gateway refuses here, before authentication: 503 `store_unavailable` with
+   `Retry-After`.
+2. The inbound side finds the credential (OpenAI: the `Authorization` header) and `auth` checks it. The gateway then
+   takes the client's settings from the set in force (`internal/clients`), which the request keeps to its end, and
+   refuses a client an admin deleted or disabled meanwhile (`aigw_auth_superseded_total`).
 3. The inbound side parses the body into an `api.Request`: the model as the client named it, streaming, whether
    the client asked for usage, the parameters for the span, and the module's own representation, opaque to the core.
    The fields aigw reads must be written exactly as the API names them: a case variant (`"Stream"` beside

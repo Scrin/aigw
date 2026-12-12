@@ -281,7 +281,7 @@ func New(cfg *config.Config) *Metrics {
 	m.buildInfo = m.gauge("aigw_build_info", "Build metadata; always 1.", "version", "revision", "goversion")
 	m.configInfo = m.gauge("aigw_config_info", "The config in force, as a hash of the effective config without secrets; always 1.", "hash")
 	m.configLoaded = m.gauge1("aigw_config_load_timestamp_seconds", "When the config was loaded, as a Unix time.")
-	m.configClients = m.gauge1("aigw_config_clients", "Clients configured.")
+	m.configClients = m.gauge1("aigw_config_clients", "Clients in the config file (clients made in the web UI are in aigw_clients).")
 	m.configBackends = m.gauge1("aigw_config_backends", "Backends configured.")
 	m.configAliases = m.gauge1("aigw_config_aliases", "Aliases configured.")
 	m.configPrices = m.gauge1("aigw_config_prices", "Price entries configured, across backends.")

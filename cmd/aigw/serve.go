@@ -208,7 +208,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		storeClients = st.Clients()
 	}
 	dir, err := clients.New(ctx, clients.Options{
-		Config: cfg, Store: storeClients, Editable: cfg.Store.Clients.Enabled, Clock: clk, Log: root.Component(logging.Config),
+		Config: cfg, Store: storeClients, Editable: cfg.Store.Clients.Enabled, Clock: clk, Log: root.Component(logging.UI),
 		Observer: obs, HashPassword: apiAuth.HashPassword,
 		OnChange: func(set *config.ClientSet, entries []clients.Entry, changed []string) {
 			ids := make([]auth.Identity, 0, len(set.Clients))
@@ -228,8 +228,9 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		},
 	})
 	if err != nil {
+		// Unlike the live view or the sessions, aigw never starts without them: they may disable or revoke something.
 		if st != nil {
-			if herr := startupRead(ctx, st, storeLog, "loading the clients", err); herr != nil {
+			if herr := storeUnavailable(ctx, st, storeLog); herr != nil {
 				return herr
 			}
 		}
@@ -373,11 +374,20 @@ func startupRead(ctx context.Context, st *store.Handle, log *slog.Logger, what s
 	if err == nil {
 		return nil
 	}
+	if herr := storeUnavailable(ctx, st, log); herr != nil {
+		return herr
+	}
+	log.Warn("a startup step on the store failed; starting without it", "step", what, "err", err)
+	return nil
+}
+
+// storeUnavailable checks the store after a startup step on it failed: if the store itself is down, that's the
+// failure, logged as CRITICAL, and aigw stops.
+func storeUnavailable(ctx context.Context, st *store.Handle, log *slog.Logger) error {
 	if herr := st.Health().Check(ctx); herr != nil {
 		log.Log(ctx, logging.LevelCritical, "store unavailable", "err", herr)
 		return fmt.Errorf("store: %w", herr)
 	}
-	log.Warn("a startup step on the store failed; starting without it", "step", what, "err", err)
 	return nil
 }
 
