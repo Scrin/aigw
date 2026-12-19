@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, type ClientInput } from '../api/client'
-import type { AuditEntry, ClientList, ClientRecord } from '../api/types'
+import type { AuditEntry, ClientList, ClientRecord, ModelsPreview, ModelsView } from '../api/types'
 import { ApiError } from '../api/client'
+import { patternBackend } from '../components/ModelPatterns'
 import { ErrorBox, Panel } from '../components/ui'
-import { formatFull, humanise } from '../lib/format'
+import { formatCount, formatFull, humanise } from '../lib/format'
 import { useLive } from '../store/live'
 
 const input =
@@ -153,6 +154,9 @@ interface Settings {
   enabled: boolean
   every: boolean
   backends: string[]
+  /** The model patterns, one a line. */
+  include: string
+  exclude: string
   maxBody: string
   forwardUsage: string
   seesCosts: string
@@ -163,22 +167,126 @@ const settingsOf = (c?: ClientRecord): Settings => ({
   enabled: c?.enabled ?? true,
   every: !c?.backends,
   backends: c?.backends ?? [],
+  include: (c?.models?.include ?? []).join('\n'),
+  exclude: (c?.models?.exclude ?? []).join('\n'),
   maxBody: c?.max_request_body ? String(c.max_request_body) : '',
   forwardUsage: c?.forward_usage ?? '',
   seesCosts: c?.sees_costs === undefined ? '' : String(c.sees_costs),
 })
 
+const lines = (text: string) =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '')
+
+/** The model restriction the form's patterns say: null, every model, when there are none. */
+const modelsOf = (s: Settings): ModelsView | null => {
+  const include = lines(s.include)
+  const exclude = lines(s.exclude)
+  if (include.length === 0 && exclude.length === 0) return null
+  return { ...(include.length > 0 && { include }), ...(exclude.length > 0 && { exclude }) }
+}
+
 const inputOf = (s: Settings): ClientInput => ({
   description: s.description,
   enabled: s.enabled,
   backends: s.every ? null : s.backends,
+  models: modelsOf(s),
   max_request_body: s.maxBody ? Number(s.maxBody) : null,
   forward_usage: s.forwardUsage,
   sees_costs: s.seesCosts === '' ? null : s.seesCosts === 'true',
 })
 
+const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`
+
+/** What a draft's restriction leaves the client, as aigw works it out from the backends' lists as they stand: so a
+ * pattern that matches nothing, as a misspelt model's name does, shows before it's saved. Text only. */
+function Preview({ preview, error }: { preview?: ModelsPreview; error?: unknown }) {
+  if (error !== undefined) {
+    // Not an alert: the admin didn't ask for anything; a save would say the same, as one.
+    const refused = error instanceof ApiError && error.status === 400
+    return (
+      <p className={`text-xs ${refused ? 'text-amber-300' : 'text-zinc-500'}`}>
+        {refused ? 'This wouldn’t save: ' : 'Couldn’t preview the models: '}
+        {error instanceof Error ? error.message : String(error)}
+      </p>
+    )
+  }
+  if (!preview) return null
+  const usable = preview.backends.filter((b) => b.may_use)
+  const allowed = usable.reduce((n, b) => n + b.allowed, 0)
+  const listed = usable.reduce((n, b) => n + b.listed, 0)
+  const aliases = preview.visible.filter((v) => v.alias).length
+  const cold = usable.filter((b) => !b.ready).map((b) => b.name)
+  const forwarding = usable.filter((b) => b.forwards).map((b) => b.name)
+  return (
+    <div className="grid gap-1 text-xs text-zinc-400" aria-label="Models preview">
+      <details>
+        <summary className="cursor-pointer">
+          Sees {formatCount(allowed)} of {plural(listed, 'listed model', 'listed models')}
+          {aliases > 0 && `, and ${plural(aliases, 'alias', 'aliases')}`}
+        </summary>
+        <ul className="mt-1 columns-2 font-mono text-zinc-300">
+          {preview.visible.map((v) => (
+            <li key={v.id} className="truncate">
+              {v.id}
+              {v.alias && <span className="text-zinc-500"> (alias)</span>}
+            </li>
+          ))}
+        </ul>
+      </details>
+      {cold.length > 0 && <p>Not counted, not discovered yet: {cold.join(', ')}.</p>}
+      {forwarding.length > 0 && (
+        <p>
+          Not counted: names that {forwarding.join(', ')} forward{forwarding.length === 1 && 's'} without listing them.
+        </p>
+      )}
+      {preview.patterns.map((p, i) => {
+        const backend = patternBackend(p.pattern)
+        let note = ''
+        if (p.inactive) note = `inactive: the client may not use backend ${backend}`
+        else if (p.matches === null) note = 'a backend it names hasn’t been discovered yet'
+        else if (p.matches === 0)
+          note = `matches no model the backends list now${p.forwards ? '; it may still match a name a backend forwards' : ''}`
+        if (!note) return null
+        return (
+          <p key={`${p.list}/${i}`} className={p.matches === 0 && !p.inactive ? 'text-amber-300' : undefined}>
+            <span className="font-mono">{p.pattern}</span> ({p.list}): {note}
+          </p>
+        )
+      })}
+    </div>
+  )
+}
+
+/** The preview of the form's draft, asked for when the form opens, when a pattern field is left, and when the
+ * backends change: never on each keystroke. Only the latest answer counts. */
+function useModelsPreview(s: Settings) {
+  const [preview, setPreview] = useState<ModelsPreview>()
+  const [error, setError] = useState<unknown>()
+  const latest = useRef(0)
+  const refresh = useCallback((draft: Settings) => {
+    const n = ++latest.current
+    api.previewModels({ backends: draft.every ? null : draft.backends, models: modelsOf(draft) }).then(
+      (p) => n === latest.current && (setPreview(p), setError(undefined)),
+      (e: unknown) => n === latest.current && (setPreview(undefined), setError(e)),
+    )
+  }, [])
+  const backendsKey = s.every ? '*' : s.backends.join('\n')
+  // The draft as last rendered, for the effect below, which runs only when the backends change (and at first).
+  const draft = useRef(s)
+  useEffect(() => {
+    draft.current = s
+  })
+  useEffect(() => refresh(draft.current), [backendsKey, refresh])
+  return { preview, error, refresh }
+}
+
 function SettingsFields({ s, set }: { s: Settings; set: (s: Settings) => void }) {
   const backends = useLive((st) => st.backends).map((b) => b.name)
+  const { preview, error, refresh } = useModelsPreview(s)
+  const patterns = 'One <backend>/<model> pattern a line; globs allowed: ollama/gemma*, */llama*.'
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Description">
@@ -211,6 +319,33 @@ function SettingsFields({ s, set }: { s: Settings; set: (s: Settings) => void })
             ))}
         </div>
       </Field>
+      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+        <Field label="Only these models (include)" hint={`${patterns} Empty: every model.`}>
+          <textarea
+            className={`${input} font-mono`}
+            rows={3}
+            spellCheck={false}
+            aria-label="Only these models (include)"
+            value={s.include}
+            onChange={(e) => set({ ...s, include: e.target.value })}
+            onBlur={() => refresh(s)}
+          />
+        </Field>
+        <Field label="Never these models (exclude)" hint={`${patterns} A model left out answers as a missing one.`}>
+          <textarea
+            className={`${input} font-mono`}
+            rows={3}
+            spellCheck={false}
+            aria-label="Never these models (exclude)"
+            value={s.exclude}
+            onChange={(e) => set({ ...s, exclude: e.target.value })}
+            onBlur={() => refresh(s)}
+          />
+        </Field>
+        <div className="sm:col-span-2">
+          <Preview preview={preview} error={error} />
+        </div>
+      </div>
       <Field label="Max request body (bytes)" hint="Empty: server.max_request_body, which is also the most.">
         <input
           className={input}

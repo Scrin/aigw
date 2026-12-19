@@ -52,8 +52,9 @@ func (c clientStore) List(ctx context.Context) ([]store.Client, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name, description, enabled, backends, max_request_body, forward_usage, sees_costs,
-		basic_username, basic_password_hash, created_at, created_by, updated_at, updated_by, revision FROM clients ORDER BY name`)
+	rows, err := tx.QueryContext(ctx, `SELECT name, description, enabled, backends, models_include, models_exclude,
+		max_request_body, forward_usage, sees_costs, basic_username, basic_password_hash, created_at, created_by,
+		updated_at, updated_by, revision FROM clients ORDER BY name`)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -62,24 +63,27 @@ func (c clientStore) List(ctx context.Context) ([]store.Client, int64, error) {
 	for rows.Next() {
 		var cl store.Client
 		var enabled int
-		var backends, user, hash sql.NullString
+		var backends, include, exclude, user, hash sql.NullString
 		var maxBody sql.NullInt64
 		var sees sql.NullInt64
 		var created, updated int64
-		if err := rows.Scan(&cl.Name, &cl.Description, &enabled, &backends, &maxBody, &cl.ForwardUsage, &sees,
-			&user, &hash, &created, &cl.CreatedBy, &updated, &cl.UpdatedBy, &cl.Revision); err != nil {
+		if err := rows.Scan(&cl.Name, &cl.Description, &enabled, &backends, &include, &exclude, &maxBody, &cl.ForwardUsage,
+			&sees, &user, &hash, &created, &cl.CreatedBy, &updated, &cl.UpdatedBy, &cl.Revision); err != nil {
 			_ = rows.Close()
 			return nil, 0, err
 		}
 		cl.Enabled = enabled != 0
-		if backends.Valid {
-			if err := json.Unmarshal([]byte(backends.String), &cl.Backends); err != nil {
+		for _, l := range []struct {
+			what string
+			col  sql.NullString
+			to   *[]string
+		}{{"backends", backends, &cl.Backends}, {"models_include", include, &cl.ModelsInclude}, {"models_exclude", exclude, &cl.ModelsExclude}} {
+			list, err := jsonList(l.col)
+			if err != nil {
 				_ = rows.Close()
-				return nil, 0, fmt.Errorf("client %s's backends: %w", cl.Name, err)
+				return nil, 0, fmt.Errorf("client %s's %s: %w", cl.Name, l.what, err)
 			}
-			if cl.Backends == nil {
-				cl.Backends = []string{}
-			}
+			*l.to = list
 		}
 		if maxBody.Valid {
 			cl.MaxRequestBody = &maxBody.Int64
@@ -116,6 +120,31 @@ func (c clientStore) List(ctx context.Context) ([]store.Client, int64, error) {
 		}
 	}
 	return out, rev, rows.Close()
+}
+
+// jsonList reads a list kept as a JSON array: nil for NULL, and never nil for an array, even an empty one, so a list
+// kept empty stays one.
+func jsonList(col sql.NullString) ([]string, error) {
+	if !col.Valid {
+		return nil, nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(col.String), &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out, nil
+}
+
+// jsonValue is a list to keep as a JSON array, or NULL for nil.
+func jsonValue(list []string) any {
+	if list == nil {
+		return nil
+	}
+	b, _ := json.Marshal(list)
+	return string(b)
 }
 
 type querier interface {
@@ -165,11 +194,6 @@ func record(ctx context.Context, tx execer, a store.AuditEntry) error {
 
 // put writes a client's row and tokens, replacing its tokens.
 func put(ctx context.Context, tx *sql.Tx, cl store.Client, insert bool) error {
-	var backends any
-	if cl.Backends != nil {
-		b, _ := json.Marshal(cl.Backends)
-		backends = string(b)
-	}
 	var user, hash any
 	if cl.Basic != nil {
 		user, hash = cl.Basic.Username, cl.Basic.PasswordHash
@@ -179,19 +203,21 @@ func put(ctx context.Context, tx *sql.Tx, cl store.Client, insert bool) error {
 		enabled = 1
 	}
 	args := []any{
-		cl.Description, enabled, backends, nullInt(cl.MaxRequestBody), cl.ForwardUsage, nullBool(cl.SeesCosts),
-		user, hash, ms(cl.Updated), cl.UpdatedBy, cl.Revision,
+		cl.Description, enabled, jsonValue(cl.Backends), jsonValue(cl.ModelsInclude), jsonValue(cl.ModelsExclude),
+		nullInt(cl.MaxRequestBody), cl.ForwardUsage, nullBool(cl.SeesCosts), user, hash, ms(cl.Updated), cl.UpdatedBy,
+		cl.Revision,
 	}
 	if insert {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO clients (description, enabled, backends, max_request_body, forward_usage,
-			sees_costs, basic_username, basic_password_hash, updated_at, updated_by, revision, name, created_at, created_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(args, cl.Name, ms(cl.Created), cl.CreatedBy)...); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO clients (description, enabled, backends, models_include, models_exclude,
+			max_request_body, forward_usage, sees_costs, basic_username, basic_password_hash, updated_at, updated_by,
+			revision, name, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			append(args, cl.Name, ms(cl.Created), cl.CreatedBy)...); err != nil {
 			return err
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE clients SET description = ?, enabled = ?, backends = ?, max_request_body = ?,
-			forward_usage = ?, sees_costs = ?, basic_username = ?, basic_password_hash = ?, updated_at = ?, updated_by = ?,
-			revision = ? WHERE name = ?`, append(args, cl.Name)...); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE clients SET description = ?, enabled = ?, backends = ?, models_include = ?,
+			models_exclude = ?, max_request_body = ?, forward_usage = ?, sees_costs = ?, basic_username = ?,
+			basic_password_hash = ?, updated_at = ?, updated_by = ?, revision = ? WHERE name = ?`, append(args, cl.Name)...); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM client_tokens WHERE client = ?", cl.Name); err != nil {

@@ -14,7 +14,8 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
   optional filter, and listed under its prefix. Aliases give a model a stable name, or the name a client insists on,
   while every metric and span still names the real model.
 - **Clients and credentials.** Named clients with bearer tokens or Basic auth, each optionally limited to some
-  backends. Backends get their own bearer or Basic credentials, TLS settings and extra headers.
+  backends and models, by allowlist or blocklist; a model a client may not use answers as one that doesn't exist.
+  Backends get their own bearer or Basic credentials, TLS settings and extra headers.
 - **Everything measured.** Every request, decision, failure and background task has a Prometheus metric at
   `/metrics`, token counts included, under OpenTelemetry's GenAI metric names.
 - **Costs, as OpenRouter reports them.** Each call's cost, from prices you set per backend (in its own currency) or
@@ -39,7 +40,7 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
 Make a client token and a `/metrics` token, and write the config:
 
 ```sh
-docker run --rm ghcr.io/scrin/aigw:0.3 token   # twice: once for the client, once for /metrics
+docker run --rm ghcr.io/scrin/aigw:0.4 token   # twice: once for the client, once for /metrics
 ```
 
 ```yaml
@@ -57,7 +58,7 @@ backends:
 ```
 
 ```sh
-docker run -d -p 8080:8080 -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.3
+docker run -d -p 8080:8080 -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.4
 curl -H "Authorization: Bearer aigw_…" http://localhost:8080/v1/models
 ```
 

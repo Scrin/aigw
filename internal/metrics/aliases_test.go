@@ -29,10 +29,14 @@ aliases: [{ name: chat, target: a/m1 }]
 
 func aliasBounds() Bounds {
 	return Bounds{
-		Clients: map[string][]string{"wide": {"a", "b"}, "narrow": {"b"}}, Backends: []string{"a", "b"},
+		Clients: map[string]config.Access{
+			"wide": {}, "narrow": {Backends: []string{"b"}},
+			"blocked": {Models: &config.ModelFilter{Exclude: []string{"a/m1"}}},
+		},
+		Backends:      []string{"a", "b"},
 		APIs:          []string{"openai_chat_completions", "openai_models", "openai_model"},
 		InferenceAPIs: []string{"openai_chat_completions"}, ModelAPIs: []string{"openai_chat_completions", "openai_model"},
-		Aliases: []AliasBound{{Name: "chat", Backend: "a"}},
+		Aliases: []AliasBound{{Name: "chat", Backend: "a", Model: "m1"}},
 	}
 }
 
@@ -62,10 +66,16 @@ func TestAliasSeriesStartAtZero(t *testing.T) {
 			t.Errorf("no zero series for chat's %s refusals", reason)
 		}
 	}
-	// A client that may not use it never resolves it: the alias is invisible to that client, so it has no series.
-	if exists("aigw_request_rejections_total", map[string]string{"aigw_client": "narrow", "aigw_alias": "chat"}) ||
-		exists("aigw_requests_total", map[string]string{"aigw_client": "narrow", "aigw_alias": "chat"}) {
-		t.Error("narrow has alias series")
+	// A client that may not use it, its backend or its model, never resolves it: the alias is invisible to that
+	// client, so it has no series.
+	for _, c := range []string{"narrow", "blocked"} {
+		if exists("aigw_request_rejections_total", map[string]string{"aigw_client": c, "aigw_alias": "chat"}) ||
+			exists("aigw_requests_total", map[string]string{"aigw_client": c, "aigw_alias": "chat"}) {
+			t.Errorf("%s has alias series", c)
+		}
+	}
+	if !exists("aigw_requests_total", map[string]string{"aigw_client": "blocked", "aigw_backend": "a", "aigw_alias": "", "outcome": "ok"}) {
+		t.Error("a client's model restriction took its backend's series")
 	}
 	if exists("aigw_request_rejections_total", map[string]string{"aigw_alias": "chat", "reason": "bad_model"}) {
 		t.Error("bad_model happens before an alias is known")

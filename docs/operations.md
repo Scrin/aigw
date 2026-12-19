@@ -50,6 +50,12 @@ What to look for with a new backend:
   only aigw reaches it. Backends that take a bearer token (vLLM's `--api-key`, for one) get `auth.bearer`.
 - **Tracing.** aigw sends `traceparent` on every request. A backend that traces and accepts it nests its spans under
   aigw's attempt span; others ignore it.
+- **Restricting models.** A model a backend's filter or a client's restriction leaves out answers as one that doesn't
+  exist ([configuration](configuration.md#restricting-models)), with one exception: a backend with
+  `unknown_models: forward` answers a name it doesn't have itself, in its own words, while a name a restriction leaves
+  out gets aigw's 404 `model_not_found`. A client of such a backend can tell the two apart by the error's body. Where
+  that matters, list the backend's models instead of forwarding. `model_not_allowed` refusals in
+  `aigw_request_rejections_total` show a client asking for models it may not use.
 
 ## Dashboard and alerts
 
@@ -78,8 +84,9 @@ a test checks.
   `AigwBackendNotReady` covers. A mistyped target in a discovered backend shows the same way after its first poll.
 - **The Responses API's `previous_response_id`** works through an alias as long as it points at the same backend.
   After repointing it to another backend, earlier response IDs aren't found there.
-- **Alias names are visible** to every client that may use the target's backend, in `/v1/models`. The list shows the
-  target's backend as `owned_by` under `routing.rewrite_owned_by`; error messages name only what the client sent.
+- **Alias names are visible** to every client that may use the target, its backend and its model, in `/v1/models`.
+  The list shows the target's backend as `owned_by` under `routing.rewrite_owned_by`; error messages name only what
+  the client sent.
 
 ## Costs
 
@@ -91,7 +98,7 @@ a test checks.
   converts. Queries and dashboards split by the `currency` label. Clients made for OpenRouter show every cost with
   `$`, so a backend priced in euros shows its euro amounts with a dollar sign there; `usage.cost_currency` tells a
   client that reads it.
-- **Internal prices:** a configured price reaches every client that may use the backend, in its responses and in
+- **Internal prices:** a configured price reaches every client that may use the model, in its responses and in
   `/v1/models`. To keep prices from a client, set its `costs.responses: false`: aigw then removes every cost field
   from its responses, the backend's included, and still records the costs.
 - **BYOK through OpenRouter:** the recorded cost is OpenRouter's fee plus the provider's charge

@@ -20,6 +20,7 @@ import (
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/live"
 	"github.com/Scrin/aigw/internal/observe"
+	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/store"
 	"github.com/Scrin/aigw/internal/store/memory"
 )
@@ -46,6 +47,7 @@ type adminFixture struct {
 	down  atomic.Bool
 	obs   *actions
 	audit store.Clients
+	reg   *backend.Registry
 }
 
 const adminConfig = `
@@ -61,10 +63,13 @@ ui:
       - { name: ada, basic: { username: ada, password_hash: "$PW" }, bearer_token_hashes: ["%ADA"], role: admin }
 `
 
-func newAdminFixture(t *testing.T) *adminFixture {
+func newAdminFixture(t *testing.T) *adminFixture { return newAdminFixtureFrom(t, adminConfig) }
+
+// newAdminFixtureFrom is newAdminFixture with a config of its own, its users as adminConfig's.
+func newAdminFixtureFrom(t *testing.T, yaml string) *adminFixture {
 	t.Helper()
 	pw, _ := auth.HashPassword("pw")
-	y := strings.NewReplacer("$PW", pw, "%VERA", auth.HashToken("aigw_ui_vera"), "%ADA", auth.HashToken("aigw_ui_ada")).Replace(adminConfig)
+	y := strings.NewReplacer("$PW", pw, "%VERA", auth.HashToken("aigw_ui_vera"), "%ADA", auth.HashToken("aigw_ui_ada")).Replace(yaml)
 	cfg, err := config.Parse([]byte(y))
 	if err != nil {
 		t.Fatal(err)
@@ -82,10 +87,11 @@ func newAdminFixture(t *testing.T) *adminFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := live.New(live.Options{Config: cfg, Registry: backend.NewRegistry(cfg), Clock: clk, Store: st.Live()})
+	f.reg = backend.NewRegistry(cfg)
+	hub := live.New(live.Options{Config: cfg, Registry: f.reg, Clock: clk, Store: st.Live()})
 	s := cfg.UI.Auth.Session
 	api := New(Options{
-		Config: cfg, Auth: uiAuth, Observer: f.obs, Clock: clk, Hub: hub, Clients: f.dir,
+		Config: cfg, Auth: uiAuth, Observer: f.obs, Clock: clk, Hub: hub, Clients: f.dir, Router: router.New(f.reg, cfg),
 		Files:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}),
 		Sessions: NewSessions(clk, f.obs, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions),
 		StoreErr: func() error {

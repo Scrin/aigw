@@ -75,6 +75,91 @@ describe('managing clients', () => {
     expect(sent.backends).toBeNull()
   })
 
+  it('an admin restricts a new client to some models, with a preview of what that leaves', async () => {
+    const preview = {
+      visible: [{ id: 'chat', alias: true }, { id: 'ollama/gemma4:e2b' }],
+      backends: [
+        { name: 'ollama', may_use: true, ready: true, forwards: false, listed: 2, allowed: 1 },
+        { name: 'vllm', may_use: true, ready: true, forwards: true, listed: 0, allowed: 0 },
+      ],
+      patterns: [{ list: 'exclude', pattern: 'ollama/bge-m3:56', matches: 0 }],
+    }
+    const calls = await live('/clients', ada, {
+      'POST api/clients/preview-models': preview,
+      'POST api/clients': { ...list.clients[1], name: 'new' },
+    })
+    const previews = () => calls.filter((c) => c.url === 'api/clients/preview-models')
+    await userEvent.click(await screen.findByRole('button', { name: 'New client' }))
+    const form = screen.getByRole('form', { name: 'New client' })
+    await vi.waitFor(() => expect(previews()).toHaveLength(1)) // when the form opens
+    await userEvent.type(within(form).getByRole('textbox', { name: 'Name' }), 'new')
+    const exclude = within(form).getByRole('textbox', { name: 'Never these models (exclude)' })
+    await userEvent.type(exclude, '  ollama/bge-m3:56 \n\n')
+    expect(previews()).toHaveLength(1) // not on each keystroke
+    await userEvent.tab() // leaving the field asks
+    await vi.waitFor(() => expect(previews()).toHaveLength(2))
+    expect(JSON.parse(String(previews()[1]!.init?.body))).toEqual({
+      backends: null,
+      models: { exclude: ['ollama/bge-m3:56'] },
+    })
+    const shown = within(form).getByLabelText('Models preview')
+    await vi.waitFor(() => expect(shown).toHaveTextContent('Sees 1 of 2 listed models, and 1 alias'))
+    expect(shown).toHaveTextContent('ollama/bge-m3:56 (exclude): matches no model the backends list now')
+    expect(shown).toHaveTextContent('Not counted: names that vllm forwards without listing them.')
+    // Changing the backends asks again.
+    await userEvent.click(within(form).getByRole('checkbox', { name: /every backend/ }))
+    await vi.waitFor(() => expect(previews()).toHaveLength(3))
+    await userEvent.type(within(form).getByRole('textbox', { name: 'Token' }), 'aigw_typed')
+    await userEvent.click(within(form).getByRole('checkbox', { name: /every backend/ }))
+    await userEvent.click(within(form).getByRole('button', { name: 'Create client' }))
+    await vi.waitFor(() => expect(calls.some((c) => c.init?.method === 'POST' && c.url === 'api/clients')).toBe(true))
+    expect(body(calls, 'POST', 'api/clients').models).toEqual({ exclude: ['ollama/bge-m3:56'] })
+  })
+
+  it('a draft a save would refuse says so, quietly', async () => {
+    await live('/clients', ada, {
+      'POST api/clients/preview-models': () =>
+        Response.json({ error: 'models.exclude[0]: no backend is named "olama"', kind: 'invalid' }, { status: 400 }),
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'New client' }))
+    const form = screen.getByRole('form', { name: 'New client' })
+    expect(
+      await within(form).findByText('This wouldn’t save: models.exclude[0]: no backend is named "olama"'),
+    ).toBeInTheDocument()
+    expect(within(form).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it("an admin changes a client's models", async () => {
+    const ci = { ...list.clients[1]!, models: { include: ['ollama/gemma*'], exclude: ['vllm/x'] } }
+    const calls = await live('/clients', ada, {
+      'GET api/clients': { ...list, clients: [list.clients[0]!, ci, list.clients[2]!] },
+      'POST api/clients/preview-models': {
+        visible: [],
+        backends: [],
+        patterns: [
+          { list: 'include', pattern: 'ollama/gemma*', matches: 1 },
+          { list: 'exclude', pattern: 'vllm/x', matches: 1, inactive: true },
+        ],
+      },
+      'PATCH api/clients/ci': ci,
+    })
+    const row = (await screen.findByText('the CI pipeline')).closest('tr')!
+    await userEvent.click(await within(row).findByRole('button', { name: 'Manage' }))
+    const form = screen.getByRole('form', { name: 'Settings of ci' })
+    const include = within(form).getByRole('textbox', { name: 'Only these models (include)' })
+    expect(include).toHaveValue('ollama/gemma*')
+    expect(within(form).getByRole('textbox', { name: 'Never these models (exclude)' })).toHaveValue('vllm/x')
+    expect(
+      await within(form).findByText(/\(exclude\): inactive: the client may not use backend vllm/),
+    ).toBeInTheDocument()
+    await userEvent.clear(include)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(calls.some((c) => c.init?.method === 'PATCH')).toBe(true))
+    const sent = body(calls, 'PATCH', 'api/clients/ci')
+    expect(sent.models).toEqual({ exclude: ['vllm/x'] })
+    expect(sent.revision).toBe(3)
+  })
+
   it('says why a change was refused, in aigw’s words', async () => {
     await live('/clients', ada, {
       'POST api/clients': () =>

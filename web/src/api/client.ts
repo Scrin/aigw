@@ -1,4 +1,4 @@
-import type { AuditEntry, ClientList, ClientRecord, Setting } from './types'
+import type { AuditEntry, ClientList, ClientRecord, ModelsPreview, ModelsView, Setting } from './types'
 
 /** An API response that wasn't a success, with the server's own explanation. */
 export class ApiError extends Error {
@@ -50,6 +50,8 @@ export interface ClientInput {
   description?: string
   enabled?: boolean
   backends?: string[] | null
+  /** null: every model. */
+  models?: ModelsView | null
   max_request_body?: number | null
   forward_usage?: string
   sees_costs?: boolean | null
@@ -103,6 +105,9 @@ export const api = {
   removeBasic: (name: string) => json<ClientRecord>(write(`${named(name)}/basic`, {}, 'DELETE')),
   exportClient: async (name: string): Promise<string> =>
     (await json<{ yaml: string }>(request(`${named(name)}/export`))).yaml,
+  /** What a draft restriction would leave a client: nothing is changed. */
+  previewModels: (draft: { backends: string[] | null; models: ModelsView | null }) =>
+    json<ModelsPreview>(write('clients/preview-models', draft)),
   /** A fresh token or password for a form: nothing of it is kept. */
   generate: async (kind: 'token' | 'password'): Promise<string> =>
     (await json<{ value: string }>(write('credentials/generate', { kind }))).value,

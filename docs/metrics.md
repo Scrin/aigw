@@ -103,7 +103,9 @@ raise `auth.password_check_concurrency` or `auth.cache.ttl`.
 `unsupported_media_type` (an inference body that isn't `application/json`),
 `body_too_large`, `bad_model` (no prefix and no default backend), `unknown_backend`, `backend_not_allowed` (the client
 may not use it; the client gets the same 404 as for an unknown backend), `backend_unavailable` (its first discovery
-hasn't succeeded), `unknown_model`, `unsupported_endpoint` (e.g. stored responses) or `no_translator`.
+hasn't succeeded), `unknown_model` (the backend doesn't serve it: it doesn't list it, or its filter leaves it out),
+`model_not_allowed` (the client's model restriction leaves it out; the client gets the same 404 as for an unknown
+model), `unsupported_endpoint` (e.g. stored responses) or `no_translator`.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
@@ -125,9 +127,9 @@ substituted:
   (upstream, streams, content, discovery, HTTP) don't get it: an aliased call lands in the same series there.
 - A query that doesn't aggregate now shows one series per alias beside the direct one; aggregate `aigw_alias` away
   (`sum by (…)` without it) when you don't need it. Every panel and rule in `deploy/` already does.
-- Series start at zero for each alias's real combinations only: its target's backend, the clients that may use it
-  (the alias is invisible to the others), and the refusals that can follow resolving it (`backend_unavailable`,
-  `unknown_model`, `no_translator` and `bad_request`).
+- Series start at zero for each alias's real combinations only: its target's backend, the clients that may use its
+  target, the backend and the model (the alias is invisible to the others), and the refusals that can follow
+  resolving it (`backend_unavailable`, `unknown_model`, `no_translator` and `bad_request`).
 - `metrics.labels.alias: false` leaves `aigw_alias` empty on those metrics. The metrics below keep the name either way.
 
 How many tokens did client `legacy-app` use with the model it really got, whatever name it sent?
@@ -140,7 +142,7 @@ Add `aigw_alias` to the `by` list to split out the share that came through each 
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
-| `aigw_alias_target_available` | gauge | `aigw_alias`, `aigw_backend` | 1 when a request naming the alias would route now: its target's backend is ready and lists the target, or forwards models it doesn't list; 0 otherwise. It follows the routing decision, not the backend's health (`aigw_backend_up` says that), and keeps the last good list while polls fail, as routing does. A static target is 1 from startup; a discovered one is 0 until its backend's first successful poll. |
+| `aigw_alias_target_available` | gauge | `aigw_alias`, `aigw_backend` | 1 when a request naming the alias would route now: its target's backend is ready and lists the target, or forwards models it doesn't list and its filter (`discovery.include`/`exclude`) lets the target through; 0 otherwise. It follows the routing decision, not the backend's health (`aigw_backend_up` says that), and keeps the last good list while polls fail, as routing does. A static target is 1 from startup; a discovered one is 0 until its backend's first successful poll. |
 | `aigw_alias_info` | gauge | `aigw_alias`, `aigw_backend`, `gen_ai_request_model` | Where each alias points; always 1. For a dashboard's mapping table and for joins. |
 
 
@@ -288,7 +290,8 @@ other credentials. `aigw_ui_persist_dropped_total` growing means saves keep fail
 (the store's operations say why); the shipped rules' `AigwLiveViewNotSaved` watches the last save's time.
 
 Admins' actions ([store](store.md#clients)): `action` is `client_create`, `client_update`, `client_delete`, `token_add`,
-`token_revoke`, `basic_set`, `basic_remove`, `client_export`, `credential_generate` or `live_reset`, and `result` is
+`token_revoke`, `basic_set`, `basic_remove`, `client_export`, `credential_generate`, `models_preview` (the client
+form's preview of the models a draft restriction leaves; it changes nothing) or `live_reset`, and `result` is
 `ok`, `invalid` (refused: what to change is in the answer), `conflict` (the client changed since it was read, or its
 name is taken), `forbidden` (the user isn't an admin), `not_found` or `store_error` (the store didn't write it; nothing
 changed). `source` on `aigw_clients` is `file` or `store`; `reason` on `aigw_clients_held_back` is `file_defines` (the

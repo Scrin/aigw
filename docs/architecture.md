@@ -103,11 +103,16 @@ For `POST /v1/chat/completions`:
    the client asked for usage, the parameters for the span, and the module's own representation, opaque to the core.
    The fields aigw reads must be written exactly as the API names them: a case variant (`"Stream"` beside
    `"stream"`) is refused, because aigw and the backend could each read a different one.
-4. The router looks the model up among the aliases, else splits it on its first `/` (a default backend takes names
-   without one), and checks, in order: the backend exists and the client may use it (one 404 for both), its first
-   discovery succeeded (else 503), and it serves the model (else 404, unless it forwards unknown models). From here
-   on the request is recorded under the model it resolved to, with the alias beside it: aliases are resolved before
-   any API module is involved, so modules know nothing of them and every API gets them.
+4. The router looks the model up among the aliases (one whose target the client may not use is invisible to it),
+   else splits it on its first `/` (a default backend takes names without one), and checks, in order: the backend
+   exists and the client may use it (one 404 for both), its first discovery succeeded (else 503), it serves the model
+   (lists it, or forwards names it doesn't list that its filter lets through; else 404), and the client's model
+   restriction lets it through (else the same 404). A refused model thus answers as a missing one, the 503 of a
+   backend not yet ready included; only the reason recorded differs. The client's restriction is one value,
+   `config.Access`, through which the router, the model list, the web UI's preview, the metrics' zero series and
+   `check-config` all decide.
+   From here on the request is recorded under the model it resolved to, with the alias beside it: aliases are
+   resolved before any API module is involved, so modules know nothing of them and every API gets them.
 5. The path: straight through when the backend speaks the client's API; else through a translator from the
    client's API to one the backend speaks; else a clear error.
 6. The outbound side prepares the upstream body: the backend's model name, and for OpenAI streams
@@ -167,7 +172,10 @@ The core, the metrics, the spans and the logs need no change.
 ## Discovery and readiness
 
 Each backend's model list is polled on its interval, through the first API it speaks that aigw has a module for, and
-filtered by its include and exclude patterns. The registry publishes each backend's state as an immutable snapshot,
+filtered by its include and exclude patterns, which its state keeps, so a forwarded name is checked against them too.
+The model list a client gets is the router's `Visible`: its aliases, then each backend's listed models, as its
+restriction allows; the web UI's preview of a draft restriction lists through the same function. The registry
+publishes each backend's state as an immutable snapshot,
 so requests read it without locks. A failed poll keeps the last good list routing and marks the backend down. A
 backend with a static model list is ready from the start. Readiness (`/readyz`, `aigw_ready`) follows
 `server.readiness`. After every poll, the router's alias watch re-evaluates the aliases on that backend: it sets

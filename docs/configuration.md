@@ -73,6 +73,8 @@ be empty.
 | `clients[].basic.username` | none | The client's Basic-auth username, unique across clients. |
 | `clients[].basic.password_hash` | none | The argon2id hash of its password, from `aigw hash`. |
 | `clients[].backends` | every backend | The backends the client may use. A request for any other gets the same 404 as an unknown backend, and aliases of other backends are invisible to the client. An empty list is an error, and so is the key with no entries (all commented out, say), which YAML would otherwise read as no restriction at all. |
+| `clients[].models.include` | every model | `<backend>/<model>` patterns: the client may use only the models that match one ([restricting models](#restricting-models)). Within `backends`: it never adds a backend. The key with no entries is an error. |
+| `clients[].models.exclude` | none | `<backend>/<model>` patterns: the client may never use the models that match one. |
 | `clients[].capture_content` | inherit | Content capture for this client's calls; wins over the backend's and the global setting ([tracing](tracing.md#content-capture)). |
 | `clients[].max_request_body` | `server.max_request_body` | This client's body limit. |
 | `clients[].streaming.forward_usage` | `streaming.forward_usage` | This client's usage chunks. |
@@ -86,6 +88,61 @@ be empty.
 Bearer tokens are high-entropy, so they're checked by SHA-256; Basic-auth passwords may not be, so they're checked
 by argon2id, with OWASP's recommended parameters. Comparisons are constant-time, and a missing user takes as long
 as a wrong password.
+
+### Restricting models
+
+A backend can serve only some of the models it lists (`backends[].discovery.include` and `exclude`), and a client can
+be restricted to some of the models it could use (`clients[].models.include` and `exclude`). Either can be an
+allowlist, a blocklist, or both: a model must match an include pattern, when there are any, and no exclude pattern.
+
+**A model a restriction leaves out doesn't exist for whoever it binds.** It isn't in `/v1/models`; naming it, in a
+call or `GET /v1/models/{id}`, gets the same 404 `model_not_found` as a model no backend has; and an alias to it is
+invisible, answering as a name no alias has. Only the operator sees the difference: the refusal's reason is
+`model_not_allowed` for a client's restriction ([metrics](metrics.md#requests-and-routing), `error.type` on the span,
+the log line's `outcome`), and `unknown_model` for a backend's, which defines what exists.
+
+```yaml
+backends:
+  - name: ollama
+    apis: { openai: { base_url: "http://ollama.example.com:11434/v1" } }
+    discovery:
+      include: [model-a, model-b, model-c]           # the backend serves these of what it lists
+clients:
+  - name: ci
+    bearer_token_hashes: ["sha256:…"]
+    models:
+      exclude: [ollama/model-c, ollama/model-d]     # and this client none of these
+```
+
+`ci` sees `ollama/model-a` and `ollama/model-b`; `ollama/model-c`, `ollama/model-d` and `ollama/model-e` (which
+doesn't exist) all get the same 404. A client without `models` sees all three of A, B and C.
+
+A client's pattern is `<backend>/<model>`, split on its first `/`: the backend part is a backend's name, or a glob
+such as `*` for every backend; the model part is a glob matched against the model as the backend knows it, as
+`discovery.include` matches (`*` doesn't cross a `/` inside a model ID, except at the end: `openrouter/openai/*`
+covers `openrouter/openai/gpt-4o`). Patterns match the name a request resolves to: an unprefixed name sent to the
+default backend as `<default>/<model>`, an alias as its target.
+
+- **An allowlist covers every backend the client may use.** With `backends: [ollama, vllm]` and
+  `include: [ollama/gemma*]`, the client gets the `gemma` models on `ollama` and nothing on `vllm`, unless a pattern
+  such as `vllm/*` lets it in.
+- **A pattern for a backend the client's `backends` leave out is accepted** and does nothing until the backend is
+  allowed again, so a backend can be taken away for a while without losing the restriction. The web UI shows such a
+  pattern as inactive.
+- **What startup refuses:** a pattern without a backend part (`gemma*`: write `*/gemma*`), an invalid glob, a backend
+  part that names no configured backend (a typo in a blocklist would otherwise block nothing), `models` with no
+  patterns, and `include` with none, which would allow every model. A client made in the web UI that no longer passes
+  these, after a backend it names was removed from the file, is held back ([store](store.md#clients)).
+- **A refused model answers as a missing one, readiness included:** before a backend's first discovery succeeds, every
+  name on it gets 503, a blocked one too.
+- **A backend's filter holds in every mode:** a backend that forwards models it doesn't list
+  (`unknown_models: forward`) forwards only names its filter lets through, and a static list (`discovery.enabled:
+  false`) mustn't hold a model its filter leaves out. On a forwarding backend there's one difference a client can
+  see: a name the backend doesn't have is forwarded and answered by the backend, in its own words, while a name a
+  restriction leaves out gets aigw's 404.
+
+The web UI shows a backend's filter on its Backends page and a client's patterns on the Clients page, where admins
+also edit those of the clients made in the UI, with a preview of the models a draft leaves ([web UI](web-ui.md)).
 
 ## Metrics
 
@@ -164,10 +221,10 @@ writes only as JSON from its own pages, and never sends a Basic challenge a brow
 | `backends[].discovery.enabled` | `true` | `false` for a backend without `/v1/models`: list its `models`, or set `unknown_models: forward`. |
 | `backends[].discovery.interval` | `discovery.interval` | How often the model list is polled. |
 | `backends[].discovery.timeout` | `discovery.timeout` | How long one poll may take. |
-| `backends[].discovery.include` | all | Glob patterns (`*`, `?`, `[…]`) a model must match to be served. |
-| `backends[].discovery.exclude` | none | Glob patterns that drop matching models. |
-| `backends[].discovery.models` | none | The static model list, with `enabled: false`. Ready at startup: such a backend never answers 503. |
-| `backends[].discovery.unknown_models` | `reject` | `forward` passes model names that aren't in the list through to the backend, which decides. Their metric label is `other`. |
+| `backends[].discovery.include` | all | Glob patterns (`*`, `?`, `[…]`) a model must match to be served, in every mode: a discovered list is filtered, a forwarded name checked ([restricting models](#restricting-models)). The key with no entries is an error. |
+| `backends[].discovery.exclude` | none | Glob patterns that drop matching models, in every mode. |
+| `backends[].discovery.models` | none | The static model list, with `enabled: false`. Ready at startup: such a backend never answers 503. A model on it that `include`/`exclude` leave out is an error. |
+| `backends[].discovery.unknown_models` | `reject` | `forward` passes model names that aren't in the list through to the backend, which decides, if `include`/`exclude` let them through. Their metric label is `other`. |
 | `backends[].headers.forward_to_backend` | none | Client request headers forwarded to this backend, besides the global list. |
 | `backends[].headers.forward_to_client` | none | Backend response headers forwarded to the client, besides the global list. |
 | `backends[].headers.set` | none | Fixed headers added to every request to this backend: `Name: { value_file: … }` or `{ value_env: … }`, never inline. |
@@ -257,8 +314,9 @@ How a model name is resolved:
    target's backend the client may not use is invisible to that client: the name resolves as if the alias didn't
    exist, so nothing in the answer tells the client it does.
 2. Otherwise the name is split on its first `/`, or goes to the default backend when it has none.
-3. Then the same checks run for both: the client's backend restriction, the backend's readiness, and whether it
-   lists the model (or forwards ones it doesn't).
+3. Then the same checks run for both: the client's backend restriction, the backend's readiness, whether it serves
+   the model (lists it, or forwards ones it doesn't list that its filter lets through), and the client's model
+   restriction. An alias whose target model the client may not use is invisible too.
 
 An alias is listed in `/v1/models` exactly when a request naming it would route for that client, first and in config
 order, with its target's entry under the alias's name. Responses name the alias under `rewrite_response_model`; every
@@ -267,8 +325,8 @@ signal aigw records names the real model instead, with the alias beside it ([met
 
 Startup fails when a name repeats or would hide a backend's models, when a target's backend isn't configured, when a
 static model list (`discovery.enabled: false`) lacks the target, or when the backend's discovery filter leaves the
-target out, unless the backend forwards models it doesn't list. Whether a discovered backend lists the target only
-discovery can tell: `aigw_alias_target_available`, a WARN line and an alert rule report a missing one
+target out, whether or not the backend forwards models it doesn't list. Whether a discovered backend lists the target
+only discovery can tell: `aigw_alias_target_available`, a WARN line and an alert rule report a missing one
 ([operations](operations.md#aliases)).
 
 
@@ -384,7 +442,8 @@ switched on below, one feature at a time.
 | `store.clients.enabled` | `false` | Let admins make clients in the web UI, kept in the store and in force at once ([store](store.md#clients)). Needs a driver. The config file's clients stay as they are, read-only in the UI. Turning it off takes the clients made in the UI out of force (their credentials are refused) without deleting them. |
 | `store.clients.max_clients` | `1000` | The most clients the store holds: far above what one team manages by hand, and a bound on the series in `/metrics`. |
 | `store.clients.max_tokens` | `10` | The most tokens one client made in the UI may have: room for rotation and a few parallel deployments. |
-| `store.clients.max_description` | `500` | The longest description (and token label) of a client made in the UI, in characters. |
+| `store.clients.max_description` | `500` | The longest description, token label and model pattern of a client made in the UI, in characters. |
+| `store.clients.max_model_patterns` | `100` | The most model patterns, include and exclude together, a client made in the UI may have: far above a hand-kept list, and a bound on the matching each of the client's requests and model lists does. |
 | `store.clients.audit_max_age` | `8760h` | How long the audit of changes to clients is kept: a year of who changed what, the period audits usually ask about. Pruned at startup and with each change. |
 | `store.sessions.enabled` | `false` | Keep the web UI's logins across a clean restart ([store](store.md#sessions)). With it on, a restart no longer logs everyone out, so it stops being a way to end every session. Needs `ui.enabled` with users and a driver. Turning it off deletes the kept sessions at the next start. |
 

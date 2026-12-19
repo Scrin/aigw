@@ -27,7 +27,7 @@ func TestStoreDefaults(t *testing.T) {
 		t.Error("sessions are kept by default")
 	}
 	c := st.Clients
-	if c.Enabled || c.MaxClients != 1000 || c.MaxTokens != 10 || c.MaxDescription != 500 || c.AuditMaxAge.D() != 365*24*time.Hour {
+	if c.Enabled || c.MaxClients != 1000 || c.MaxTokens != 10 || c.MaxDescription != 500 || c.MaxModelPatterns != 100 || c.AuditMaxAge.D() != 365*24*time.Hour {
 		t.Errorf("store.clients defaults: %+v", c)
 	}
 }
@@ -99,7 +99,8 @@ func TestStoreValidation(t *testing.T) {
 		{"store: { live: { max_age: 0s } }", "store.live.max_age: must be more than 0"},
 		{"store: { sessions: { enabled: true } }", "store.sessions.enabled: needs a store: set store.driver"},
 		{"store: { clients: { enabled: true } }", "store.clients.enabled: needs a store: set store.driver"},
-		{"store: { clients: { max_tokens: 0 } }", "store.clients: max_clients, max_tokens and max_description must be more than 0"},
+		{"store: { clients: { max_tokens: 0 } }", "store.clients: max_clients, max_tokens, max_description and max_model_patterns must be more than 0"},
+		{"store: { clients: { max_model_patterns: 0 } }", "max_model_patterns must be more than 0"},
 		{"store: { clients: { audit_max_age: 0s } }", "store.clients.audit_max_age: must be more than 0"},
 		{"store: { driver: sqlite, sqlite: { path: /tmp/a.db }, sessions: { enabled: true } }", "store.sessions.enabled: keeps the web UI's sessions: set ui.enabled"},
 		{"store: { driver: sqlite, sqlite: { path: /tmp/a.db }, sessions: { enabled: true } }\nui: { enabled: true, auth: none }", "with ui.auth: none there are none"},

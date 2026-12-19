@@ -252,14 +252,18 @@ type StatsEvent struct {
 
 // BackendView is a backend's state.
 type BackendView struct {
-	Name           string     `json:"name"`
-	Ready          bool       `json:"ready"`
-	Up             bool       `json:"up"`
-	Static         bool       `json:"static"`
-	ForwardUnknown bool       `json:"forward_unknown"`
-	Models         []string   `json:"models"`
-	LastSuccess    *time.Time `json:"last_success,omitempty"`
-	LastPoll       *PollView  `json:"last_poll,omitempty"`
+	Name           string   `json:"name"`
+	Ready          bool     `json:"ready"`
+	Up             bool     `json:"up"`
+	Static         bool     `json:"static"`
+	ForwardUnknown bool     `json:"forward_unknown"`
+	Models         []string `json:"models"`
+	// Include and Exclude are the backend's filter (discovery.include and exclude): the models it serves, a forwarded
+	// name included. Left out when empty.
+	Include     []string   `json:"include,omitempty"`
+	Exclude     []string   `json:"exclude,omitempty"`
+	LastSuccess *time.Time `json:"last_success,omitempty"`
+	LastPoll    *PollView  `json:"last_poll,omitempty"`
 }
 
 // PollView is a discovery poll.
@@ -281,14 +285,22 @@ type AliasView struct {
 type ClientView struct {
 	Name string `json:"name"`
 	// Backends are the backends it may use; null is every one.
-	Backends       []string `json:"backends"`
-	CaptureContent string   `json:"capture_content"`
+	Backends []string `json:"backends"`
+	// Models are the models it may use, its include and exclude patterns; null is every model.
+	Models         *ModelsView `json:"models"`
+	CaptureContent string      `json:"capture_content"`
 	// Source is file or store (made in the web UI); a store client may be disabled, and held back (file_defines,
 	// invalid) when it doesn't fit the file.
 	Source      string `json:"source"`
 	Enabled     bool   `json:"enabled"`
 	Description string `json:"description,omitempty"`
 	HeldBack    string `json:"held_back,omitempty"`
+}
+
+// ModelsView is a client's model restriction: its <backend>/<model> patterns.
+type ModelsView struct {
+	Include []string `json:"include,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // ClientsEvent carries every client when an admin changed one.

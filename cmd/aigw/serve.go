@@ -264,8 +264,9 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: obs, Calls: calls,
 		StoreErr: storeErr, Clients: dir.Set, Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
 	})
-	aliases := router.NewAliasWatch(&router.Router{States: registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases,
-		obs, root.Component(logging.Discovery))
+	// One router over the registry for the alias watch and the web UI's preview; the gateway builds its own the same way.
+	rt := router.New(registry, cfg)
+	aliases := router.NewAliasWatch(rt, cfg.Aliases, obs, root.Component(logging.Discovery))
 	aliases.Start()
 	disc := &backend.Discoverer{
 		Backends: backends, Registry: registry, Modules: modules, Clock: clk, Observer: obs,
@@ -294,7 +295,7 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		if err != nil {
 			return err
 		}
-		web, err := webUI(cfg, settings, h.uiFiles, hub, obs, clk, root.Component(logging.UI), dir, storeErr)
+		web, err := webUI(cfg, settings, h.uiFiles, hub, obs, clk, root.Component(logging.UI), dir, storeErr, rt)
 		if err != nil {
 			return err
 		}
@@ -361,7 +362,7 @@ func clientViews(entries []clients.Entry) []live.ClientView {
 			continue
 		}
 		out = append(out, live.ClientView{
-			Name: e.Name, Backends: e.Client.Backends, CaptureContent: "inherit", Source: config.SourceStore,
+			Name: e.Name, Backends: e.Client.Backends, Models: live.ModelsOf(e.Client.Models), CaptureContent: "inherit", Source: config.SourceStore,
 			Enabled: e.Kept.Enabled, Description: e.Kept.Description, HeldBack: e.HeldBack,
 		})
 	}
@@ -393,7 +394,7 @@ func storeUnavailable(ctx context.Context, st *store.Handle, log *slog.Logger) e
 
 // webUI builds the web UI's API over its files (the embedded build, or files a test gives) and the live view.
 func webUI(cfg *config.Config, settings []config.Setting, files fs.FS, hub *live.Hub, obs observe.All, clk clock.Clock, log *slog.Logger,
-	dir *clients.Directory, storeErr func() error,
+	dir *clients.Directory, storeErr func() error, rt *router.Router,
 ) (*webapi.API, error) {
 	if files == nil {
 		files = webui.Files()
@@ -412,7 +413,7 @@ func webUI(cfg *config.Config, settings []config.Setting, files fs.FS, hub *live
 	s := cfg.UI.Auth.Session
 	sessions := webapi.NewSessions(clk, obs, s.IdleTimeout.D(), s.MaxLifetime.D(), s.MaxSessions)
 	return webapi.New(webapi.Options{
-		Clients: dir, StoreErr: storeErr,
+		Clients: dir, StoreErr: storeErr, Router: rt,
 		Config: cfg, Auth: uiAuth, Sessions: sessions, Observer: obs, Clock: clk, Files: fh, Hub: hub, Settings: settings, Log: log,
 	}), nil
 }
@@ -428,7 +429,7 @@ func resolveSecrets(cfg *config.Config, env config.Env) (map[string]backend.Secr
 // bounds are the label values metrics create every series for at startup.
 func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 	b := metrics.Bounds{
-		Clients: map[string][]string{}, APIs: gateway.APIs(modules), InferenceAPIs: gateway.InferenceAPIs(modules),
+		Clients: map[string]config.Access{}, APIs: gateway.APIs(modules), InferenceAPIs: gateway.InferenceAPIs(modules),
 		ModelAPIs: gateway.ModelAPIs(modules), Realms: []string{auth.RealmAPI, auth.RealmMetrics},
 		Schemes: auth.Schemes, AuthResults: auth.Results, Components: logging.Components, UI: cfg.UI.Enabled,
 		Store: cfg.Store.Driver != "", StoreClients: cfg.Store.Clients.Enabled,
@@ -437,8 +438,8 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 		b.Realms = append(b.Realms, auth.RealmUI)
 	}
 	for _, a := range cfg.Aliases {
-		backendName, _, _ := a.Split()
-		b.Aliases = append(b.Aliases, metrics.AliasBound{Name: a.Name, Backend: backendName})
+		backendName, model, _ := a.Split()
+		b.Aliases = append(b.Aliases, metrics.AliasBound{Name: a.Name, Backend: backendName, Model: model})
 	}
 	for _, n := range logging.Names {
 		l, _ := logging.ParseLevel(n)
@@ -447,12 +448,8 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 	for _, be := range cfg.Backends {
 		b.Backends = append(b.Backends, be.Name)
 	}
-	for _, c := range cfg.Clients {
-		allowed := c.Backends
-		if allowed == nil {
-			allowed = b.Backends
-		}
-		b.Clients[c.Name] = allowed
+	for i := range cfg.Clients {
+		b.Clients[cfg.Clients[i].Name] = cfg.ClientSettings(&cfg.Clients[i]).Access()
 	}
 	return b
 }

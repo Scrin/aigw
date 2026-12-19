@@ -12,6 +12,10 @@
         "bge-m3:567m",
         "gemma4:e2b"
       ],
+      "include": [
+        "gemma4:*",
+        "bge-m3:*"
+      ],
       "last_poll": {
         "at": "2026-12-09T10:00:03.25Z",
         "outcome": "timeout",

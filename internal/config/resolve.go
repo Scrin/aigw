@@ -113,15 +113,20 @@ type ClientSettings struct {
 	CaptureContent CaptureMode // "" inherits
 	// Backends is nil when the client may use every backend.
 	Backends []string
+	// Models is the client's model restriction; nil allows every model.
+	Models *ModelFilter
 	// SeesCosts is whether costs go into this client's responses and prices into its model list.
 	SeesCosts bool
 }
+
+// Access is what the client may use: its backends and its models.
+func (s ClientSettings) Access() Access { return Access{Backends: s.Backends, Models: s.Models} }
 
 // ClientSettings merges cl's settings over the global ones.
 func (c *Config) ClientSettings(cl *Client) ClientSettings {
 	s := ClientSettings{
 		MaxRequestBody: int64(c.Server.MaxRequestBody), ForwardUsage: c.Streaming.ForwardUsage, Backends: cl.Backends,
-		SeesCosts: c.Costs.Responses,
+		Models: cl.Models, SeesCosts: c.Costs.Responses,
 	}
 	if cl.Costs != nil && cl.Costs.Responses != nil {
 		s.SeesCosts = *cl.Costs.Responses
@@ -220,6 +225,70 @@ func Listed(include, exclude []string, id string) bool {
 		return false
 	}
 	return !matchAny(exclude, id)
+}
+
+// Access is what a client may use: the backends (nil for every one) and the models (nil for every one). The zero
+// Access allows everything. The router, the model list, the web UI's preview and the settings report all decide
+// through it, so there's one answer to whether a client may use a model.
+type Access struct {
+	Backends []string
+	Models   *ModelFilter
+}
+
+// AllowsBackend reports whether the client may use a backend.
+func (a Access) AllowsBackend(name string) bool {
+	return a.Backends == nil || slices.Contains(a.Backends, name)
+}
+
+// AllowsModel reports whether the client's model restriction lets a backend's model through, leaving its backends
+// aside: resolution tells the two refusals apart.
+func (a Access) AllowsModel(backend, model string) bool { return a.Models.Allows(backend, model) }
+
+// Allows reports whether the client may use a backend's model: the backend and the model both.
+func (a Access) Allows(backend, model string) bool {
+	return a.AllowsBackend(backend) && a.AllowsModel(backend, model)
+}
+
+// Allows reports whether a backend's model, as the backend knows it, passes the filter: it matches an include
+// pattern (any model, when there are none) and no exclude pattern. A nil filter allows every model.
+func (f *ModelFilter) Allows(backend, model string) bool {
+	if f == nil {
+		return true
+	}
+	if len(f.Include) > 0 && !slices.ContainsFunc(f.Include, func(p string) bool { return MatchModelPattern(p, backend, model) }) {
+		return false
+	}
+	return !slices.ContainsFunc(f.Exclude, func(p string) bool { return MatchModelPattern(p, backend, model) })
+}
+
+// Patterns are the filter's patterns, include then exclude.
+func (f *ModelFilter) Patterns() []string {
+	if f == nil {
+		return nil
+	}
+	return append(slices.Clone(f.Include), f.Exclude...)
+}
+
+// SplitModelPattern splits a client's model pattern on its first '/' into the backend's part and the model's.
+func SplitModelPattern(p string) (backend, model string, ok bool) {
+	b, m, found := strings.Cut(p, "/")
+	return b, m, found && b != "" && m != ""
+}
+
+// LiteralBackend reports whether a pattern's backend part names one backend rather than matching several.
+func LiteralBackend(part string) bool { return !strings.ContainsAny(part, `*?[\`) }
+
+// MatchModelPattern reports whether a client's model pattern, <backend>/<model>, matches a backend's model: the
+// backend part as a glob against the backend's name, the model part as a backend's discovery filter matches.
+func MatchModelPattern(p, backend, model string) bool {
+	bp, mp, ok := SplitModelPattern(p)
+	if !ok {
+		return false
+	}
+	if m, _ := path.Match(bp, backend); !m {
+		return false
+	}
+	return matchAny([]string{mp}, model)
 }
 
 func matchAny(patterns []string, id string) bool {

@@ -101,7 +101,7 @@ func (rq *request) inference() {
 	if rq.g.log.Enabled(rq.ctx(), logging.LevelTrace) {
 		rq.g.log.Log(rq.ctx(), logging.LevelTrace, "request body", "client", rq.client, "body", string(body))
 	}
-	route, reason := rq.g.router.Resolve(req.Model, rq.allowed())
+	route, reason := rq.g.router.Resolve(req.Model, rq.access())
 	rq.resolved(req.Model, route)
 	rq.live.Routed(observe.CallRoute{
 		Model: req.Model, Stream: req.Stream, Alias: route.Alias, Backend: route.Backend, BackendModel: route.Model,

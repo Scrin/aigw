@@ -97,6 +97,36 @@ describe('the pages', () => {
     expect(screen.getByText('chat → gemma4:e2b')).toBeInTheDocument()
   })
 
+  it("a backend's model filter, and what it bounds", async () => {
+    await live('/backends')
+    await userEvent.click(screen.getByText(/ollama · static list/))
+    expect(screen.getByText('Model filter')).toBeInTheDocument()
+    expect(screen.getByText('gemma4:*, bge-m3:*')).toBeInTheDocument()
+    expect(screen.getByText('Its model list is static, from the config file.')).toBeInTheDocument()
+    await userEvent.click(screen.getByText(/vllm · static list/))
+    expect(screen.getByText('*-base')).toBeInTheDocument()
+    expect(
+      screen.getByText('Names it doesn’t list are forwarded only when the filter lets them through.'),
+    ).toBeInTheDocument()
+    expect(screen.getByTitle("forwards models it doesn't list, if the filter lets them through")).toBeInTheDocument()
+  })
+
+  it("each client's models, a pattern for a backend it may not use struck through", async () => {
+    await live('/clients')
+    FakeEventSource.last.emit('clients', fixtures.clients)
+    const ci = (await screen.findByText('the CI pipeline')).closest('tr')!
+    expect(within(ci).getByText('ollama/gemma*')).toBeInTheDocument()
+    expect(within(ci).getByText('*/*-base')).toBeInTheDocument()
+    expect(within(ci).getByLabelText('vllm/qwen3* (inactive)')).toHaveAttribute(
+      'title',
+      'inactive: the client may not use backend vllm',
+    )
+    const restricted = screen.getByRole('link', { name: 'restricted' }).closest('tr')!
+    expect(within(restricted).getByText('ollama/bge-m3*')).toBeInTheDocument()
+    const agent = screen.getByRole('link', { name: 'agent' }).closest('tr')!
+    expect(within(agent).getByText('every model')).toBeInTheDocument()
+  })
+
   it('the clients, models and aliases', async () => {
     await live('/clients')
     expect(screen.getByRole('link', { name: 'agent' })).toBeInTheDocument()

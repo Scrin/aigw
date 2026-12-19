@@ -410,7 +410,7 @@ var (
 	// RequestOutcomes are how a routed request ends.
 	RequestOutcomes = []string{"ok", "backend_error", "upstream_unreachable", "timeout", "stream_idle_timeout", "retries_exhausted", "cancelled", "shutdown"}
 	// RejectionReasons are why a request was refused before reaching a backend.
-	RejectionReasons = []string{"bad_request", "unsupported_media_type", "body_too_large", "bad_model", "unknown_backend", "backend_not_allowed", "backend_unavailable", "unknown_model", "unsupported_endpoint", "no_translator"}
+	RejectionReasons = []string{"bad_request", "unsupported_media_type", "body_too_large", "bad_model", "unknown_backend", "backend_not_allowed", "backend_unavailable", "unknown_model", "model_not_allowed", "unsupported_endpoint", "no_translator"}
 	// AttemptOutcomes are how one attempt at a backend call ends.
 	AttemptOutcomes = []string{"ok", "connect_error", "connection_lost", "timeout", "status_429", "status_4xx", "status_500", "status_502", "status_503", "status_504", "status_5xx", "cancelled", "response_too_large", "bad_response"}
 	// RetryReasons are what failed before a retry.
@@ -447,7 +447,7 @@ var (
 	// wins), or it no longer passes validation against the file.
 	HeldBackReasons = []string{"file_defines", "invalid"}
 	// UIActions are the web UI's admin actions.
-	UIActions = []string{"client_create", "client_update", "client_delete", "token_add", "token_revoke", "basic_set", "basic_remove", "client_export", "credential_generate", "live_reset"}
+	UIActions = []string{"client_create", "client_update", "client_delete", "token_add", "token_revoke", "basic_set", "basic_remove", "client_export", "credential_generate", "models_preview", "live_reset"}
 	// UIActionResults are how an admin action went: done, refused as invalid, conflicting with a change made since
 	// (or a name taken), not allowed for the user's role, about something that doesn't exist, or failed in the store.
 	UIActionResults = []string{"ok", "invalid", "conflict", "forbidden", "not_found", "store_error"}

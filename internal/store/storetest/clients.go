@@ -33,6 +33,7 @@ func runClients(t *testing.T, h Harness) {
 	sees := false
 	a := store.Client{
 		Name: "agent", Description: "the CI agent", Enabled: true, Backends: []string{"ollama"}, MaxRequestBody: &max,
+		ModelsInclude: []string{"ollama/gemma*", "*/qwen3*"}, ModelsExclude: []string{},
 		ForwardUsage: "always", SeesCosts: &sees, Created: t0, CreatedBy: "admin", Updated: t0, UpdatedBy: "admin",
 		Tokens: []store.Token{{ID: "t1", Hash: hash(1), Label: "ci", Created: t0, CreatedBy: "admin"}},
 	}
@@ -65,12 +66,18 @@ func runClients(t *testing.T, h Harness) {
 		g.ForwardUsage != "always" || *g.SeesCosts || len(g.Tokens) != 1 || g.Tokens[0].Hash != hash(1) || !g.Created.Equal(t0) {
 		t.Errorf("a client came back as %+v", g)
 	}
-	if got[1].Backends != nil || got[1].MaxRequestBody != nil || got[1].SeesCosts != nil || got[1].Basic == nil || got[1].Enabled {
+	// A list and no list stay apart, an empty list included.
+	if len(g.ModelsInclude) != 2 || g.ModelsInclude[1] != "*/qwen3*" || g.ModelsExclude == nil || len(g.ModelsExclude) != 0 {
+		t.Errorf("model patterns came back as %#v %#v", g.ModelsInclude, g.ModelsExclude)
+	}
+	if got[1].Backends != nil || got[1].MaxRequestBody != nil || got[1].SeesCosts != nil || got[1].Basic == nil || got[1].Enabled ||
+		got[1].ModelsInclude != nil || got[1].ModelsExclude != nil {
 		t.Errorf("unset fields came back as %+v", got[1])
 	}
 	// Update: a new token, the right revision; a stale one conflicts; a missing client isn't found.
 	g.Tokens = append(g.Tokens, store.Token{ID: "t2", Hash: hash(2), Created: t0.Add(time.Second)})
 	g.Updated = t0.Add(time.Second)
+	g.ModelsInclude, g.ModelsExclude = nil, []string{"ollama/*-base"}
 	updated, err := c.Update(ctx, g, 1, audit("token_add", "agent"))
 	if err != nil || updated.Revision != 2 {
 		t.Fatalf("update: %+v %v", updated, err)
@@ -93,6 +100,9 @@ func runClients(t *testing.T, h Harness) {
 	got, _, _ = c.List(ctx)
 	if len(got) != 2 || len(got[0].Tokens) != 2 {
 		t.Fatalf("after a reopen: %+v", got)
+	}
+	if got[0].ModelsInclude != nil || len(got[0].ModelsExclude) != 1 || got[0].ModelsExclude[0] != "ollama/*-base" {
+		t.Errorf("updated model patterns came back as %#v %#v", got[0].ModelsInclude, got[0].ModelsExclude)
 	}
 	if err := c.Delete(ctx, "agent", 1, audit("client_delete", "agent")); !errors.Is(err, store.ErrConflict) {
 		t.Errorf("a stale delete: %v", err)

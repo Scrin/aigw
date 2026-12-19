@@ -20,7 +20,7 @@ import (
 
 // SchemaVersion is the schema this aigw knows. Every provider's migrations reach it, and a store at a newer version
 // is refused: going back means restoring the copy taken before the migration.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // The errors a provider reports, which callers tell apart with errors.Is.
 var (
@@ -144,6 +144,9 @@ type Client struct {
 	Enabled     bool
 	// Backends are the backends it may use; nil is every one.
 	Backends []string
+	// ModelsInclude and ModelsExclude are its model patterns (<backend>/<model> globs); nil is no list, and both nil
+	// is no restriction.
+	ModelsInclude, ModelsExclude []string
 	// MaxRequestBody, ForwardUsage and SeesCosts override the global settings when set.
 	MaxRequestBody *int64
 	ForwardUsage   string

@@ -126,3 +126,45 @@ func TestClientRequest(t *testing.T) {
 		}
 	}
 }
+
+// TestServes: a backend's filter bounds what it serves in every mode, a forwarded name included, and a poll keeps the
+// filter on the state it publishes.
+func TestServes(t *testing.T) {
+	cfg := testConfig(t, `
+  - name: plain
+    apis: { openai: { base_url: "http://plain.example.com/v1" } }
+    discovery: { exclude: ["*-base"] }
+  - name: fwd
+    apis: { openai: { base_url: "http://fwd.example.com/v1" } }
+    discovery: { include: ["gemma*"], exclude: ["*-base"], unknown_models: forward }
+  - name: static
+    apis: { openai: { base_url: "http://static.example.com/v1" } }
+    discovery: { enabled: false, models: [m1], exclude: ["*-base"], unknown_models: forward }
+`)
+	r := NewRegistry(cfg)
+	r.Update("plain", Filter([]api.ModelInfo{{ID: "a"}, {ID: "a-base"}}, nil, []string{"*-base"}), true, time.Now())
+	r.Update("fwd", []api.ModelInfo{{ID: "gemma4"}}, true, time.Now())
+	for _, tc := range []struct {
+		backend, model string
+		want           bool
+	}{
+		{"plain", "a", true},
+		{"plain", "a-base", false},
+		{"plain", "unlisted", false},
+		{"fwd", "gemma4", true},
+		{"fwd", "gemma3", true},
+		{"fwd", "gemma3-base", false},
+		{"fwd", "llama3", false},
+		{"static", "m1", true},
+		{"static", "anything", true},
+		{"static", "anything-base", false},
+	} {
+		st, _ := r.Get(tc.backend)
+		if got := st.Serves(tc.model); got != tc.want {
+			t.Errorf("%s serves %s: %v", tc.backend, tc.model, got)
+		}
+	}
+	if st, _ := r.Get("fwd"); len(st.Include) != 1 || len(st.Exclude) != 1 {
+		t.Errorf("a poll lost the filter: %+v", st)
+	}
+}

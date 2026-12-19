@@ -1126,13 +1126,21 @@ func (h *Hub) clientViews() []ClientView {
 	return out
 }
 
+// ModelsOf is a client's model restriction as the live view shows it: nil for none.
+func ModelsOf(f *config.ModelFilter) *ModelsView {
+	if f == nil {
+		return nil
+	}
+	return &ModelsView{Include: f.Include, Exclude: f.Exclude}
+}
+
 // FileClientView is a config file's client as the UI shows it.
 func FileClientView(c config.Client) ClientView {
 	capture := c.CaptureContent
 	if capture == "" {
 		capture = "inherit"
 	}
-	return ClientView{Name: c.Name, Backends: c.Backends, CaptureContent: capture, Source: config.SourceFile, Enabled: true}
+	return ClientView{Name: c.Name, Backends: c.Backends, Models: ModelsOf(c.Models), CaptureContent: capture, Source: config.SourceFile, Enabled: true}
 }
 
 // SetClients follows the clients as admins change them: every page gets the new list, and the totals of a client
@@ -1167,6 +1175,7 @@ func (h *Hub) backendViews(only map[string]bool) []BackendView {
 		v := BackendView{Name: b.Name, Models: []string{}}
 		if st, ok := h.o.Registry.Get(b.Name); ok {
 			v.Ready, v.Up, v.Static, v.ForwardUnknown = st.Ready, st.Up, st.Static, st.ForwardUnknown
+			v.Include, v.Exclude = st.Include, st.Exclude
 			for _, m := range st.List {
 				v.Models = append(v.Models, m.ID)
 			}

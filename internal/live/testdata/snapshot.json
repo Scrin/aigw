@@ -33,6 +33,7 @@
     {
       "name": "agent",
       "backends": null,
+      "models": null,
       "capture_content": "inherit",
       "source": "file",
       "enabled": true
@@ -42,6 +43,11 @@
       "backends": [
         "ollama"
       ],
+      "models": {
+        "exclude": [
+          "ollama/bge-m3*"
+        ]
+      },
       "capture_content": "SPAN_ONLY",
       "source": "file",
       "enabled": true
@@ -58,6 +64,10 @@
         "bge-m3:567m",
         "gemma4:e2b"
       ],
+      "include": [
+        "gemma4:*",
+        "bge-m3:*"
+      ],
       "last_poll": {
         "at": "2026-12-09T10:00:00Z",
         "outcome": "ok",
@@ -70,7 +80,10 @@
       "up": true,
       "static": true,
       "forward_unknown": true,
-      "models": []
+      "models": [],
+      "exclude": [
+        "*-base"
+      ]
     }
   ],
   "aliases": [

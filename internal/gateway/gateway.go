@@ -81,7 +81,7 @@ func New(o Options) *Gateway {
 	g := &Gateway{
 		o: o, cfg: o.Config, backends: map[string]*backend.Backend{}, clients: o.Clients,
 		obs: o.Observer, log: logging.Or(o.Log), clk: o.Clock, capture: config.NoContent,
-		router: &router.Router{States: o.Registry, Default: o.Config.Routing.DefaultBackend, Aliases: router.Targets(o.Config.Aliases)},
+		router: router.New(o.Registry, o.Config),
 	}
 	for _, b := range o.Backends {
 		g.backends[b.Name] = b
@@ -264,13 +264,8 @@ func (rq *request) authenticate() bool {
 	return true
 }
 
-// allowed returns the client's backend restriction, or nil for none.
-func (rq *request) allowed() func(string) bool {
-	if rq.cs.Backends == nil {
-		return nil
-	}
-	return func(b string) bool { return slices.Contains(rq.cs.Backends, b) }
-}
+// access is what the client may use: its backends and its models.
+func (rq *request) access() config.Access { return rq.cs.Access() }
 
 // reject refuses a request before it reaches a backend: counted by reason, the reason on the span and in the log,
 // and the client told in its API's shape.
@@ -314,37 +309,15 @@ func (rq *request) resolved(sent string, route router.Route) {
 	}
 }
 
-// listModels lists the models the client may use: first the aliases, each exactly when a request naming it would
-// route for this client, then every allowed backend's models.
+// listModels lists the models the client may use, as the router sees them for its access: first the aliases, each
+// exactly when a request naming it would route for this client, then every allowed backend's models it may use.
 func (rq *request) listModels() {
-	allowed := rq.allowed()
-	var list []api.ListedModel
-	for _, a := range rq.g.cfg.Aliases {
-		t := rq.g.router.Aliases[a.Name]
-		if (allowed != nil && !allowed(t.Backend)) || !rq.g.router.Available(t) {
-			continue
-		}
-		st, _ := rq.g.o.Registry.Get(t.Backend)
-		list = append(list, rq.listedAs(a.Name, t.Backend, t.Model, st.Models[t.Model]))
-	}
-	for _, name := range rq.g.o.Registry.Names() {
-		if allowed != nil && !allowed(name) {
-			continue
-		}
-		st, _ := rq.g.o.Registry.Get(name)
-		for _, m := range st.List {
-			list = append(list, rq.listed(name, m))
-		}
-	}
-	if list == nil {
-		list = []api.ListedModel{}
+	list := []api.ListedModel{}
+	for _, e := range rq.g.router.Visible(rq.access()) {
+		list = append(list, rq.listedAs(e.ID, e.Backend, e.Model, e.Info))
 	}
 	rq.in.WriteModels(rq.w, list)
 	rq.logLine(http.StatusOK, "ok", nil)
-}
-
-func (rq *request) listed(backendName string, m api.ModelInfo) api.ListedModel {
-	return rq.listedAs(backendName+"/"+m.ID, backendName, m.ID, m)
 }
 
 // listedAs is a backend's model as a client sees it under id: its prefixed ID, or an alias. A forwarded target the
@@ -370,7 +343,7 @@ func (rq *request) listedAs(id, backendName, backendModel string, m api.ModelInf
 // showModel shows one model the client may use.
 func (rq *request) showModel() {
 	id := rq.r.PathValue("id")
-	route, reason := rq.g.router.Resolve(id, rq.allowed())
+	route, reason := rq.g.router.Resolve(id, rq.access())
 	rq.resolved(id, route)
 	// A forwarded name the backend doesn't list is unknown here, unless an alias names it: that's a configured name.
 	if reason == "" && route.Forwarded && route.Alias == "" {

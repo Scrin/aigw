@@ -101,12 +101,15 @@ record; aigw serves from the set in memory, so API requests never wait for the s
   client's name can't be changed: it labels metrics, logs and the kept history.
 - **Held back, never repaired.** At startup, a store client that no longer fits the file isn't loaded, and its
   credentials are refused: the file now defines a client of the same name (the file's wins: `file_defines`), or it
-  names a backend the file no longer has, say (`invalid`). Admins see why, and can fix it or delete it. Nothing is
-  changed automatically: a backend list could end up empty, and an empty list must never mean "every backend".
+  names a backend the file no longer has, in its backends or one of its model patterns, say (`invalid`). Admins see
+  why, and can fix it or delete it. Nothing is changed automatically: a backend list could end up empty, and an empty
+  list must never mean "every backend"; a blocklist with a pattern dropped would let through what it named.
   `check-config` can't tell which clients a new file will hold back: the startup's WARN `a client in the store is held
   back` and `aigw_clients_held_back` do.
 - **What a store client has:** a description; enabled or not (a disabled client's credentials are refused, counted
-  as the auth result `disabled`); the backends it may use (or every one); a body limit up to
+  as the auth result `disabled`); the backends it may use (or every one); the models it may use, as include and
+  exclude patterns, up to `store.clients.max_model_patterns` ([restricting
+  models](configuration.md#restricting-models)); a body limit up to
   `server.max_request_body`; usage in streams; whether it sees costs; up to `store.clients.max_tokens` tokens, each
   with a label; and a Basic username and password; at least one credential. Content capture stays in the config file.
 - **Credentials.** The admin types the token or password they want, or presses Generate: aigw makes a token as
@@ -197,6 +200,9 @@ rm -f /var/lib/aigw/aigw.db-wal
 
 Anything written to the store since the upgrade is then lost. A new store is created at the current schema, with no
 copy: copies are made only when an existing store is migrated.
+
+**Going back to 0.3.0** means its schema, version 3: version 4 added the clients' model patterns. Put back the copy
+`<path>.before-v4`, as above; clients made in the web UI since the upgrade, and changes to them, are lost with it.
 
 **Going back to 0.2.0**, which has no store: export the clients made in the web UI into the file first, remove the
 `store` block, `telemetry.traces.store`, `logging.levels.store` and every `role: admin`, and keep at least one client

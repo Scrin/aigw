@@ -30,6 +30,7 @@ import (
 	"github.com/Scrin/aigw/internal/live"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/observe"
+	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/server"
 	"github.com/Scrin/aigw/internal/webui"
 )
@@ -56,6 +57,9 @@ type Options struct {
 	Settings []config.Setting
 	// Clients is the client directory admins change; nil is the config file's clients alone.
 	Clients *clients.Directory
+	// Router lists what a draft client's restriction leaves it, for the client form's preview: one over the same
+	// backends' states, default backend and aliases as the gateway's, so the preview is what /v1/models would list.
+	Router *router.Router
 	// StoreErr reports a configured store that's down: actions that need it are refused meanwhile. nil without a store.
 	StoreErr func() error
 	Log      *slog.Logger
@@ -113,6 +117,7 @@ func (a *API) Routes() []server.UIRoute {
 		{Method: http.MethodPut, Path: "/api/clients/{name}/basic", Handler: a.guard(a.write(a.action(permClientsWrite, "basic_set", true, a.setBasic)))},
 		{Method: http.MethodDelete, Path: "/api/clients/{name}/basic", Handler: a.guard(a.write(a.action(permClientsWrite, "basic_remove", true, a.removeBasic)))},
 		{Method: http.MethodGet, Path: "/api/clients/{name}/export", Handler: a.guard(a.action(permClientsWrite, "client_export", true, a.exportClient))},
+		{Method: http.MethodPost, Path: "/api/clients/preview-models", Handler: a.guard(a.write(a.action(permClientsWrite, "models_preview", false, a.previewModels)))},
 		{Method: http.MethodPost, Path: "/api/credentials/generate", Handler: a.guard(a.write(a.action(permClientsWrite, "credential_generate", false, a.generate)))},
 		{Method: http.MethodGet, Path: "/api/audit", Handler: a.guard(a.action(permAuditRead, "", true, a.audit))},
 		{Method: http.MethodPost, Path: "/api/live/reset", Handler: a.guard(a.write(a.action(permLiveReset, "live_reset", true, a.resetLive)))},

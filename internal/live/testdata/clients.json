@@ -5,6 +5,7 @@
     {
       "name": "agent",
       "backends": null,
+      "models": null,
       "capture_content": "inherit",
       "source": "file",
       "enabled": true
@@ -14,6 +15,11 @@
       "backends": [
         "ollama"
       ],
+      "models": {
+        "exclude": [
+          "ollama/bge-m3*"
+        ]
+      },
       "capture_content": "SPAN_ONLY",
       "source": "file",
       "enabled": true
@@ -23,6 +29,15 @@
       "backends": [
         "ollama"
       ],
+      "models": {
+        "include": [
+          "ollama/gemma*",
+          "vllm/qwen3*"
+        ],
+        "exclude": [
+          "*/*-base"
+        ]
+      },
       "capture_content": "inherit",
       "source": "store",
       "enabled": false,
@@ -31,6 +46,7 @@
     {
       "name": "old",
       "backends": null,
+      "models": null,
       "capture_content": "inherit",
       "source": "store",
       "enabled": true,

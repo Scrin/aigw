@@ -334,12 +334,24 @@ func (c *Config) clientFields(e *errs, prefix string, cl *Client) {
 	if cl.Basic != nil {
 		validateBasic(e, prefix+"basic", cl.Basic)
 	}
-	if cl.Backends != nil {
-		if len(cl.Backends) == 0 {
+	c.restrictionFields(e, prefix, cl.Backends, cl.Models)
+	validateCaptureMode(e, prefix+"capture_content", cl.CaptureContent)
+	if cl.MaxRequestBody != nil && *cl.MaxRequestBody <= 0 {
+		e.add(prefix+"max_request_body", "must be more than 0")
+	}
+	if cl.Streaming != nil {
+		validateForwardUsage(e, prefix+"streaming.forward_usage", cl.Streaming.ForwardUsage, true)
+	}
+}
+
+// restrictionFields checks what a client may use, its keys prefixed: its backends and its models.
+func (c *Config) restrictionFields(e *errs, prefix string, backends []string, models *ModelFilter) {
+	if backends != nil {
+		if len(backends) == 0 {
 			e.add(prefix+"backends", "an empty list would allow nothing; leave the key out to allow every backend, or remove the client")
 		}
 		seen := map[string]bool{}
-		for j, b := range cl.Backends {
+		for j, b := range backends {
 			k := fmt.Sprintf("%sbackends[%d]", prefix, j)
 			if c.backend(b) == nil {
 				e.add(k, "no backend is named %q", b)
@@ -350,12 +362,49 @@ func (c *Config) clientFields(e *errs, prefix string, cl *Client) {
 			seen[b] = true
 		}
 	}
-	validateCaptureMode(e, prefix+"capture_content", cl.CaptureContent)
-	if cl.MaxRequestBody != nil && *cl.MaxRequestBody <= 0 {
-		e.add(prefix+"max_request_body", "must be more than 0")
+	if models != nil {
+		c.validateClientModels(e, prefix+"models", models)
 	}
-	if cl.Streaming != nil {
-		validateForwardUsage(e, prefix+"streaming.forward_usage", cl.Streaming.ForwardUsage, true)
+}
+
+// CheckClientRestriction checks what a client may use, its backends and its models, as a client's are checked when it's
+// saved: the web UI's preview of a draft refuses what a save would, with the same words.
+func (c *Config) CheckClientRestriction(backends []string, models *ModelFilter) error {
+	var e errs
+	c.restrictionFields(&e, "", backends, models)
+	return errors.Join(e...)
+}
+
+// validateClientModels checks a client's model restriction: lists that say something, and patterns that name a
+// backend (one configured, when it's a name and not a glob) and a model, both valid globs. A pattern may name a
+// backend the client's backends leave out: it applies again once the client may use the backend.
+func (c *Config) validateClientModels(e *errs, key string, f *ModelFilter) {
+	switch {
+	case f.Include != nil && len(f.Include) == 0:
+		e.add(key+".include", "has no entries, which would allow every model: list the patterns the client may use, or remove the key")
+	case len(f.Include) == 0 && len(f.Exclude) == 0:
+		e.add(key, "has no include or exclude patterns: list some, or remove the key")
+	}
+	for _, l := range []struct {
+		name     string
+		patterns []string
+	}{{"include", f.Include}, {"exclude", f.Exclude}} {
+		for i, p := range l.patterns {
+			k := fmt.Sprintf("%s.%s[%d]", key, l.name, i)
+			bp, mp, ok := SplitModelPattern(p)
+			if !ok {
+				e.add(k, "%q doesn't name a backend and a model: write <backend>/<model>, e.g. ollama/gemma*, or */gemma* for every backend", p)
+				continue
+			}
+			_, berr := path.Match(bp, "")
+			_, merr := path.Match(mp, "")
+			switch {
+			case berr != nil || merr != nil:
+				e.add(k, "%q isn't a valid glob", p)
+			case LiteralBackend(bp) && c.backend(bp) == nil:
+				e.add(k, "no backend is named %q", bp)
+			}
+		}
 	}
 }
 
@@ -665,6 +714,9 @@ func (c *Config) validateDiscovery(e *errs, key string, b *Backend) {
 			e.add(key, "pattern %q (#%d) isn't a valid glob", p, i+1)
 		}
 	}
+	if d.Include != nil && len(d.Include) == 0 {
+		e.add(key+".include", "has no entries, which would allow every model: list the models the backend serves, or remove the key")
+	}
 	if d.UnknownModels != "" && d.UnknownModels != UnknownReject && d.UnknownModels != UnknownForward {
 		e.add(key+".unknown_models", "%q isn't one of reject, forward", d.UnknownModels)
 	}
@@ -674,6 +726,14 @@ func (c *Config) validateDiscovery(e *errs, key string, b *Backend) {
 	}
 	if !enabled && len(d.Models) == 0 && d.UnknownModels != UnknownForward {
 		e.add(key, "with discovery off, list the backend's models, or set unknown_models: forward")
+	}
+	if !enabled {
+		// The filter holds for a static list too: a listed model it leaves out could never be used.
+		for i, m := range d.Models {
+			if !Listed(d.Include, d.Exclude, m) {
+				e.add(fmt.Sprintf("%s.models[%d]", key, i), "%q is left out by include/exclude: drop it from one of them", m)
+			}
+		}
 	}
 }
 
@@ -713,18 +773,16 @@ func (c *Config) validateAliases(e *errs) {
 			continue
 		}
 		s := c.Settings(b)
-		if s.ForwardUnknown {
-			continue // any model routes
-		}
-		if !s.DiscoveryEnabled {
-			// A static list isn't filtered: the target must be on it.
-			if !slices.Contains(s.Models, model) {
-				e.add(key+".target", "backend %s doesn't list %q (discovery.models) and doesn't forward unknown models", bName, model)
-			}
-			continue
-		}
+		// The filter holds in every mode: a forwarded name it leaves out isn't forwarded.
 		if !Listed(s.Include, s.Exclude, model) {
 			e.add(key+".target", "backend %s's discovery filter (include/exclude) leaves out %q, so the alias could never route", bName, model)
+			continue
+		}
+		if s.ForwardUnknown {
+			continue // any model the filter lets through routes
+		}
+		if !s.DiscoveryEnabled && !slices.Contains(s.Models, model) {
+			e.add(key+".target", "backend %s doesn't list %q (discovery.models) and doesn't forward unknown models", bName, model)
 		}
 	}
 }
@@ -917,8 +975,8 @@ func (c *Config) validateStore(e *errs) {
 	if st.Clients.Enabled && st.Driver == "" {
 		e.add("store.clients.enabled", "needs a store: set store.driver")
 	}
-	if st.Clients.MaxClients <= 0 || st.Clients.MaxTokens <= 0 || st.Clients.MaxDescription <= 0 {
-		e.add("store.clients", "max_clients, max_tokens and max_description must be more than 0")
+	if st.Clients.MaxClients <= 0 || st.Clients.MaxTokens <= 0 || st.Clients.MaxDescription <= 0 || st.Clients.MaxModelPatterns <= 0 {
+		e.add("store.clients", "max_clients, max_tokens, max_description and max_model_patterns must be more than 0")
 	}
 	if st.Sessions.Enabled {
 		switch {

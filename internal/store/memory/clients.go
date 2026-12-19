@@ -15,6 +15,8 @@ type memClients struct{ s *Store }
 
 func clone(c store.Client) store.Client {
 	c.Backends = cloneOrNil(c.Backends)
+	c.ModelsInclude = cloneOrNil(c.ModelsInclude)
+	c.ModelsExclude = cloneOrNil(c.ModelsExclude)
 	c.Tokens = slices.Clone(c.Tokens)
 	if c.Basic != nil {
 		b := *c.Basic

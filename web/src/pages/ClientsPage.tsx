@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { Link } from 'react-router'
 import { Badge } from '../components/badges'
+import { ModelPatterns } from '../components/ModelPatterns'
 import { ErrorBox, Loading, Panel } from '../components/ui'
 import { num, Table, td } from '../components/Table'
 import { formatAgo, formatCompact, formatCosts, formatCount, formatFull, formatRate, humanise } from '../lib/format'
@@ -56,6 +57,7 @@ export default function ClientsPage() {
             'Client',
             'Source',
             'May use',
+            'Models',
             'Content capture',
             'In flight',
             'Requests/s',
@@ -66,7 +68,7 @@ export default function ClientsPage() {
             'Last seen',
             '',
           ]}
-          right={[4, 5, 6, 7, 8, 9]}
+          right={[5, 6, 7, 8, 9, 10]}
         >
           {clients.map((c) => {
             const g = groups[c.name]
@@ -104,6 +106,9 @@ export default function ClientsPage() {
                   <td className={td}>
                     {c.backends ? c.backends.join(', ') : <span className="text-zinc-500">every backend</span>}
                   </td>
+                  <td className={td}>
+                    <ModelPatterns models={c.models} backends={c.backends} />
+                  </td>
                   <td className={td}>{c.capture_content}</td>
                   <td className={num}>{g ? formatCount(g.active) : '–'}</td>
                   <td className={num}>{g ? formatRate(g.rates['1m'].requests) : '–'}</td>
@@ -133,7 +138,7 @@ export default function ClientsPage() {
                 </tr>
                 {open === key && rec && (
                   <tr>
-                    <td colSpan={12} className="border-t border-zinc-800/70 bg-zinc-900/40 p-4">
+                    <td colSpan={13} className="border-t border-zinc-800/70 bg-zinc-900/40 p-4">
                       <ManageClient key={rec.revision} c={rec} onDone={reload} />
                     </td>
                   </tr>

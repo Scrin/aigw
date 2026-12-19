@@ -24,12 +24,21 @@ type State struct {
 	LastSuccess time.Time
 	// Static is set for a backend with discovery off.
 	Static bool
-	// ForwardUnknown passes models that aren't listed through to the backend.
+	// ForwardUnknown passes models that aren't listed through to the backend, when the filter lets them through.
 	ForwardUnknown bool
+	// Include and Exclude are the backend's filter (discovery.include and exclude): the models it serves, in every
+	// mode. A discovered list is filtered before it's published; a forwarded name is checked against them.
+	Include, Exclude []string
 }
 
-// Has reports whether the backend serves a model.
+// Has reports whether the backend lists a model.
 func (s *State) Has(model string) bool { _, ok := s.Models[model]; return ok }
+
+// Serves reports whether a request for a model would reach the backend: the backend lists it, or forwards models it
+// doesn't list and its filter lets this one through. A model it doesn't serve doesn't exist.
+func (s *State) Serves(model string) bool {
+	return s.Has(model) || (s.ForwardUnknown && config.Listed(s.Include, s.Exclude, model))
+}
 
 // Registry holds every backend's state.
 type Registry struct {
@@ -44,7 +53,10 @@ func NewRegistry(cfg *config.Config) *Registry {
 	for i := range cfg.Backends {
 		b := &cfg.Backends[i]
 		s := cfg.Settings(b)
-		st := &State{Models: map[string]api.ModelInfo{}, ForwardUnknown: s.ForwardUnknown, Static: !s.DiscoveryEnabled}
+		st := &State{
+			Models: map[string]api.ModelInfo{}, ForwardUnknown: s.ForwardUnknown, Static: !s.DiscoveryEnabled,
+			Include: s.Include, Exclude: s.Exclude,
+		}
 		if !s.DiscoveryEnabled {
 			st.Ready, st.Up = true, true
 			for _, m := range s.Models {

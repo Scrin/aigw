@@ -194,6 +194,9 @@ func (d *Directory) Enabled() bool { return d.o.Store != nil && d.o.Editable }
 // toConfig is a store client as the config has clients.
 func toConfig(k store.Client) config.Client {
 	c := config.Client{Name: k.Name, Backends: k.Backends}
+	if k.ModelsInclude != nil || k.ModelsExclude != nil {
+		c.Models = &config.ModelFilter{Include: k.ModelsInclude, Exclude: k.ModelsExclude}
+	}
 	for _, t := range k.Tokens {
 		c.BearerTokenHashes = append(c.BearerTokenHashes, t.Hash)
 	}
@@ -378,16 +381,24 @@ func exportYAML(c config.Client) (string, error) {
 	type costs struct {
 		Responses bool `yaml:"responses"`
 	}
+	type models struct {
+		Include []string `yaml:"include,omitempty"`
+		Exclude []string `yaml:"exclude,omitempty"`
+	}
 	type out struct {
 		Name              string     `yaml:"name"`
 		BearerTokenHashes []string   `yaml:"bearer_token_hashes,omitempty"`
 		Basic             *basic     `yaml:"basic,omitempty"`
 		Backends          []string   `yaml:"backends,omitempty"`
+		Models            *models    `yaml:"models,omitempty"`
 		MaxRequestBody    string     `yaml:"max_request_body,omitempty"`
 		Streaming         *streaming `yaml:"streaming,omitempty"`
 		Costs             *costs     `yaml:"costs,omitempty"`
 	}
 	o := out{Name: c.Name, BearerTokenHashes: c.BearerTokenHashes, Backends: c.Backends}
+	if c.Models != nil {
+		o.Models = &models{Include: c.Models.Include, Exclude: c.Models.Exclude}
+	}
 	if c.Basic != nil {
 		o.Basic = &basic{c.Basic.Username, c.Basic.PasswordHash}
 	}
@@ -417,6 +428,8 @@ type Input struct {
 	Enabled     bool
 	// Backends are the backends it may use; nil is every one.
 	Backends []string
+	// Models are the models it may use, include and exclude set together; nil is every model.
+	Models *config.ModelFilter
 	// MaxRequestBody and SeesCosts are nil to inherit the global setting; ForwardUsage "" to inherit.
 	MaxRequestBody *int64
 	ForwardUsage   string
@@ -426,7 +439,7 @@ type Input struct {
 func (in Input) has(field string) bool { return slices.Contains(in.Set, field) }
 
 // The fields an Input can set.
-var Fields = []string{"description", "enabled", "backends", "max_request_body", "forward_usage", "sees_costs"}
+var Fields = []string{"description", "enabled", "backends", "models", "max_request_body", "forward_usage", "sees_costs"}
 
 // TokenInput is a token as an admin gives it: the token itself, or its hash (sha256:…, from aigw token).
 type TokenInput struct {
@@ -517,6 +530,9 @@ func (d *Directory) check(k store.Client) error {
 			return fail(KindInvalid, "label: is longer than store.clients.max_description (%d)", lim.MaxDescription)
 		}
 	}
+	if err := d.patternBounds(k.ModelsInclude, k.ModelsExclude); err != nil {
+		return err
+	}
 	c := toConfig(k)
 	if err := d.cfg.CheckStoreClient(&c); err != nil {
 		return &Error{Kind: KindInvalid, Err: err}
@@ -547,6 +563,36 @@ func (d *Directory) check(k store.Client) error {
 	}
 	if sharesCredentials(c, tokens, users, move) {
 		return fail(KindInvalid, "credentials: a token or username that another client uses can't be used again")
+	}
+	return nil
+}
+
+// patternBounds bounds a client's model patterns as the web UI keeps them: how many, and how long each is.
+func (d *Directory) patternBounds(include, exclude []string) error {
+	lim := d.cfg.Store.Clients
+	if n := len(include) + len(exclude); n > lim.MaxModelPatterns {
+		return fail(KindInvalid, "models: a client may have at most %d patterns (store.clients.max_model_patterns); this has %d", lim.MaxModelPatterns, n)
+	}
+	for _, p := range append(slices.Clone(include), exclude...) {
+		if utf8.RuneCountInString(p) > lim.MaxDescription {
+			return fail(KindInvalid, "models: a pattern is longer than store.clients.max_description (%d characters)", lim.MaxDescription)
+		}
+	}
+	return nil
+}
+
+// CheckRestriction checks what a draft client may use, its backends and its models, with exactly the checks a save
+// runs on them: the web UI's preview refuses what a save would, with the same words.
+func (d *Directory) CheckRestriction(backends []string, models *config.ModelFilter) error {
+	var include, exclude []string
+	if models != nil {
+		include, exclude = models.Include, models.Exclude
+	}
+	if err := d.patternBounds(include, exclude); err != nil {
+		return err
+	}
+	if err := d.cfg.CheckClientRestriction(backends, models); err != nil {
+		return &Error{Kind: KindInvalid, Err: err}
 	}
 	return nil
 }
@@ -600,6 +646,16 @@ func apply(k *store.Client, in Input, all bool) {
 	}
 	if all || in.has("backends") {
 		k.Backends = in.Backends
+	}
+	if all || in.has("models") {
+		k.ModelsInclude, k.ModelsExclude = nil, nil
+		if in.Models != nil {
+			k.ModelsInclude, k.ModelsExclude = in.Models.Include, in.Models.Exclude
+			if k.ModelsInclude == nil && k.ModelsExclude == nil {
+				// A restriction with no lists stays one, so the check refuses it rather than keeping no restriction.
+				k.ModelsExclude = []string{}
+			}
+		}
 	}
 	if all || in.has("max_request_body") {
 		k.MaxRequestBody = in.MaxRequestBody

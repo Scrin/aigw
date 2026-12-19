@@ -205,7 +205,7 @@ backends:
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.metrics.Init(metrics.Bounds{APIs: APIs(reg), Backends: h.registry.Names(), Clients: map[string][]string{}})
+	h.metrics.Init(metrics.Bounds{APIs: APIs(reg), Backends: h.registry.Names(), Clients: map[string]config.Access{}})
 	var clientSet func() *config.ClientSet
 	if o.clientSet != nil {
 		clientSet = func() *config.ClientSet { return o.clientSet(cfg) }

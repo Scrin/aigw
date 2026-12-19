@@ -28,15 +28,15 @@ var t0 = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 const testConfig = `
 clients:
   - { name: agent, bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa"] }
-  - { name: restricted, bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000ab"], backends: [ollama], capture_content: SPAN_ONLY }
+  - { name: restricted, bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000ab"], backends: [ollama], capture_content: SPAN_ONLY, models: { exclude: ["ollama/bge-m3*"] } }
 metrics: { auth: none }
 backends:
   - name: ollama
     apis: { openai: { base_url: "http://ollama.example.com:11434/v1" } }
-    discovery: { enabled: false, models: [gemma4:e2b, bge-m3:567m] }
+    discovery: { enabled: false, models: [gemma4:e2b, bge-m3:567m], include: ["gemma4:*", "bge-m3:*"] }
   - name: vllm
     apis: { openai: { base_url: "https://vllm.example.com/v1" } }
-    discovery: { enabled: false, unknown_models: forward }
+    discovery: { enabled: false, unknown_models: forward, exclude: ["*-base"] }
 aliases:
   - { name: chat, target: ollama/gemma4:e2b }
 ui:
@@ -532,8 +532,11 @@ func TestGolden(t *testing.T) {
 	f.hub.ShuttingDown(true)
 	f.hub.SetClients([]ClientView{
 		{Name: "agent", CaptureContent: "inherit", Source: "file", Enabled: true},
-		{Name: "restricted", Backends: []string{"ollama"}, CaptureContent: "SPAN_ONLY", Source: "file", Enabled: true},
-		{Name: "ci", Backends: []string{"ollama"}, CaptureContent: "inherit", Source: "store", Enabled: false, Description: "the CI pipeline"},
+		{Name: "restricted", Backends: []string{"ollama"}, Models: &ModelsView{Exclude: []string{"ollama/bge-m3*"}}, CaptureContent: "SPAN_ONLY", Source: "file", Enabled: true},
+		{
+			Name: "ci", Backends: []string{"ollama"}, Models: &ModelsView{Include: []string{"ollama/gemma*", "vllm/qwen3*"}, Exclude: []string{"*/*-base"}},
+			CaptureContent: "inherit", Source: "store", Enabled: false, Description: "the CI pipeline",
+		},
 		{Name: "old", CaptureContent: "inherit", Source: "store", Enabled: true, HeldBack: "invalid"},
 	})
 	f.hub.Frame(false)

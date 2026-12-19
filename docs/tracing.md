@@ -56,7 +56,8 @@ for the events, and make sure no backend's or client's `capture_content` lowers 
 1. **SERVER** `POST /v1/chat/completions`: `http.request.method`, `http.route`, `http.response.status_code`,
    `url.path`, `client.address` (the socket's, or `X-Forwarded-For`'s from a trusted proxy), `user_agent.original`,
    and aigw's `aigw.client`, `aigw.api`, `aigw.model` and `aigw.alias.name` ([below](#aliases)). A refusal records its
-   real reason in `error.type`, e.g. `backend_not_allowed`, though the client got a plain 404; `store_unavailable`
+   real reason in `error.type`, e.g. `backend_not_allowed` or `model_not_allowed`, though the client got a plain 404
+   ([restricting models](configuration.md#restricting-models)); `store_unavailable`
    while a configured store is down, and `auth_superseded` for a credential that checked out just as an admin deleted
    or disabled its client.
 2. **CLIENT** `chat gemma4:e2b` (`{gen_ai.operation.name} {gen_ai.request.model}`): the GenAI inference span for the

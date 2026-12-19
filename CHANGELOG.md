@@ -3,6 +3,62 @@
 What each release of aigw changed. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor
 version may change configuration or metrics, and its entry here says how.
 
+## 0.4.0
+
+Model restrictions: a backend can serve only some of the models it lists, and a client can be restricted to some of
+the models it could use, each with an allowlist, a blocklist or both. A model a restriction leaves out doesn't exist
+for whoever it binds. Configs without restrictions behave as before; one with a backend filter on a forwarding or
+static backend may refuse or route differently, as the settings below say.
+
+### Restricting models
+
+- **Clients' models** (`clients[].models.include` and `exclude`, in the file or for clients made in the web UI):
+  `<backend>/<model>` patterns, the backend part a name or a glob (`*/llama*`), the model part matched as
+  `discovery.include` matches. A model the restriction leaves out isn't in `/v1/models`; calling or looking it up gets
+  the same 404 `model_not_found` as a model no backend has, and a 503 like any other name while its backend's first
+  discovery hasn't succeeded; an alias to it is invisible. An allowlist covers every backend the client may use. A
+  pattern for a backend the client's `backends` leave out is kept, and applies once the backend is allowed again.
+- **Backends' filters hold everywhere:** `discovery.include` and `exclude` now bound the names a backend with
+  `unknown_models: forward` forwards, and must agree with a static model list.
+- **Fail closed:** a pattern without a backend part, an invalid glob, a backend part naming no configured backend,
+  `models` with no patterns and an `include` with none are refused; a client made in the web UI that no longer passes
+  (a backend it names removed from the file) is held back.
+- **The web UI:** the Clients page shows each client's patterns, a pattern for a backend the client may not use struck
+  through as inactive; admins edit those of the clients made in the UI, with a preview of the models a draft leaves
+  and a warning on a pattern that matches none, as a misspelt model's name does. The Backends page shows each
+  backend's filter. The admin API takes `models` on `POST` and `PATCH clients`, and `POST clients/preview-models`
+  answers what a draft leaves, changing nothing. Export writes the `models` block.
+
+### Store
+
+- Schema version 4 adds the clients' model patterns; clients kept before it have none. The store is copied to
+  `<path>.before-v4` before the migration: going back to 0.3.0 means putting that copy back.
+
+### Settings
+
+- New: `clients[].models.include`, `clients[].models.exclude`, `store.clients.max_model_patterns` (100).
+  `store.clients.max_description` also bounds a model pattern's length.
+- Changed: a backend with `unknown_models: forward` no longer forwards a name its `discovery.include`/`exclude` leave
+  out (`unknown_model`, 404), and an alias targeting such a name fails `check-config`. A static model list
+  (`discovery.enabled: false`) holding a model `include`/`exclude` leave out, and `discovery.include` with no entries
+  (`[]`, or every entry commented out), which allowed every model, fail `check-config`.
+
+### Metrics and logs
+
+- `aigw_request_rejections_total`'s `reason` gains `model_not_allowed` (a client's restriction; `unknown_model` stays
+  the reason for a backend's filter), and so do `error.type` on the SERVER span and the request line's `outcome`.
+  `aigw_ui_actions_total`'s `action` gains `models_preview`.
+- A client's zero series for an alias exist only if it may use the alias's target, its model as well as its backend:
+  an alias a client's restriction hides gets none, as one on a backend it may not use already didn't.
+
+### Known limitations
+
+- On a backend with `unknown_models: forward`, a name the backend doesn't have is forwarded and answered by the
+  backend, in its own words, while a name a restriction leaves out gets aigw's 404: a client of that backend can tell
+  the two apart. List the backend's models where that matters.
+- Only clients' restrictions can be edited in the web UI; backends, their filters included, and aliases stay in the
+  config file.
+
 ## 0.3.0
 
 An optional store, where aigw can keep state across restarts: the web UI's live view and logins, and clients that

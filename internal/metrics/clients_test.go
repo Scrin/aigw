@@ -14,7 +14,7 @@ func TestClientsChanged(t *testing.T) {
 	cfg.Backends = []config.Backend{{Name: "b"}}
 	m := New(cfg)
 	m.Init(Bounds{
-		Clients: map[string][]string{"file": {"b"}}, Backends: []string{"b"}, APIs: []string{"openai_chat_completions"},
+		Clients: map[string]config.Access{"file": {Backends: []string{"b"}}}, Backends: []string{"b"}, APIs: []string{"openai_chat_completions"},
 		InferenceAPIs: []string{"openai_chat_completions"}, ModelAPIs: []string{"openai_chat_completions"},
 	})
 	reg := m.Registry()

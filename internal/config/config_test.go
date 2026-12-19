@@ -293,7 +293,7 @@ func TestAliases(t *testing.T) {
     discovery: { enabled: false, models: [m1] }
   - name: open
     apis: { openai: { base_url: "http://open.example.com/v1" } }
-    discovery: { include: [only-this], unknown_models: forward }
+    discovery: { exclude: [blocked*], unknown_models: forward }
 `
 	base := minimal + backends
 	cfg := mustParse(t, base+`aliases:
@@ -322,6 +322,7 @@ func TestAliases(t *testing.T) {
 		"{ name: chat, target: legacy/m2 }":                                      `backend legacy doesn't list "m2" (discovery.models) and doesn't forward unknown models`,
 		"{ name: chat, target: vllm/Llama-3 }":                                   `backend vllm's discovery filter (include/exclude) leaves out "Llama-3"`,
 		"{ name: chat, target: vllm/Qwen/Qwen3-8B-base }":                        `leaves out "Qwen/Qwen3-8B-base"`,
+		"{ name: chat, target: open/blocked-1 }":                                 `backend open's discovery filter (include/exclude) leaves out "blocked-1"`,
 		"{ name: chat }":                                                         `aliases[chat].target: "" isn't <backend>/<model>`,
 		"{ name: chat, target: ollama/a }\n  - { name: chat, target: ollama/b }": `alias "chat" is defined twice (aliases[0] and aliases[1])`,
 	} {

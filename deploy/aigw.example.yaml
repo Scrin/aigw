@@ -59,6 +59,8 @@ clients:
       username: chat-ui
       password_hash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmE"
     backends: [ollama]             # may use only these; an empty list is an error
+    models:                        # and of their models, none of these (include: [...] would allow only those)
+      exclude: ["ollama/qwen3*"]   # <backend>/<model> globs; a refused model answers as a missing one
     capture_content: SPAN_AND_EVENT   # wins over the backend's and the global setting
     max_request_body: 64MiB        # this client sends images
     streaming: { forward_usage: always }
@@ -141,7 +143,7 @@ backends:
     discovery:                     # a backend without /v1/models
       enabled: false
       models: [some-model]
-      # unknown_models: forward    # or pass any model name through
+      # unknown_models: forward    # or pass any model name through (include/exclude bound those too)
 
 aliases:                           # model names that resolve to a <backend>/<model>; every signal records the real model
   - name: chat                     # a stable name, repointed here without touching clients
@@ -175,7 +177,8 @@ costs:
 #     enabled: false
 #     max_clients: 1000
 #     max_tokens: 10
-#     max_description: 500
+#     max_description: 500         # also the longest model pattern
+#     max_model_patterns: 100      # model patterns per client, include and exclude together
 #     audit_max_age: 8760h         # how long the audit of changes is kept
 
 telemetry:

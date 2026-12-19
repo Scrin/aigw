@@ -139,15 +139,16 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 			case !s.DiscoveryEnabled:
 				listing = "static: on the backend's model list"
 			}
-			for _, c := range cfg.Clients {
-				if c.Backends == nil || slices.Contains(c.Backends, bName) {
-					clients = append(clients, c.Name)
+			_, model, _ := a.Split()
+			for i := range cfg.Clients {
+				if cfg.ClientSettings(&cfg.Clients[i]).Access().Allows(bName, model) {
+					clients = append(clients, cfg.Clients[i].Name)
 				}
 			}
 		}
 		usable := strings.Join(clients, ", ")
 		if usable == "" {
-			usable = "(none: no client may use backend " + bName + ")"
+			usable = "(none: no client may use backend " + bName + " or this model on it)"
 		}
 		price := "(none: no price entry matches; a cost the backend reports is used)"
 		if b := cfg.backend(bName); b != nil {
@@ -237,6 +238,9 @@ func flatten(v reflect.Value, prefix string, f func(key string, v reflect.Value)
 
 // format writes a value as the config file would, masking hashes.
 func format(key string, v reflect.Value) string {
+	if key == "models" && v.Kind() == reflect.Pointer && v.IsNil() {
+		return "(every model)"
+	}
 	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return "(unset)"

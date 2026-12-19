@@ -217,6 +217,9 @@ export interface BackendView {
   static: boolean
   forward_unknown: boolean
   models: string[]
+  /** The backend's filter (discovery.include and exclude): the models it serves, a forwarded name included. */
+  include?: string[]
+  exclude?: string[]
   last_success?: string
   last_poll?: PollView
 }
@@ -228,10 +231,19 @@ export interface AliasView {
   available: boolean
 }
 
+/** A client's model restriction: <backend>/<model> patterns a model must match one of (any, without include) and
+ * none of which it may match. */
+export interface ModelsView {
+  include?: string[]
+  exclude?: string[]
+}
+
 export interface ClientView {
   name: string
   /** null: every backend. */
   backends: string[] | null
+  /** null: every model. */
+  models: ModelsView | null
   capture_content: string
   /** file: the config file; store: made in this UI. */
   source: 'file' | 'store'
@@ -254,6 +266,8 @@ export interface ClientRecord {
   enabled: boolean
   description?: string
   backends: string[] | null
+  /** Left out: every model. */
+  models?: ModelsView
   max_request_body?: number
   forward_usage?: string
   sees_costs?: boolean
@@ -267,6 +281,22 @@ export interface ClientRecord {
   updated_by?: string
   tokens?: TokenRecord[]
   basic_username?: string
+}
+
+/** What a draft restriction would leave a client, from the backends' lists as they stand. */
+export interface ModelsPreview {
+  /** What the client's /v1/models would list. */
+  visible: { id: string; alias?: boolean }[]
+  backends: { name: string; may_use: boolean; ready: boolean; forwards: boolean; listed: number; allowed: number }[]
+  /** Each pattern's matches among the listed models of the backends it names (null while one isn't discovered);
+   * inactive for a backend the draft may not use; forwards when a backend it names forwards names it doesn't list. */
+  patterns: {
+    list: 'include' | 'exclude'
+    pattern: string
+    matches: number | null
+    inactive?: boolean
+    forwards?: boolean
+  }[]
 }
 
 export interface TokenRecord {

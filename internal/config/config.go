@@ -168,10 +168,18 @@ type Client struct {
 	BearerTokenHashes []string         `yaml:"bearer_token_hashes"`
 	Basic             *Basic           `yaml:"basic"`
 	Backends          []string         `yaml:"backends"`
+	Models            *ModelFilter     `yaml:"models"`
 	CaptureContent    string           `yaml:"capture_content"`
 	MaxRequestBody    *ByteSize        `yaml:"max_request_body"`
 	Streaming         *ClientStreaming `yaml:"streaming"`
 	Costs             *ClientCosts     `yaml:"costs"`
+}
+
+// ModelFilter is a client's model restriction: patterns <backend>/<model> a model must match one of (any model, when
+// there are none) and none of which it may match. A model it leaves out doesn't exist for the client.
+type ModelFilter struct {
+	Include []string `yaml:"include"`
+	Exclude []string `yaml:"exclude"`
 }
 
 // ClientCosts overrides the cost settings for one client.
@@ -525,9 +533,12 @@ type StoreClients struct {
 	Enabled bool `yaml:"enabled"`
 	// MaxClients bounds the store's clients, and with them the metrics' series.
 	MaxClients int `yaml:"max_clients"`
-	// MaxTokens bounds one client's tokens; MaxDescription its description, in characters.
+	// MaxTokens bounds one client's tokens; MaxDescription its description, token labels and model patterns, in
+	// characters.
 	MaxTokens      int `yaml:"max_tokens"`
 	MaxDescription int `yaml:"max_description"`
+	// MaxModelPatterns bounds one client's model patterns, include and exclude together.
+	MaxModelPatterns int `yaml:"max_model_patterns"`
 	// AuditMaxAge is how long the audit of changes to clients is kept.
 	AuditMaxAge Duration `yaml:"audit_max_age"`
 }
@@ -759,6 +770,9 @@ func Default() *Config {
 				MaxTokens: 10,
 				// A sentence or two about who uses the client.
 				MaxDescription: 500,
+				// Far above a hand-kept list, and a bound on the matching each of the client's requests and model
+				// lists does.
+				MaxModelPatterns: 100,
 				// A year of who changed what, the period audits usually ask about.
 				AuditMaxAge: Duration(365 * 24 * time.Hour),
 			},
@@ -788,16 +802,17 @@ func Parse(b []byte) (*Config, error) {
 	if err := dec.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("decoding: %w", err)
 	}
-	if err := errors.Join(emptyClientBackends(b), cfg.Validate()); err != nil {
+	if err := errors.Join(emptyRestrictions(b), cfg.Validate()); err != nil {
 		return nil, err
 	}
 	return cfg, nil
 }
 
-// emptyClientBackends finds clients whose backends key is there but empty: a YAML null, as when every entry is
-// commented out. It decodes to no list, the same as leaving the key out, which allows every backend: a restriction
-// would fail open. The decoded config can't tell the two apart, so this reads the document itself.
-func emptyClientBackends(b []byte) error {
+// emptyRestrictions finds restrictions whose key is there but empty: a YAML null, as when every entry is commented
+// out. It decodes to no list, the same as leaving the key out, which allows everything: a restriction would fail
+// open. The decoded config can't tell the two apart, so this reads the document itself. It covers a client's
+// backends, models and models.include, and a backend's discovery.include.
+func emptyRestrictions(b []byte) error {
 	var root yaml.Node
 	_ = yaml.Unmarshal(b, &root) // the strict decoder has already accepted the document
 	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
@@ -806,30 +821,51 @@ func emptyClientBackends(b []byte) error {
 	doc := root.Content[0]
 	var errs []error
 	for i := 0; i+1 < len(doc.Content); i += 2 {
-		if doc.Content[i].Value != "clients" || doc.Content[i+1].Kind != yaml.SequenceNode {
+		list := doc.Content[i].Value
+		if (list != "clients" && list != "backends") || doc.Content[i+1].Kind != yaml.SequenceNode {
 			continue
 		}
-		for j, cl := range doc.Content[i+1].Content {
-			if cl.Kind != yaml.MappingNode {
+		for j, item := range doc.Content[i+1].Content {
+			if item.Kind != yaml.MappingNode {
 				continue
 			}
-			key, empty := fmt.Sprintf("clients[%d]", j), false
-			for k := 0; k+1 < len(cl.Content); k += 2 {
-				switch cl.Content[k].Value {
-				case "name":
-					if cl.Content[k+1].Value != "" {
-						key = "clients[" + cl.Content[k+1].Value + "]"
-					}
-				case "backends":
-					empty = cl.Content[k+1].ShortTag() == "!!null"
-				}
+			key := fmt.Sprintf("%s[%d]", list, j)
+			if name := mapValue(item, "name"); name != nil && name.Value != "" {
+				key = list + "[" + name.Value + "]"
 			}
-			if empty {
+			empty := func(n *yaml.Node) bool { return n != nil && n.ShortTag() == "!!null" }
+			if list == "backends" {
+				if d := mapValue(item, "discovery"); d != nil && empty(mapValue(d, "include")) {
+					errs = append(errs, fmt.Errorf("%s.discovery.include: has no entries, which would allow every model: list the models the backend serves, or remove the key", key))
+				}
+				continue
+			}
+			if empty(mapValue(item, "backends")) {
 				errs = append(errs, fmt.Errorf("%s.backends: has no entries, which would allow every backend: list the backends the client may use, or remove the key to allow every one", key))
+			}
+			m := mapValue(item, "models")
+			switch {
+			case empty(m):
+				errs = append(errs, fmt.Errorf("%s.models: has no entries, which would allow every model: list include or exclude patterns, or remove the key", key))
+			case m != nil && empty(mapValue(m, "include")):
+				errs = append(errs, fmt.Errorf("%s.models.include: has no entries, which would allow every model: list the patterns the client may use, or remove the key", key))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// mapValue is the value of a key in a YAML mapping, or nil when it isn't one or lacks the key.
+func mapValue(n *yaml.Node, key string) *yaml.Node {
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for k := 0; k+1 < len(n.Content); k += 2 {
+		if n.Content[k].Value == key {
+			return n.Content[k+1]
+		}
+	}
+	return nil
 }
 
 // ResolvePath returns the config file to read: the flag's value, else AIGW_CONFIG, else the default path.

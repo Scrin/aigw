@@ -800,11 +800,39 @@ func (x *exercise) admin() {
 	x.faulty.FailClientWrites(errors.New("disk full"))
 	x.expect("a change the store can't write", do(asAdmin, "PATCH", "/clients/ci", `{"revision":7,"description":"x"}`), 503)
 	x.faulty.FailClientWrites(nil)
+	x.models(do)
 	x.expect("the audit", do(asAdmin, "GET", "/audit", ""), 200)
 	// A client that made no calls is deleted: a deleted client's series go, and with them its calls' counts, which the
 	// live view keeps.
 	x.expect("another client", do(asAdmin, "POST", "/clients", `{"name":"tmp","token":{"token":"aigw_tmp"}}`), 201)
 	x.expect("delete", do(asAdmin, "DELETE", "/clients/tmp?revision=1", "{}"), 204)
+}
+
+// models restricts the client the admin made to some of its backend's models: the preview of the draft shows exactly
+// what the client's model list holds once it's saved, and a model the restriction leaves out answers as a missing one.
+func (x *exercise) models(do func(h map[string]string, method, path, body string) int) {
+	const draft = `"backends":["main"],"models":{"exclude":["main/e1"]}`
+	x.expect("a viewer's preview", do(asViewer, "POST", "/clients/preview-models", `{}`), 403)
+	x.expect("an invalid preview", do(asAdmin, "POST", "/clients/preview-models", `{"models":{"exclude":["nowhere/x"]}}`), 400)
+	c, body := x.uiBody("POST", "/ui/api/clients/preview-models", "{"+draft+"}", asAdmin)
+	x.expect("a preview", c, 200)
+	var preview struct {
+		Visible []struct{ ID string } `json:"visible"`
+	}
+	_ = json.Unmarshal([]byte(body), &preview)
+	x.expect("a restriction", do(asAdmin, "PATCH", "/clients/ci", `{"revision":7,`+draft+`}`), 200)
+	c, body = x.do("GET", "/v1/models", bearer("aigw_ci2"), "", nil)
+	var list struct {
+		Data []struct{ ID string } `json:"data"`
+	}
+	_ = json.Unmarshal([]byte(body), &list)
+	if c != 200 || len(list.Data) == 0 || fmt.Sprint(list.Data) != fmt.Sprint(preview.Visible) {
+		x.t.Errorf("the preview showed %v; the saved client's list is %v (%d)", preview.Visible, list.Data, c)
+	}
+	c, _ = x.chat(bearer("aigw_ci2"), "main/e1", "")
+	x.expect("model_not_allowed", c, 404)
+	c, _ = x.chat(bearer("aigw_ci2"), "main/m1", "")
+	x.expect("a model the restriction lets through", c, 200)
 }
 
 // kept makes the kept view's saves fail until more requests wait than the ring holds, so the oldest are dropped, then

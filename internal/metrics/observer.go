@@ -3,7 +3,6 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
 	"strconv"
 	"time"
 
@@ -18,8 +17,8 @@ var _ observe.All = (*Metrics)(nil)
 
 // Bounds are what the config and the code bound the labels by, for creating every series at zero at startup.
 type Bounds struct {
-	// Clients are the client names, and for each the backends it may use.
-	Clients map[string][]string
+	// Clients are the client names, and for each what it may use: its backends and its models.
+	Clients map[string]config.Access
 	// Backends are the backend names.
 	Backends []string
 	// APIs are the inbound API endpoints, as aigw_api labels them; InferenceAPIs the inference endpoints among them, and
@@ -37,13 +36,13 @@ type Bounds struct {
 	StoreClients bool
 }
 
-// AliasBound is an alias and its target's backend.
+// AliasBound is an alias and its target's backend and model.
 type AliasBound struct {
-	Name, Backend string
+	Name, Backend, Model string
 }
 
-// aliasReasons are the refusals that can follow an alias's resolution. A client that may not use its backend never
-// resolves it: the alias is invisible to that client.
+// aliasReasons are the refusals that can follow an alias's resolution. A client that may not use its target, the
+// backend or the model, never resolves it: the alias is invisible to that client.
 var aliasReasons = []string{"backend_unavailable", "unknown_model", "no_translator", "bad_request"}
 
 // Init creates every series whose labels the bounds fix, at zero.
@@ -68,8 +67,8 @@ func (m *Metrics) Init(b Bounds) {
 	}
 	m.clientsMu.Lock()
 	m.bounds, m.known = b, map[string][]string{}
-	for client, backends := range b.Clients {
-		m.initClient(client, backends)
+	for client, access := range b.Clients {
+		m.initClient(client, access)
 	}
 	m.clientsMu.Unlock()
 	for _, a := range b.Aliases {
@@ -484,8 +483,12 @@ func (m *Metrics) StoreRefused(surface string) { m.storeRefused.WithLabelValues(
 
 // initClient creates a client's series at zero: its refusals, and its requests and requests in flight on the backends
 // it may use and through the aliases it can reach. Under m.clientsMu.
-func (m *Metrics) initClient(client string, backends []string) {
+func (m *Metrics) initClient(client string, access config.Access) {
 	b := m.bounds
+	backends := access.Backends
+	if backends == nil {
+		backends = b.Backends
+	}
 	m.known[client] = backends
 	for _, api := range b.APIs {
 		for _, reason := range observe.RejectionReasons {
@@ -500,9 +503,10 @@ func (m *Metrics) initClient(client string, backends []string) {
 			}
 		}
 	}
-	// An alias's requests can only reach its target's backend, and only the reasons that follow resolution apply.
+	// An alias's requests can only reach its target's backend, and only the reasons that follow resolution apply. An
+	// alias whose target the client may not use is invisible to it.
 	for _, a := range b.Aliases {
-		if !slices.Contains(backends, a.Backend) {
+		if !access.Allows(a.Backend, a.Model) {
 			continue
 		}
 		alias := m.alias(a.Name)
@@ -532,13 +536,9 @@ func (m *Metrics) ClientsChanged(set *config.ClientSet) {
 	now := map[string]bool{}
 	for _, c := range set.Clients {
 		now[c.Name] = true
-		backends, _ := set.Settings(c.Name)
-		allowed := backends.Backends
-		if allowed == nil {
-			allowed = m.bounds.Backends
-		}
 		if _, ok := m.known[c.Name]; !ok {
-			m.initClient(c.Name, allowed)
+			s, _ := set.Settings(c.Name)
+			m.initClient(c.Name, s.Access())
 		}
 	}
 	for name := range m.known {

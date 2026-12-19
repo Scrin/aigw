@@ -86,6 +86,7 @@ type clientJSON struct {
 	Enabled        bool        `json:"enabled"`
 	Description    string      `json:"description,omitempty"`
 	Backends       []string    `json:"backends"`
+	Models         *modelsJSON `json:"models,omitempty"`
 	MaxRequestBody *int64      `json:"max_request_body,omitempty"`
 	ForwardUsage   string      `json:"forward_usage,omitempty"`
 	SeesCosts      *bool       `json:"sees_costs,omitempty"`
@@ -101,6 +102,19 @@ type clientJSON struct {
 	BasicUsername  string      `json:"basic_username,omitempty"`
 }
 
+// modelsJSON is a client's model restriction: its include and exclude patterns.
+type modelsJSON struct {
+	Include []string `json:"include,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
+}
+
+func modelsOf(f *config.ModelFilter) *modelsJSON {
+	if f == nil {
+		return nil
+	}
+	return &modelsJSON{Include: f.Include, Exclude: f.Exclude}
+}
+
 type tokenJSON struct {
 	ID        string    `json:"id"`
 	Label     string    `json:"label,omitempty"`
@@ -110,7 +124,10 @@ type tokenJSON struct {
 
 func toJSON(e clients.Entry, admin bool) clientJSON {
 	c := e.Client
-	out := clientJSON{Name: e.Name, Source: e.Source, Enabled: true, Backends: c.Backends, CaptureContent: c.CaptureContent, HeldBack: e.HeldBack}
+	out := clientJSON{
+		Name: e.Name, Source: e.Source, Enabled: true, Backends: c.Backends, Models: modelsOf(c.Models),
+		CaptureContent: c.CaptureContent, HeldBack: e.HeldBack,
+	}
 	if c.MaxRequestBody != nil {
 		n := int64(*c.MaxRequestBody)
 		out.MaxRequestBody = &n
@@ -151,12 +168,13 @@ func (a *API) listClients(w http.ResponseWriter, _ *http.Request, v Viewer) {
 }
 
 // clientBody is a client as an admin sends it. A key left out leaves the field as it is; null sets it back to its
-// default (every backend, the global setting).
+// default (every backend, every model, the global setting).
 type clientBody struct {
 	Name           string          `json:"name"`
 	Description    *string         `json:"description"`
 	Enabled        *bool           `json:"enabled"`
 	Backends       json.RawMessage `json:"backends"`
+	Models         json.RawMessage `json:"models"`
 	MaxRequestBody json.RawMessage `json:"max_request_body"`
 	ForwardUsage   *string         `json:"forward_usage"`
 	SeesCosts      json.RawMessage `json:"sees_costs"`
@@ -199,12 +217,18 @@ func (b clientBody) input() (clients.Input, error) {
 		set("enabled")
 	}
 	if b.Backends != nil {
-		if !bytes.Equal(b.Backends, []byte("null")) {
-			if err := json.Unmarshal(b.Backends, &in.Backends); err != nil || in.Backends == nil {
-				return in, errors.New("backends: a list of backends' names, or null for every backend")
-			}
+		var err error
+		if in.Backends, err = parseBackends(b.Backends); err != nil {
+			return in, err
 		}
 		set("backends")
+	}
+	if b.Models != nil {
+		var err error
+		if in.Models, err = parseModels(b.Models); err != nil {
+			return in, err
+		}
+		set("models")
 	}
 	if b.MaxRequestBody != nil {
 		if !bytes.Equal(b.MaxRequestBody, []byte("null")) {
@@ -231,6 +255,43 @@ func (b clientBody) input() (clients.Input, error) {
 		set("sees_costs")
 	}
 	return in, nil
+}
+
+// parseBackends reads a client's backends as an admin sends them: a list of names, or null for every backend.
+func parseBackends(raw json.RawMessage) ([]string, error) {
+	if raw == nil || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return nil, errors.New("backends: a list of backends' names, or null for every backend")
+	}
+	return out, nil
+}
+
+// parseModels reads a client's model restriction as an admin sends it: an object with include and exclude lists of
+// <backend>/<model> patterns (a list left out or null is none), or null for every model.
+func parseModels(raw json.RawMessage) (*config.ModelFilter, error) {
+	if raw == nil || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	var m config.ModelFilter
+	var body struct {
+		Include *[]string `json:"include"`
+		Exclude *[]string `json:"exclude"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		return nil, errors.New(`models: {"include": [...], "exclude": [...]} with <backend>/<model> patterns, or null for every model`)
+	}
+	if body.Include != nil {
+		m.Include = *body.Include
+	}
+	if body.Exclude != nil {
+		m.Exclude = *body.Exclude
+	}
+	return &m, nil
 }
 
 func (a *API) createClient(w http.ResponseWriter, r *http.Request, v Viewer) {

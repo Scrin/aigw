@@ -445,6 +445,11 @@
     "source": "default"
   },
   {
+    "key": "store.clients.max_model_patterns",
+    "value": "100",
+    "source": "default"
+  },
+  {
     "key": "store.clients.audit_max_age",
     "value": "8760h0m0s",
     "source": "default"
@@ -672,6 +677,11 @@
   {
     "key": "clients[c].backends",
     "value": "(every backend)",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].models",
+    "value": "(every model)",
     "source": "default"
   },
   {

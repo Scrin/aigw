@@ -73,6 +73,7 @@ export default function BackendsPage() {
           const g: GroupView | undefined = groups.backends[b.name]
           const lat = g?.latency
           const state = !b.ready ? 'not ready' : b.up ? (b.static ? 'static list' : 'up') : 'polls failing'
+          const filtered = (b.include?.length ?? 0) > 0 || (b.exclude?.length ?? 0) > 0
           return (
             <Fragment key={b.name}>
               <tr
@@ -86,7 +87,10 @@ export default function BackendsPage() {
                 <td className={num}>
                   {formatCount(b.models.length)}
                   {b.forward_unknown && (
-                    <span className="text-zinc-500" title="forwards models it doesn't list">
+                    <span
+                      className="text-zinc-500"
+                      title={`forwards models it doesn't list${filtered ? ', if the filter lets them through' : ''}`}
+                    >
                       {' '}
                       +
                     </span>
@@ -139,7 +143,7 @@ export default function BackendsPage() {
                       <Counts title="Retries by what failed" counts={g?.retries} />
                       <Counts title="Outcomes" counts={g?.outcomes} />
                     </div>
-                    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                    <div className="mt-4 grid gap-4 lg:grid-cols-[2fr_1fr_1fr]">
                       <div>
                         <h3 className="mb-1 text-xs text-zinc-500">Models ({formatCount(b.models.length)})</h3>
                         <ul className="columns-2 text-sm">
@@ -158,6 +162,37 @@ export default function BackendsPage() {
                             )
                           })}
                         </ul>
+                      </div>
+                      <div>
+                        <h3 className="mb-1 text-xs text-zinc-500">Model filter</h3>
+                        {!filtered ? (
+                          <p className="text-sm text-zinc-500">
+                            none: every model the backend lists{b.forward_unknown && ', and every name it forwards'}
+                          </p>
+                        ) : (
+                          <ul className="text-sm">
+                            {(b.include?.length ?? 0) > 0 && (
+                              <li>
+                                <span className="text-zinc-500">Only: </span>
+                                <span className="font-mono">{b.include!.join(', ')}</span>
+                              </li>
+                            )}
+                            {(b.exclude?.length ?? 0) > 0 && (
+                              <li>
+                                <span className="text-zinc-500">Never: </span>
+                                <span className="font-mono">{b.exclude!.join(', ')}</span>
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                        {b.forward_unknown && filtered && (
+                          <p className="mt-1 text-xs text-zinc-500">
+                            Names it doesn’t list are forwarded only when the filter lets them through.
+                          </p>
+                        )}
+                        {b.static && (
+                          <p className="mt-1 text-xs text-zinc-500">Its model list is static, from the config file.</p>
+                        )}
                       </div>
                       <div>
                         <h3 className="mb-1 text-xs text-zinc-500">Aliases to it</h3>
