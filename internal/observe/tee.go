@@ -257,3 +257,10 @@ func (t Tee) ClientsHeldBack(reason string, n int) {
 	t.A.ClientsHeldBack(reason, n)
 	t.B.ClientsHeldBack(reason, n)
 }
+
+func (t Tee) SpendingUncounted(client, reason string) {
+	t.A.SpendingUncounted(client, reason)
+	t.B.SpendingUncounted(client, reason)
+}
+
+func (t Tee) SpendingUnsaved(clients int) { t.A.SpendingUnsaved(clients); t.B.SpendingUnsaved(clients) }

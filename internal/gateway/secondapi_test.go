@@ -241,6 +241,9 @@ func TestCoreImportsNoModule(t *testing.T) {
 				if path == "github.com/Scrin/aigw/internal/clients" {
 					t.Errorf("%s imports the client directory; take the set in force as a function", f)
 				}
+				if path == "github.com/Scrin/aigw/internal/spend" {
+					t.Errorf("%s imports the spending ledger; take it as gateway.Spending", f)
+				}
 			}
 		}
 	}

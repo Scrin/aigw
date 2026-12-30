@@ -34,6 +34,18 @@
       "name": "agent",
       "backends": null,
       "models": null,
+      "limits": {
+        "spending": {
+          "daily": {
+            "EUR": 1,
+            "USD": 1.2
+          },
+          "monthly": {
+            "EUR": 20,
+            "USD": 24
+          }
+        }
+      },
       "capture_content": "inherit",
       "source": "file",
       "enabled": true
@@ -48,6 +60,7 @@
           "ollama/bge-m3*"
         ]
       },
+      "limits": null,
       "capture_content": "SPAN_ONLY",
       "source": "file",
       "enabled": true
@@ -430,7 +443,31 @@
             "output": 0,
             "chunks": 0
           }
-        }
+        },
+        "spending": [
+          {
+            "window": "daily",
+            "used": 0.75,
+            "spent": {
+              "EUR": 0.5,
+              "USD": 0.3
+            },
+            "uncounted": 3,
+            "began": "2026-12-09T00:00:00Z",
+            "resets": "2026-12-10T00:00:00Z"
+          },
+          {
+            "window": "monthly",
+            "used": 1.04,
+            "spent": {
+              "EUR": 20.8
+            },
+            "uncounted": 0,
+            "began": "2026-12-01T00:00:00Z",
+            "resets": "2027-01-01T00:00:00Z",
+            "counted_since": "2026-12-08T09:00:00Z"
+          }
+        ]
       },
       "restricted": {
         "requests": 0,

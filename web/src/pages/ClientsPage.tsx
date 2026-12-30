@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react'
 import { Link } from 'react-router'
 import { Badge } from '../components/badges'
 import { ModelPatterns } from '../components/ModelPatterns'
+import { SpendingUse } from '../components/SpendingUse'
 import { ErrorBox, Loading, Panel } from '../components/ui'
 import { num, Table, td } from '../components/Table'
 import { formatAgo, formatCompact, formatCosts, formatCount, formatFull, formatRate, humanise } from '../lib/format'
@@ -45,6 +46,7 @@ export default function ClientsPage() {
         {adding && (
           <div className="mb-4 rounded border border-zinc-800 p-3">
             <NewClient
+              billing={list}
               onDone={() => {
                 setAdding(false)
                 reload()
@@ -65,6 +67,7 @@ export default function ClientsPage() {
             'Refused',
             'Tokens in / out',
             'Cost',
+            'Spending limits',
             'Last seen',
             '',
           ]}
@@ -120,6 +123,15 @@ export default function ClientsPage() {
                     {g ? `${formatCompact(g.tokens.input)} / ${formatCompact(g.tokens.output)}` : '–'}
                   </td>
                   <td className={num}>{g ? formatCosts(g.cost) : '–'}</td>
+                  <td className={td}>
+                    {/* A held-back client spends nothing, and may share its name with the file's, which does. */}
+                    <SpendingUse
+                      client={c.name}
+                      limits={c.limits}
+                      uses={c.held_back ? undefined : g?.spending}
+                      now={now}
+                    />
+                  </td>
                   <td className={td}>{formatAgo(g?.last_seen, now)}</td>
                   <td className={td}>
                     {editable && rec && (
@@ -138,8 +150,8 @@ export default function ClientsPage() {
                 </tr>
                 {open === key && rec && (
                   <tr>
-                    <td colSpan={13} className="border-t border-zinc-800/70 bg-zinc-900/40 p-4">
-                      <ManageClient key={rec.revision} c={rec} onDone={reload} />
+                    <td colSpan={14} className="border-t border-zinc-800/70 bg-zinc-900/40 p-4">
+                      <ManageClient key={rec.revision} c={rec} billing={list} onDone={reload} />
                     </td>
                   </tr>
                 )}

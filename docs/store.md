@@ -5,7 +5,9 @@ stateless as it always was, and every feature works as before. SQLite is the fir
 the same interfaces ([architecture](architecture.md#the-store)).
 
 What it keeps is switched on one feature at a time: the web UI's live view across restarts (`store.live`), its
-logins across a clean restart (`store.sessions`), and clients that admins make in the web UI (`store.clients`).
+logins across a clean restart (`store.sessions`), and clients that admins make in the web UI (`store.clients`). What
+clients spent, which their spending limits count from, is kept with any store unless it's switched off
+(`store.spending`).
 
 ## What configuring a store means
 
@@ -16,7 +18,8 @@ disabled client, a revoked token), so aigw never serves without it:
   writable, another aigw holds it, the filesystem has no WAL, its schema is newer than this aigw knows, or it doesn't
   answer within `store.timeout`), aigw stops with a CRITICAL line saying what failed and what to change. With
   `store.clients`, clients the store holds but can't give back stop aigw too: it never starts without clients that
-  might disable or revoke something. `aigw check-config` doesn't open the store, so these show only at startup.
+  might disable or revoke something. So does kept spending it can't read, as starting from zero would lift every
+  limit. `aigw check-config` doesn't open the store, so these show only at startup.
 - **While running**, aigw checks the store every `store.ping_interval` (5 s) with a tiny write, so a full disk, a
   filesystem gone read-only, an I/O error or a database file removed or replaced underneath aigw all count. One
   failed check, or one unanswered within `store.ping_timeout` (5 s), marks the store down.
@@ -68,10 +71,10 @@ are still there afterwards, and only what happened during the downtime is missin
   what's waiting, and failed saves.
 - **Prometheus is unchanged:** its counters start from zero at every start, as counters do. Only the UI's totals
   carry over.
-- **Starting over:** an admin's "Reset totals and history" on the Status page forgets the totals, the history and
-  the finished requests, here and in the store, with aigw running. Deleting the store (with aigw stopped) does too, but
-  also deletes the clients made in the web UI, their audit and the kept sessions. Turning `store.live` off leaves the
-  kept view alone and unused.
+- **Starting over:** an admin's "Reset totals and history" on the Status page forgets the totals, the history and the
+  finished requests, here and in the store, with aigw running. Deleting the store (with aigw stopped) does too, but also
+  deletes the clients made in the web UI, their audit, the kept sessions and what clients spent. Turning `store.live`
+  off leaves the kept view alone and unused.
 
 ## Sessions
 
@@ -89,6 +92,33 @@ and when it was created and last used.
 - **What it costs:** a restart stops being a way to end every session. To end them all, restart once with
   `store.sessions.enabled` off (which deletes the kept sessions at startup), or change the user's credentials.
 
+## Spending
+
+With a store, clients' [spending limits](configuration.md#spending-limits) hold across restarts: aigw keeps what each
+client spent, and counts on from there. Without one, limits work all the same, but a restart starts every client from
+zero ([what that allows](operations.md#spending-limits)).
+
+- **What's kept:** an amount per client, day and currency, and how many of its calls had an unknown cost. Weeks and
+  months are sums of days, and the percentage used is worked out from the amounts and the limit as it is now. Every
+  client's spending is kept, limited or not, so a limit given later counts what was spent before it.
+- **Saved behind.** Every `store.spending.flush_interval` (1 s), the days that changed go in one transaction, as each
+  day's totals; when nothing was spent, nothing is written, but for the deletions as a day begins. The gateway reads
+  memory and never waits for the store. A crash loses at most one interval, and the last save runs at shutdown, once
+  every request has ended.
+- **A save that fails** loses nothing while aigw runs: the amounts stay in memory, limits go on holding, the next save
+  tries again, and aigw checks the store at once. A store that has really failed is down, with all that means above;
+  when it's back, aigw saves every day it has in memory again. What couldn't be saved by the time aigw stops is lost,
+  with an ERROR.
+- **Loaded before aigw listens.** If it can't be read, aigw stops with a CRITICAL line rather than starting every
+  client from zero.
+- **Kept only as long as it counts:** a day is deleted once no window can include it, after some five weeks at most.
+  Deleting a client leaves its days until then, so making it again with the same name doesn't reset its limits.
+- **Not reset with the live view:** an admin's "Reset totals and history" leaves spending alone. To let a client go on,
+  raise its limit.
+- **Turning `store.spending` off** deletes what was kept at the next start, and limits then count in memory only.
+- **After a change of `limits.time_zone`,** the days already kept stay as they were, so for one day some spending can
+  count towards the day beside it.
+
 ## Clients
 
 With `store.clients.enabled`, a web UI user with `role: admin` makes, changes, disables and deletes API clients on the
@@ -100,18 +130,18 @@ record; aigw serves from the set in memory, so API requests never wait for the s
   made in the UI ("web UI") are kept in the store. Names, token hashes and Basic usernames are unique across both. A
   client's name can't be changed: it labels metrics, logs and the kept history.
 - **Held back, never repaired.** At startup, a store client that no longer fits the file isn't loaded, and its
-  credentials are refused: the file now defines a client of the same name (the file's wins: `file_defines`), or it
-  names a backend the file no longer has, in its backends or one of its model patterns, say (`invalid`). Admins see
-  why, and can fix it or delete it. Nothing is changed automatically: a backend list could end up empty, and an empty
-  list must never mean "every backend"; a blocklist with a pattern dropped would let through what it named.
-  `check-config` can't tell which clients a new file will hold back: the startup's WARN `a client in the store is held
-  back` and `aigw_clients_held_back` do.
-- **What a store client has:** a description; enabled or not (a disabled client's credentials are refused, counted
-  as the auth result `disabled`); the backends it may use (or every one); the models it may use, as include and
-  exclude patterns, up to `store.clients.max_model_patterns` ([restricting
-  models](configuration.md#restricting-models)); a body limit up to
-  `server.max_request_body`; usage in streams; whether it sees costs; up to `store.clients.max_tokens` tokens, each
-  with a label; and a Basic username and password; at least one credential. Content capture stays in the config file.
+  credentials are refused: the file now defines a client of the same name (the file's wins: `file_defines`), or it names
+  a backend the file no longer has, in its backends or one of its model patterns, say, or has a spending limit while the
+  file turns costs off (`invalid`). Admins see why, and can fix it or delete it. Nothing is changed automatically: a
+  backend list could end up empty, and an empty list must never mean "every backend"; a blocklist with a pattern dropped
+  would let through what it named. `check-config` can't tell which clients a new file will hold back: the startup's WARN
+  `a client in the store is held back` and `aigw_clients_held_back` do.
+- **What a store client has:** a description; enabled or not (a disabled client's credentials are refused, counted as
+  the auth result `disabled`); the backends it may use (or every one); the models it may use, as include and exclude
+  patterns, up to `store.clients.max_model_patterns` ([restricting models](configuration.md#restricting-models)); a body
+  limit up to `server.max_request_body`; usage in streams; whether it sees costs; its [spending
+  limits](configuration.md#spending-limits); up to `store.clients.max_tokens` tokens, each with a label; and a Basic
+  username and password; at least one credential. Content capture stays in the config file.
 - **Credentials.** The admin types the token or password they want, or presses Generate: aigw makes a token as
   `aigw token` does, or a password of the same strength, and keeps nothing of it. Or the admin gives its hash
   (`sha256:…` from `aigw token`, `$argon2id$…` from `aigw hash`), so the secret never passes through the browser. A
@@ -124,7 +154,8 @@ record; aigw serves from the set in memory, so API requests never wait for the s
   hashed with argon2id under the same concurrency bound as password checks.
 - **At once.** A new token works from the next request. Revoking a token, removing or replacing a password, and
   disabling or deleting a client apply from the next request too, a password checked a moment ago and cached
-  included. Requests already running finish.
+  included. So does a new spending limit: raising it lets a client that used up the old one go on. Requests already
+  running finish.
 - **Edits that would overwrite each other** are refused: a change to a client's settings, and its deletion, name the
   revision the admin read, and get a conflict if the client changed since. Adding or revoking a token and setting or
   removing the password apply to the client as it is.
@@ -150,12 +181,12 @@ record; aigw serves from the set in memory, so API requests never wait for the s
 
 Every change, every export, and every admin's change refused (invalid, a conflict, not found), is written to the store's
 audit with when, who, how they were recognised (session or header), from which address, the action, the client, the
-result and what changed; a credential's kind and whether it was given as a value or a hash, never the credential or its
-hash. A reset of the live view is audited too. It's kept for `store.clients.audit_max_age` (a year), and admins see it
-on the Clients page. Each change is also a NOTICE log line (`ui action`, component `ui`) and a count in
-`aigw_ui_actions_total`. A change refused because the user isn't an admin is only logged and counted (`forbidden`), so
-no viewer can grow the audit without bound, and so is one the store failed to write (`store_error`), which changed
-nothing.
+result and what changed: the fields' names, with the old and the new limits when a spending limit changed; a
+credential's kind and whether it was given as a value or a hash, never the credential or its hash. A reset of the live
+view is audited too. It's kept for `store.clients.audit_max_age` (a year), and admins see it on the Clients page. Each
+change is also a NOTICE log line (`ui action`, component `ui`) and a count in `aigw_ui_actions_total`. A change refused
+because the user isn't an admin is only logged and counted (`forbidden`), so no viewer can grow the audit without bound,
+and so is one the store failed to write (`store_error`), which changed nothing.
 
 The admin role can create API credentials: give it on purpose, to few people, with generated passwords.
 
@@ -201,8 +232,14 @@ rm -f /var/lib/aigw/aigw.db-wal
 Anything written to the store since the upgrade is then lost. A new store is created at the current schema, with no
 copy: copies are made only when an existing store is migrated.
 
-**Going back to 0.3.0** means its schema, version 3: version 4 added the clients' model patterns. Put back the copy
-`<path>.before-v4`, as above; clients made in the web UI since the upgrade, and changes to them, are lost with it.
+**Going back to 0.4.0** means its schema, version 4: version 5 added clients' spending limits and what clients spent.
+Remove `limits` (at the top and from `clients`) and `store.spending` from the config, which 0.4.0 refuses as unknown
+keys, and put back the copy `<path>.before-v5`, as above; clients made in the web UI since the upgrade, and changes to
+them, are lost with it. No client has a spending limit then.
+
+**Going back to 0.3.0** means its schema, version 3: version 4 added the clients' model patterns. After an upgrade
+straight from 0.3.0, the copy to put back is `<path>.before-v5`; after one by way of 0.4.0, it was
+`<path>.before-v4`, which the next migration's copy replaced, so it's there only if you saved it.
 
 **Going back to 0.2.0**, which has no store: export the clients made in the web UI into the file first, remove the
 `store` block, `telemetry.traces.store`, `logging.levels.store` and every `role: admin`, and keep at least one client
@@ -215,6 +252,9 @@ in the file, as 0.2.0 refuses all of them. The store file can stay for a later u
   loss, which SQLite in WAL mode survives.
 - The copy taken before each migration (above).
 
+A copy put back has clients' spending as it was when the copy was made: what they spent since no longer counts against
+their limits.
+
 ## What the store holds
 
 | What | Personal data | Kept for |
@@ -224,6 +264,7 @@ in the file, as 0.2.0 refuses all of them. The store file can stay for a later u
 | With `store.live`: totals and history slots by gateway, backend, client, model and alias | None beyond client names | Totals until reset; slots for `ui.history.window` |
 | With `store.sessions`: sessions as hashes, with their UI user's name | UI user names | Only while aigw is stopped |
 | With `store.clients`: clients made in the web UI, their tokens' SHA-256 and passwords' argon2id hashes, who made and changed them | UI user names | Until deleted |
+| Unless `store.spending` is off: what each client spent, by day and currency, and its number of calls of unknown cost | None beyond client names; for a client that's one person's, how much they used it each day | Until no limit can count the day, some five weeks at most |
 | The audit of changes to clients, refused changes, exports and resets of the live view: who, when, from which address, what | UI user names and client addresses | `store.clients.audit_max_age` (a year) |
 
 No secrets: never a token, password or session ID. Encryption at rest is the volume's job: the file isn't encrypted,
@@ -232,22 +273,24 @@ so give the volume, and its backups, the protection the data in it needs.
 ## Watching it
 
 - **Metrics:** `aigw_store_operations_total` and `aigw_store_operation_duration_seconds` (opening it, its checks, and
-  every read and write of the live view, sessions, clients and audit), `aigw_store_outages_total`,
+  every read and write of the live view, sessions, clients, audit and spending), `aigw_store_outages_total`,
   `aigw_store_down_seconds_total`, `aigw_store_refused_total`, `aigw_store_size_bytes` ([metrics](metrics.md#store)).
   There's no "store up" gauge: while the store is down `/metrics` refuses, and the failing scrape is the signal.
 - **Alerts:** the shipped rules have `AigwDown` (aigw's scrape failing, whatever the reason), `AigwStoreOutage` (the
-  store went down in the last hour) and `AigwLiveViewNotSaved` (with `store.live`, no save for a while), besides
-  `AigwErrorsLogged`, which the outage's ERROR line trips once scrapes work again.
-- **Logs:** component `store`. NOTICE when it's opened, when it's copied before migrating, and when it's back; INFO
-  per migration; WARN when other users can read its file; ERROR when it goes down, with the error; CRITICAL when it
-  can't be opened at startup. The clients made in the web UI log under component `ui`: each admin's action (NOTICE
-  `ui action`), each client held back as it's loaded (WARN), and a reload when the store comes back.
+  store went down in the last hour), `AigwLiveViewNotSaved` (with `store.live`, no save for a while) and
+  `AigwSpendingNotSaved` (what clients spent hasn't been saved for 5 minutes), besides `AigwErrorsLogged`, which the
+  outage's ERROR line trips once scrapes work again.
+- **Logs:** component `store`. NOTICE when it's opened, when it's copied before migrating, and when it's back; INFO per
+  migration; WARN when other users can read its file; ERROR when it goes down, with the error; CRITICAL when it can't be
+  opened at startup. The clients made in the web UI log under component `ui`: each admin's action (NOTICE `ui action`),
+  each client held back as it's loaded (WARN), and a reload when the store comes back. What clients spent logs under
+  component `gateway`: INFO `client spending loaded`, WARN when saving it starts failing, NOTICE when it works again.
 - **The web UI:** the Status page's Store panel shows its driver, schema version, state, last check, size and
   operations, and every page shows a banner while it's down.
 - **Traces:** `telemetry.traces.store` traces the store's work that no traced request caused: opening it, its checks,
-  the live view's saves and restore, sessions kept and restored, clients loaded, the audit's pruning, and admins'
-  changes unless `telemetry.traces.ui` traces their requests. Each is a CLIENT span `store <operation>` with no SQL and
-  no values ([tracing](tracing.md)).
+  the live view's saves and restore, sessions kept and restored, clients loaded, what they spent loaded and saved, the
+  audit's pruning, and admins' changes unless `telemetry.traces.ui` traces their requests. Each is a CLIENT span
+  `store <operation>` with no SQL and no values ([tracing](tracing.md)).
 
 ## Probes and orchestrators
 

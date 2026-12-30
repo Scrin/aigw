@@ -49,9 +49,21 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 		switch key {
 		case "clients", "backends", "aliases", "ui.auth.users":
 			return
+		case "store.spending.enabled":
+			if v.IsNil() { // on with a store
+				add(key, strconv.FormatBool(cfg.KeepsSpending()))
+				return
+			}
 		}
 		add(key, format(key, v))
 	})
+	if cfg.CountsSpending() {
+		counted := "in memory: a restart resets it to zero"
+		if cfg.KeepsSpending() {
+			counted = "in the store: it survives a restart"
+		}
+		out = append(out, Setting{Key: "limits.effective.spending_counted", Value: counted, Source: FromDerived})
+	}
 	if cfg.UI.Auth.None {
 		add("ui.auth", "none")
 	}
@@ -85,6 +97,13 @@ func Effective(cfg *Config, raw []byte) ([]Setting, error) {
 			Setting{Key: prefix + "effective.streaming.forward_usage", Value: s.ForwardUsage, Source: inherited(c.Streaming != nil && c.Streaming.ForwardUsage != "", "streaming.forward_usage")},
 			Setting{Key: prefix + "effective.costs.responses", Value: strconv.FormatBool(s.SeesCosts), Source: inherited(c.Costs != nil && c.Costs.Responses != nil, "costs.responses")},
 		)
+		if s.Spending != nil {
+			refused, unpriced := cfg.spendingReport(c)
+			out = append(out,
+				Setting{Key: prefix + "effective.limits.spending.refused_backends", Value: refused, Source: FromDerived},
+				Setting{Key: prefix + "effective.limits.spending.unpriced_backends", Value: unpriced, Source: FromDerived},
+			)
+		}
 	}
 	for i := range cfg.Backends {
 		b := &cfg.Backends[i]
@@ -240,6 +259,15 @@ func flatten(v reflect.Value, prefix string, f func(key string, v reflect.Value)
 func format(key string, v reflect.Value) string {
 	if key == "models" && v.Kind() == reflect.Pointer && v.IsNil() {
 		return "(every model)"
+	}
+	if key == "limits" && v.Kind() == reflect.Pointer && v.IsNil() {
+		return "(no limit)"
+	}
+	if a, ok := v.Interface().(Amounts); ok {
+		if a == nil {
+			return "(no limit)"
+		}
+		return a.String()
 	}
 	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {

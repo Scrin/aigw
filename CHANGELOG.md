@@ -5,8 +5,52 @@ version may change configuration or metrics, and its entry here says how.
 
 ## Unreleased
 
+Spending limits: a client can be limited to an amount of money a day, a week and a month, each resetting by itself.
+Configs without limits behave as before.
+
+### Spending limits
+
+- **Clients' limits** (`clients[].limits.spending.daily`, `.weekly`, `.monthly`, in the file or for clients made in the
+  web UI): amounts by currency, each all of one allowance. With `{ EUR: 1, USD: 1.2 }`, 0.50 EUR spent is 50%, and
+  leaves 0.50 EUR or 0.60 USD. aigw never converts currencies. Limits reset at midnight, on Monday and on the 1st, in
+  `limits.time_zone` ([configuration](docs/configuration.md#spending-limits)).
+- **A used-up limit** gets 429 `insufficient_quota` with `Retry-After` and `X-Should-Retry: false`, and a message with
+  the time of the reset but no amounts. A backend that bills in a currency the limit has no amount in gets 403
+  `spending_currency`. Models priced at 0 are never refused. Running calls are never cut, so a limit can be passed by
+  what's running as it's reached.
+- **Without a store, a restart resets spending limits:** aigw counts in memory, and every client starts again from zero
+  after a crash, an upgrade or a config change. With a store, what clients spent is kept (`store.spending`, on by
+  default with a store), and limits hold across restarts.
+- **Calls whose cost isn't known count as nothing** against a limit, and are counted in
+  `aigw_client_spending_uncounted_total` and beside the limit in the web UI: price every model a limited client may
+  use. `aigw check-config` lists a limited client's backends without prices, and those its limit refuses for their
+  currency.
+- **The web UI:** the Clients page shows how much of each limit is used and when it resets; admins edit the limits of
+  the clients made in the UI, in force from the next request. The admin API takes `limits` on `POST` and `PATCH
+  clients`, and `GET clients` also answers `currencies` and `time_zone`. The audit records a limit's old and new
+  amounts, and export writes the `limits` block.
+
+### Store
+
+- Schema version 5 adds what clients spent and the limits of clients made in the web UI. The store is copied to
+  `<path>.before-v5` before the migration: going back to 0.4.0 means putting that copy back, and removing `limits` and
+  `store.spending` from the config.
+- **With a store configured, what each client spends is now kept in it**, by day and currency, for some five weeks at
+  most, whether or not it has a limit. `store.spending.enabled: false` keeps nothing.
+
+### Settings
+
+- New: `clients[].limits.spending.daily`, `.weekly` and `.monthly`, `limits.time_zone` (UTC), `store.spending.enabled`
+  (on with a store), `store.spending.flush_interval` (1s).
+
 ### Metrics and logs
 
+- New: `aigw_client_spending_ratio`, `aigw_client_spending_uncounted_total` and `aigw_spending_unsaved_clients`; the
+  refusal reasons `spending_limit` and `spending_currency`; the store operations `spending_load`, `spending_save` and
+  `spending_clear`; `aigw.spending.window` on a refused request's span. A NOTICE `spending limit reached` when a client
+  uses one up.
+- New alert rules: `AigwClientNearSpendingLimit` (80% of a limit used) and `AigwSpendingNotSaved`. The dashboard's Costs
+  row shows how much of each limit is used, and the calls limits can't count.
 - **Changed: a call that fails or is cancelled before the backend reports usage or a cost is `call_failed`**, a new
   value of `aigw_cost_decisions_total`'s `decision`, `aigw.cost.missing` on spans and events, and `cost_missing` on the
   request line. It was `no_usage` with a price and `no_price` without one; those two now count only calls that

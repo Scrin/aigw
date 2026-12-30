@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/server"
+	"github.com/Scrin/aigw/internal/spend"
 	"github.com/Scrin/aigw/internal/store"
 	"github.com/Scrin/aigw/internal/store/sqlite"
 	"github.com/Scrin/aigw/internal/telemetry"
@@ -237,10 +239,28 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		storeLog.Log(ctx, logging.LevelCritical, "the store's clients can't be read", "err", err)
 		return fmt.Errorf("store: reading the clients made in the web UI: %w", err)
 	}
+	// What clients spend, for their spending limits: loaded before anything listens, or a restart would lift them.
+	ledger, err := spendingLedger(ctx, cfg, st, dir.Set, clk, obs, root.Component(logging.Gateway), storeLog)
+	if err != nil {
+		return err
+	}
+	var spending gateway.Spending
+	if ledger != nil {
+		spending = ledger
+		m.SpendingRatios(ledger.Ratios)
+		if hub != nil {
+			hub.SetSpending(ledger.Uses)
+		}
+	}
 	if st != nil {
 		// When the store comes back, aigw reloads its clients before it serves again: never from a set older than the
-		// store's.
-		st.Health().BeforeUp(dir.Reload)
+		// store's. What clients spent goes the other way: memory has it all, and the store gets it again.
+		st.Health().BeforeUp(func(ctx context.Context) error {
+			if ledger != nil {
+				ledger.Resave()
+			}
+			return dir.Reload(ctx)
+		})
 	}
 	metricsAuth, err := auth.ForMetrics(cfg, obs, clk)
 	if err != nil {
@@ -262,7 +282,8 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	obs.Ready(ready())
 	gw := gateway.New(gateway.Options{
 		Config: cfg, Modules: modules, Backends: backends, Registry: registry, Auth: apiAuth, Observer: obs, Calls: calls,
-		StoreErr: storeErr, Clients: dir.Set, Telemetry: provider, Clock: clk, Log: root.Component(logging.Gateway),
+		StoreErr: storeErr, Clients: dir.Set, Spending: spending, Telemetry: provider, Clock: clk,
+		Log: root.Component(logging.Gateway),
 	})
 	// One router over the registry for the alias watch and the web UI's preview; the gateway builds its own the same way.
 	rt := router.New(registry, cfg)
@@ -284,6 +305,9 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 		"backends_with_credentials", withCredentials, "costs", cfg.Costs.Enabled, "prices", prices, "currencies", currencies,
 		"traces", tel.TracesEnabled, "logs_export", tel.LogsEnabled)
 	warnRelaxations(ctx, log, relaxed)
+	if ledger != nil && !cfg.KeepsSpending() {
+		log.Info("spending limits are counted in memory: a restart resets them")
+	}
 	if tel.CaptureContentInvalid != "" {
 		log.Warn("OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT isn't a capture mode; content capture stays off",
 			"value", tel.CaptureContentInvalid)
@@ -330,27 +354,59 @@ func runServer(ctx context.Context, file string, env config.Env, out io.Writer, 
 	discDone := make(chan struct{})
 	go func() { disc.Run(discCtx); close(discDone) }()
 	persistCtx, stopPersist := context.WithCancel(context.Background())
-	persistDone := make(chan struct{})
-	go func() {
-		if hub != nil {
-			hub.Persist(persistCtx)
-		}
-		close(persistDone)
-	}()
+	var persisting sync.WaitGroup
+	if hub != nil {
+		persisting.Go(func() { hub.Persist(persistCtx) })
+	}
+	if ledger != nil {
+		persisting.Go(func() { ledger.Persist(persistCtx) })
+	}
 	err = srv.Run(ctx, h.listening)
 	stopDiscovery()
 	<-discDone
-	// The last save of the kept view, once every request has ended.
+	// The last saves of the kept view and of what clients spent, once every request has ended.
 	stopPersist()
-	<-persistDone
+	persisting.Wait()
 	if hub != nil {
 		hub.FinalSave(context.Background())
+	}
+	if ledger != nil {
+		ledger.FinalSave(context.Background())
 	}
 	log.Log(context.Background(), logging.LevelNotice, "stopped")
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
+}
+
+// spendingLedger makes the ledger of what clients spend, with what the store keeps of it (store.spending); nil when
+// it's not kept and no client can have a limit. A ledger that can't be read stops aigw, as clients that can't be do:
+// starting from zero would lift every limit. Turning store.spending off deletes what was kept.
+func spendingLedger(ctx context.Context, cfg *config.Config, st *store.Handle, set func() *config.ClientSet, clk clock.Clock,
+	obs observe.All, log, storeLog *slog.Logger,
+) (*spend.Ledger, error) {
+	if st != nil && !cfg.KeepsSpending() {
+		if err := startupRead(ctx, st, storeLog, "clearing the kept client spending", st.Spending().Clear(ctx)); err != nil {
+			return nil, err
+		}
+	}
+	if !cfg.CountsSpending() {
+		return nil, nil
+	}
+	o := spend.Options{Config: cfg, Clients: set, Clock: clk, Observer: obs, Log: log}
+	if cfg.KeepsSpending() {
+		o.Store = st.Spending()
+	}
+	l := spend.New(o)
+	if err := l.Load(ctx); err != nil {
+		if herr := storeUnavailable(ctx, st, storeLog); herr != nil {
+			return nil, herr
+		}
+		storeLog.Log(ctx, logging.LevelCritical, "what clients spent can't be read", "err", err)
+		return nil, fmt.Errorf("store: reading what clients spent, which their spending limits count from: %w", err)
+	}
+	return l, nil
 }
 
 // clientViews are the clients as the live view shows them.
@@ -362,7 +418,7 @@ func clientViews(entries []clients.Entry) []live.ClientView {
 			continue
 		}
 		out = append(out, live.ClientView{
-			Name: e.Name, Backends: e.Client.Backends, Models: live.ModelsOf(e.Client.Models), CaptureContent: "inherit", Source: config.SourceStore,
+			Name: e.Name, Backends: e.Client.Backends, Models: live.ModelsOf(e.Client.Models), Limits: e.Client.Limits, CaptureContent: "inherit", Source: config.SourceStore,
 			Enabled: e.Kept.Enabled, Description: e.Kept.Description, HeldBack: e.HeldBack,
 		})
 	}
@@ -450,7 +506,11 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 	}
 	b.PricedModels = pricedModels(cfg)
 	for i := range cfg.Clients {
-		b.Clients[cfg.Clients[i].Name] = cfg.ClientSettings(&cfg.Clients[i]).Access()
+		s := cfg.ClientSettings(&cfg.Clients[i])
+		b.Clients[cfg.Clients[i].Name] = s.Access()
+		if s.Spending != nil {
+			b.Limited = append(b.Limited, cfg.Clients[i].Name)
+		}
 	}
 	return b
 }

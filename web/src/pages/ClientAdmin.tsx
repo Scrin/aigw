@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, type ClientInput } from '../api/client'
-import type { AuditEntry, ClientList, ClientRecord, ModelsPreview, ModelsView } from '../api/types'
+import type {
+  Amounts,
+  AuditEntry,
+  ClientLimits,
+  ClientList,
+  ClientRecord,
+  ModelsPreview,
+  ModelsView,
+  SpendingWindow,
+} from '../api/types'
 import { ApiError } from '../api/client'
 import { patternBackend } from '../components/ModelPatterns'
 import { ErrorBox, Panel } from '../components/ui'
 import { formatCount, formatFull, humanise } from '../lib/format'
+import { limitsText, periodOf, spendingWindows } from '../lib/spending'
 import { useLive } from '../store/live'
 
 const input =
@@ -160,7 +170,11 @@ interface Settings {
   maxBody: string
   forwardUsage: string
   seesCosts: string
+  /** The spending limits as typed, by window and currency; empty is none. */
+  spending: Record<SpendingWindow, Record<string, string>>
 }
+
+const typed = (a?: Amounts) => Object.fromEntries(Object.entries(a ?? {}).map(([c, n]) => [c, String(n)]))
 
 const settingsOf = (c?: ClientRecord): Settings => ({
   description: c?.description ?? '',
@@ -172,6 +186,11 @@ const settingsOf = (c?: ClientRecord): Settings => ({
   maxBody: c?.max_request_body ? String(c.max_request_body) : '',
   forwardUsage: c?.forward_usage ?? '',
   seesCosts: c?.sees_costs === undefined ? '' : String(c.sees_costs),
+  spending: {
+    daily: typed(c?.limits?.spending?.daily),
+    weekly: typed(c?.limits?.spending?.weekly),
+    monthly: typed(c?.limits?.spending?.monthly),
+  },
 })
 
 const lines = (text: string) =>
@@ -188,6 +207,19 @@ const modelsOf = (s: Settings): ModelsView | null => {
   return { ...(include.length > 0 && { include }), ...(exclude.length > 0 && { exclude }) }
 }
 
+/** The currencies a window has an amount in, as typed. */
+const amountsIn = (s: Settings, w: SpendingWindow) => Object.entries(s.spending[w]).filter(([, v]) => v !== '')
+
+/** The limits the form's amounts say: null, no limit, when there are none. */
+const limitsOf = (s: Settings): ClientLimits | null => {
+  const spending: ClientLimits['spending'] = {}
+  for (const w of spendingWindows) {
+    const amounts = amountsIn(s, w)
+    if (amounts.length > 0) spending[w] = Object.fromEntries(amounts.map(([c, v]) => [c, Number(v)]))
+  }
+  return Object.keys(spending).length > 0 ? { spending } : null
+}
+
 const inputOf = (s: Settings): ClientInput => ({
   description: s.description,
   enabled: s.enabled,
@@ -196,7 +228,11 @@ const inputOf = (s: Settings): ClientInput => ({
   max_request_body: s.maxBody ? Number(s.maxBody) : null,
   forward_usage: s.forwardUsage,
   sees_costs: s.seesCosts === '' ? null : s.seesCosts === 'true',
+  limits: limitsOf(s),
 })
+
+/** What the spending limits' form needs to know of how the backends bill. */
+type Billing = Pick<ClientList, 'currencies' | 'time_zone'>
 
 const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`
 
@@ -283,7 +319,88 @@ function useModelsPreview(s: Settings) {
   return { preview, error, refresh }
 }
 
-function SettingsFields({ s, set }: { s: Settings; set: (s: Settings) => void }) {
+/** The spending limits: for each window, an amount in each currency the backends bill in. */
+function SpendingFields({ s, set, billing }: { s: Settings; set: (s: Settings) => void; billing?: Billing }) {
+  const billed = billing?.currencies ?? {}
+  // Those the client's limits have already too, so they can be taken away once no backend bills in them.
+  const currencies = [
+    ...new Set([...Object.keys(billed), ...spendingWindows.flatMap((w) => Object.keys(s.spending[w]))]),
+  ].sort()
+  const mayUse = (b: string) => s.every || s.backends.includes(b)
+  const refused = spendingWindows.flatMap((w) => {
+    const listed = amountsIn(s, w).map(([c]) => c)
+    if (listed.length === 0) return []
+    return Object.entries(billed)
+      .filter(([c]) => !listed.includes(c))
+      .map(([c, backends]) => ({ w, c, backends: backends.filter(mayUse) }))
+      .filter(({ backends }) => backends.length > 0)
+  })
+  return (
+    <fieldset className="grid gap-2 rounded border border-zinc-800 p-3 sm:col-span-2">
+      <legend className="px-1 text-xs text-zinc-400">Spending limits</legend>
+      {!billing?.currencies && (
+        <p className="text-xs text-zinc-500">
+          Limits need cost tracking, to know what a client spends: costs.enabled in the config file.
+        </p>
+      )}
+      {currencies.length > 0 && (
+        <>
+          <table className="w-fit text-left text-sm">
+            <thead className="text-xs text-zinc-400">
+              <tr>
+                <td />
+                {currencies.map((c) => (
+                  <th key={c} className="pr-3 pb-1 font-normal">
+                    {c} <span className="text-zinc-500">{billed[c]?.join(', ') ?? 'no backend bills in it'}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {spendingWindows.map((w) => (
+                <tr key={w}>
+                  <th className="pr-3 text-xs font-normal text-zinc-400">a {periodOf[w]}</th>
+                  {currencies.map((c) => (
+                    <td key={c} className="pr-3 pb-1">
+                      <input
+                        className={`${input} w-32`}
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder={amountsIn(s, w).length === 0 ? 'no limit' : 'none: refused'}
+                        aria-label={`${humanise(w)} limit in ${c}`}
+                        value={s.spending[w][c] ?? ''}
+                        onChange={(e) =>
+                          set({
+                            ...s,
+                            spending: { ...s.spending, [w]: { ...s.spending[w], [c]: e.target.value } },
+                          })
+                        }
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {refused.map(({ w, c, backends }) => (
+            <p key={`${w}/${c}`} className="text-xs text-amber-300">
+              The {w} limit has no amount in {c}: calls to {backends.length === 1 ? 'backend' : 'backends'}{' '}
+              {backends.join(', ')} are refused, except to models priced at 0.
+            </p>
+          ))}
+          <p className="text-xs text-zinc-500">
+            The amounts in a row are one allowance: with 1 EUR and 1.2 USD, spending 0.5 EUR leaves 0.5 EUR or 0.6 USD.
+            {billing?.time_zone &&
+              ` Days begin at midnight, weeks on Monday and months on the 1st, in ${billing.time_zone}.`}
+          </p>
+        </>
+      )}
+    </fieldset>
+  )
+}
+
+function SettingsFields({ s, set, billing }: { s: Settings; set: (s: Settings) => void; billing?: Billing }) {
   const backends = useLive((st) => st.backends).map((b) => b.name)
   const { preview, error, refresh } = useModelsPreview(s)
   const patterns = 'One <backend>/<model> pattern a line; globs allowed: ollama/gemma*, */llama*.'
@@ -368,12 +485,13 @@ function SettingsFields({ s, set }: { s: Settings; set: (s: Settings) => void })
           <option value="false">no</option>
         </select>
       </Field>
+      <SpendingFields s={s} set={set} billing={billing} />
     </div>
   )
 }
 
 /** A form for a new client: its settings, and a token, a Basic username and password, or both. */
-export function NewClient({ onDone }: { onDone: () => void }) {
+export function NewClient({ billing, onDone }: { billing?: Billing; onDone: () => void }) {
   const [name, setName] = useState('')
   const [s, set] = useState(settingsOf())
   const [token, setToken] = useState('')
@@ -408,7 +526,7 @@ export function NewClient({ onDone }: { onDone: () => void }) {
       >
         <input className={input} value={name} onChange={(e) => setName(e.target.value)} required />
       </Field>
-      <SettingsFields s={s} set={set} />
+      <SettingsFields s={s} set={set} billing={billing} />
       <fieldset className="grid gap-3 rounded border border-zinc-800 p-3">
         <legend className="px-1 text-xs text-zinc-400">A token, a Basic username and password, or both</legend>
         <Field label="Token label">
@@ -439,7 +557,7 @@ export function NewClient({ onDone }: { onDone: () => void }) {
 }
 
 /** What an admin can do to a client made here: its settings, credentials, export and deletion. */
-export function ManageClient({ c, onDone }: { c: ClientRecord; onDone: () => void }) {
+export function ManageClient({ c, billing, onDone }: { c: ClientRecord; billing?: Billing; onDone: () => void }) {
   const [s, set] = useState(settingsOf(c))
   const [error, setError] = useState<unknown>()
   const [token, setToken] = useState('')
@@ -469,7 +587,7 @@ export function ManageClient({ c, onDone }: { c: ClientRecord; onDone: () => voi
         className="grid gap-3"
         aria-label={`Settings of ${c.name}`}
       >
-        <SettingsFields s={s} set={set} />
+        <SettingsFields s={s} set={set} billing={billing} />
         <div>
           <button className={primary}>Save</button>
         </div>
@@ -600,6 +718,7 @@ const detailText = (a: AuditEntry) =>
     a.detail.fields?.length ? `fields: ${a.detail.fields.join(', ')}` : '',
     a.detail.credential ? `${a.detail.credential}${a.detail.given ? ` (given as ${a.detail.given})` : ''}` : '',
     a.detail.token ? `token ${a.detail.token}` : '',
+    a.detail.limits ? `limits: ${limitsText(a.detail.limits.old)} → ${limitsText(a.detail.limits.new)}` : '',
     a.detail.error ?? '',
   ]
     .filter(Boolean)

@@ -117,6 +117,8 @@ type ClientSettings struct {
 	Models *ModelFilter
 	// SeesCosts is whether costs go into this client's responses and prices into its model list.
 	SeesCosts bool
+	// Spending is what the client may spend; nil is no limit.
+	Spending *SpendingLimits
 }
 
 // Access is what the client may use: its backends and its models.
@@ -139,6 +141,9 @@ func (c *Config) ClientSettings(cl *Client) ClientSettings {
 	}
 	if cl.CaptureContent != "" {
 		s.CaptureContent, _ = ParseCaptureMode(cl.CaptureContent)
+	}
+	if cl.Limits != nil {
+		s.Spending = cl.Limits.Spending
 	}
 	return s
 }

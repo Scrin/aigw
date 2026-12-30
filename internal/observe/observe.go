@@ -20,6 +20,23 @@ type All interface {
 	UI
 	Store
 	Clients
+	Spending
+}
+
+// Spending is told about counting what clients spend. How much of a limit is used isn't an event: the metrics read
+// it from the ledger at each scrape, so a reset shows without a call.
+type Spending interface {
+	// SpendingUncounted is a call of a client with a spending limit whose cost isn't known, for one of UncountedReasons:
+	// it counts as nothing against the limit.
+	SpendingUncounted(client, reason string)
+	// SpendingUnsaved is the number of clients whose spending the last save couldn't write; 0 once one succeeds.
+	SpendingUnsaved(clients int)
+}
+
+// SpendingRatio is how much of one window's spending limit a client has used, 1 being all of it.
+type SpendingRatio struct {
+	Client, Window string
+	Used           float64
 }
 
 // Clients is told about the clients in force, with store.clients: how many by source, and how many of the store's are
@@ -403,6 +420,9 @@ func (Nop) UIAction(string, string)        {}
 func (Nop) ClientsInForce(string, int)  {}
 func (Nop) ClientsHeldBack(string, int) {}
 
+func (Nop) SpendingUncounted(string, string) {}
+func (Nop) SpendingUnsaved(int)              {}
+
 func (Nop) StoreOpened(string, int)                      {}
 func (Nop) StoreOperation(string, string, time.Duration) {}
 func (Nop) StoreState(StoreState)                        {}
@@ -416,7 +436,7 @@ var (
 	// RequestOutcomes are how a routed request ends.
 	RequestOutcomes = []string{"ok", "backend_error", "upstream_unreachable", "timeout", "stream_idle_timeout", "retries_exhausted", "cancelled", "shutdown"}
 	// RejectionReasons are why a request was refused before reaching a backend.
-	RejectionReasons = []string{"bad_request", "unsupported_media_type", "body_too_large", "bad_model", "unknown_backend", "backend_not_allowed", "backend_unavailable", "unknown_model", "model_not_allowed", "unsupported_endpoint", "no_translator"}
+	RejectionReasons = []string{"bad_request", "unsupported_media_type", "body_too_large", "bad_model", "unknown_backend", "backend_not_allowed", "backend_unavailable", "unknown_model", "model_not_allowed", "unsupported_endpoint", "no_translator", "spending_limit", "spending_currency"}
 	// AttemptOutcomes are how one attempt at a backend call ends.
 	AttemptOutcomes = []string{"ok", "connect_error", "connection_lost", "timeout", "status_429", "status_4xx", "status_500", "status_502", "status_503", "status_504", "status_5xx", "cancelled", "response_too_large", "bad_response"}
 	// RetryReasons are what failed before a retry.
@@ -433,6 +453,11 @@ var (
 	// backend's cost, or unknown for want of a price, of usage, or of a valid reported cost, or because the call failed
 	// first.
 	CostDecisions = []string{"local", "local_over_provider", "provider", "no_price", "no_usage", "bad_provider_cost", "call_failed"}
+	// UncountedReasons are why a call's cost isn't known, so it counts as nothing against a spending limit: the
+	// CostDecisions that say so.
+	UncountedReasons = []string{"no_price", "no_usage", "bad_provider_cost", "call_failed"}
+	// SpendingWindows are the windows a spending limit may be set for.
+	SpendingWindows = []string{"daily", "weekly", "monthly"}
 	// CostSources are where a known cost came from.
 	CostSources = []string{"local", "provider"}
 	// RelaxedSettings are the security relaxations aigw reports.
@@ -471,11 +496,11 @@ var (
 	// StoreOperations are the store's operations: opening it, applying migrations, the copy taken before migrating,
 	// the health check, loading, saving and resetting the web UI's kept live view, saving, loading and clearing its
 	// kept sessions, and the clients made in the web UI: loading them and their revision, creating, updating and
-	// deleting one, and recording, reading and pruning the audit.
+	// deleting one, and recording, reading and pruning the audit; and loading, saving and clearing what clients spent.
 	StoreOperations = []string{
 		"open", "migrate", "backup", "ping", "live_load", "live_save", "live_reset", "sessions_save", "sessions_load",
 		"sessions_clear", "clients_load", "clients_revision", "client_create", "client_update", "client_delete",
-		"audit_record", "audit_read", "audit_prune",
+		"audit_record", "audit_read", "audit_prune", "spending_load", "spending_save", "spending_clear",
 	}
 	// StoreOutcomes are how a store operation ends: done, failed, out of time, refused as conflicting with what the
 	// store holds, about something the store doesn't hold, or refused because another aigw holds the store.

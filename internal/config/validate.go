@@ -69,6 +69,7 @@ func (c *Config) Validate() error {
 	c.validateBackends(&e)
 	c.validateAliases(&e)
 	validateCurrency(&e, "costs.currency", c.Costs.Currency, true)
+	c.validateLimits(&e)
 	c.validateStore(&e)
 	c.validateTelemetry(&e)
 	c.validateLogging(&e)
@@ -321,7 +322,7 @@ func (c *Config) validateClients(e *errs) {
 }
 
 // clientFields checks one client's own fields against the config, its keys prefixed: its name, credentials'
-// forms, backends, capture mode, body limit and streaming. What it shares with other clients is checked elsewhere.
+// forms, backends, capture mode, body limit, streaming and limits. What it shares with other clients is checked elsewhere.
 func (c *Config) clientFields(e *errs, prefix string, cl *Client) {
 	if !clientNameRE.MatchString(cl.Name) {
 		e.add(prefix+"name", "%q must be letters, digits, '.', '_' or '-', starting with a letter or digit", cl.Name)
@@ -342,6 +343,7 @@ func (c *Config) clientFields(e *errs, prefix string, cl *Client) {
 	if cl.Streaming != nil {
 		validateForwardUsage(e, prefix+"streaming.forward_usage", cl.Streaming.ForwardUsage, true)
 	}
+	c.clientLimits(e, prefix, cl.Limits)
 }
 
 // restrictionFields checks what a client may use, its keys prefixed: its backends and its models.
@@ -978,6 +980,9 @@ func (c *Config) validateStore(e *errs) {
 	if st.Clients.MaxClients <= 0 || st.Clients.MaxTokens <= 0 || st.Clients.MaxDescription <= 0 || st.Clients.MaxModelPatterns <= 0 {
 		e.add("store.clients", "max_clients, max_tokens, max_description and max_model_patterns must be more than 0")
 	}
+	if on := st.Spending.Enabled; on != nil && *on && st.Driver == "" {
+		e.add("store.spending.enabled", "needs a store: set store.driver, or leave the key out to count spending in memory, where a restart resets it")
+	}
 	if st.Sessions.Enabled {
 		switch {
 		case st.Driver == "":
@@ -999,6 +1004,7 @@ func (c *Config) validateStore(e *errs) {
 		{"store.live.flush_interval", st.Live.FlushInterval},
 		{"store.live.max_age", st.Live.MaxAge},
 		{"store.clients.audit_max_age", st.Clients.AuditMaxAge},
+		{"store.spending.flush_interval", st.Spending.FlushInterval},
 	} {
 		if d.v <= 0 {
 			e.add(d.key, "must be more than 0")

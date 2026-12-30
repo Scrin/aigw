@@ -30,8 +30,8 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
   API modules and store drivers are wired in.
 - `internal/config`: YAML schema, defaults, strict decoding, validation, merged per-backend and per-client settings,
   the effective-settings report, the credential-hash parsers auth uses too (`hashes.go`), so a hash the config or
-  the web UI takes is always one auth can check, and `Access`: what a client may use, its backends and its model
-  patterns.
+  the web UI takes is always one auth can check, `Access`: what a client may use, its backends and its model
+  patterns, and the spending limits with `Amounts.Used`: how much of one is used.
 - `internal/gateway`: the API-neutral core: the pipeline from authentication to the backend call, retries, relay and
   instrumentation.
 - `internal/api`: the API-neutral types and the interfaces API modules implement; `internal/api/openai` is the OpenAI
@@ -41,6 +41,8 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
 - `internal/router`: model ID or alias → route under the client's `Access` and the backend's filter, the model list a
   client sees (`Visible`), the watch on aliases' targets.
 - `internal/cost`: a call's cost from its usage and the configured price, else the backend's own cost.
+- `internal/spend`: the ledger of what clients spend, by day and currency in `limits.time_zone`, in memory; with
+  `store.spending`, loaded before aigw listens and saved behind.
 - `internal/backend`: the outbound client per backend, secrets, discovery, the model registry.
 - `internal/observe`: the observer interfaces the core reports through, and the fixed label value sets.
 - `internal/metrics`: every metric, in one catalogue the docs are checked against.
@@ -83,10 +85,12 @@ CI (.github/workflows/ci.yml) runs the same commands. Images are built in CI, al
   `example.com` hosts.
 - Stdlib first. No AGPL dependencies; every dependency under a GPL-3.0-compatible licence.
 - `gateway`, `router`, `backend`, `auth` and `api` never import an API module, nor the web UI's `live`, `webapi` or
-  `webui`, nor `internal/store` or `internal/clients`; a test checks the imports.
+  `webui`, nor `internal/store`, `internal/clients` or `internal/spend`; a test checks the imports.
 - Whether a client may use a backend or a model is decided through `config.Access` alone (resolution, model lists,
   the web UI's preview, metrics' zero series, the settings report). A model a restriction leaves out answers as a
   missing one, so nothing a client sees tells the two apart; only the recorded reason does.
+- How much of a spending limit is used is `config.Amounts.Used` alone (refusals, metrics, the web UI). Amounts are
+  stored, never percentages, and aigw never converts currencies. What a client gets when refused names no amounts.
 - The store is optional: without `store.driver`, aigw opens nothing and writes nothing. With one, aigw runs only while
   it works (refusing everything but the web UI while it's down). A store provider passes `storetest.Run`; migrations
   are numbered, append-only, and a version means the same schema in every provider; store drivers are wired in

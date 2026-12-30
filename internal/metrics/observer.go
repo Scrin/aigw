@@ -19,6 +19,8 @@ var _ observe.All = (*Metrics)(nil)
 type Bounds struct {
 	// Clients are the client names, and for each what it may use: its backends and its models.
 	Clients map[string]config.Access
+	// Limited are the clients with a spending limit.
+	Limited []string
 	// Backends are the backend names.
 	Backends []string
 	// APIs are the inbound API endpoints, as aigw_api labels them; InferenceAPIs the inference endpoints among them, and
@@ -44,9 +46,9 @@ type AliasBound struct {
 	Name, Backend, Model string
 }
 
-// aliasReasons are the refusals that can follow an alias's resolution. A client that may not use its target, the
+// aliasReasons are the refusals of a request that can follow an alias's resolution. A client that may not use its target, the
 // backend or the model, never resolves it: the alias is invisible to that client.
-var aliasReasons = []string{"backend_unavailable", "unknown_model", "no_translator", "bad_request"}
+var aliasReasons = []string{"backend_unavailable", "unknown_model", "no_translator", "bad_request", "spending_limit", "spending_currency"}
 
 // Init creates every series whose labels the bounds fix, at zero.
 func (m *Metrics) Init(b Bounds) {
@@ -72,6 +74,9 @@ func (m *Metrics) Init(b Bounds) {
 	m.bounds, m.known = b, map[string][]string{}
 	for client, access := range b.Clients {
 		m.initClient(client, access)
+	}
+	for _, client := range b.Limited {
+		m.initLimited(client)
 	}
 	m.clientsMu.Unlock()
 	for _, a := range b.Aliases {
@@ -539,6 +544,13 @@ func (m *Metrics) initClient(client string, access config.Access) {
 	}
 }
 
+// initLimited creates the series of a client with a spending limit at zero.
+func (m *Metrics) initLimited(client string) {
+	for _, r := range observe.UncountedReasons {
+		m.spendingUncounted.WithLabelValues(m.client(client), r)
+	}
+}
+
 // ClientsChanged follows the clients in force as admins change them: a new client gets its series at zero, as a
 // configured one does at startup, and a deleted client's series go, so /metrics doesn't grow as clients come and go.
 // With metrics.labels.client off, every client shares the empty label, and nothing is deleted.
@@ -551,9 +563,12 @@ func (m *Metrics) ClientsChanged(set *config.ClientSet) {
 	now := map[string]bool{}
 	for _, c := range set.Clients {
 		now[c.Name] = true
+		s, _ := set.Settings(c.Name)
 		if _, ok := m.known[c.Name]; !ok {
-			s, _ := set.Settings(c.Name)
 			m.initClient(c.Name, s.Access())
+		}
+		if s.Spending != nil {
+			m.initLimited(c.Name)
 		}
 	}
 	for name := range m.known {
@@ -568,7 +583,7 @@ func (m *Metrics) ClientsChanged(set *config.ClientSet) {
 		for _, v := range []interface{ DeletePartialMatch(prometheus.Labels) int }{
 			m.requests, m.rejections, m.inflight, m.inferenceDuration, m.ttfc, m.tpoc, m.usageIn, m.usageOut,
 			m.usageCacheRead, m.usageCacheWrite, m.usageReasoning, m.opInTokens, m.opOutTokens, m.embeddingsDuration,
-			m.embeddingsInTok, m.costTotal, m.opCost,
+			m.embeddingsInTok, m.costTotal, m.opCost, m.spendingUncounted,
 		} {
 			v.DeletePartialMatch(labels)
 		}
@@ -576,6 +591,12 @@ func (m *Metrics) ClientsChanged(set *config.ClientSet) {
 }
 
 func (m *Metrics) UIAction(action, result string) { m.uiActions.WithLabelValues(action, result).Inc() }
+
+func (m *Metrics) SpendingUncounted(client, reason string) {
+	m.spendingUncounted.WithLabelValues(m.client(client), reason).Inc()
+}
+
+func (m *Metrics) SpendingUnsaved(clients int) { m.spendingUnsaved.Set(float64(clients)) }
 
 func (m *Metrics) ClientsInForce(source string, n int) {
 	m.clientsGauge.WithLabelValues(source).Set(float64(n))

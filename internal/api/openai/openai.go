@@ -71,6 +71,8 @@ var errorType = map[api.ErrorKind]string{
 	api.ErrBadGateway:      "api_error",
 	api.ErrTimeout:         "timeout",
 	api.ErrMediaType:       "invalid_request_error",
+	api.ErrQuota:           "insufficient_quota",
+	api.ErrForbidden:       "permission_error",
 }
 
 // jsonType is the media type OpenAI's request bodies have.

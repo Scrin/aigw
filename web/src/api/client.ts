@@ -1,4 +1,4 @@
-import type { AuditEntry, ClientList, ClientRecord, ModelsPreview, ModelsView, Setting } from './types'
+import type { AuditEntry, ClientLimits, ClientList, ClientRecord, ModelsPreview, ModelsView, Setting } from './types'
 
 /** An API response that wasn't a success, with the server's own explanation. */
 export class ApiError extends Error {
@@ -55,6 +55,8 @@ export interface ClientInput {
   max_request_body?: number | null
   forward_usage?: string
   sees_costs?: boolean | null
+  /** null: no limit. */
+  limits?: ClientLimits | null
   revision?: number
   token?: TokenInput
   basic?: BasicInput

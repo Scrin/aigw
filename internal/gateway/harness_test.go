@@ -31,6 +31,7 @@ import (
 	"github.com/Scrin/aigw/internal/metrics"
 	"github.com/Scrin/aigw/internal/router"
 	"github.com/Scrin/aigw/internal/server"
+	"github.com/Scrin/aigw/internal/spend"
 	"github.com/Scrin/aigw/internal/telemetry"
 	"github.com/Scrin/aigw/internal/testutil"
 )
@@ -136,6 +137,10 @@ type harnessOptions struct {
 	storeErr func() error
 	// clientSet is the set of clients in force, as the client directory gives it; nil is the config file's.
 	clientSet func(cfg *config.Config) *config.ClientSet
+	// clock is the gateway's clock; nil is one that stands still.
+	clock clock.Clock
+	// spending counts what clients spend, in memory.
+	spending bool
 }
 
 func newHarness(t *testing.T, o harnessOptions, fakes map[string]*testutil.Fake) *harness {
@@ -205,14 +210,24 @@ backends:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if o.clock == nil {
+		o.clock = clock.NewManual(time.Unix(1_000_000, 0))
+	}
 	h.metrics.Init(metrics.Bounds{APIs: APIs(reg), Backends: h.registry.Names(), Clients: map[string]config.Access{}})
 	var clientSet func() *config.ClientSet
 	if o.clientSet != nil {
 		clientSet = func() *config.ClientSet { return o.clientSet(cfg) }
 	}
+	var spending Spending
+	if o.spending {
+		set := cfg.FileClientSet()
+		l := spend.New(spend.Options{Config: cfg, Clients: func() *config.ClientSet { return set }, Clock: o.clock, Observer: h.metrics, Log: root.Component(logging.Gateway)})
+		h.metrics.SpendingRatios(l.Ratios)
+		spending = l
+	}
 	gw := New(Options{
 		Config: cfg, Modules: reg, Backends: h.backends, Registry: h.registry, Auth: apiAuth, Observer: h.metrics,
-		StoreErr: o.storeErr, Clients: clientSet, Telemetry: provider, Clock: clock.NewManual(time.Unix(1_000_000, 0)), Log: root.Component(logging.Gateway),
+		StoreErr: o.storeErr, Clients: clientSet, Spending: spending, Telemetry: provider, Clock: o.clock, Log: root.Component(logging.Gateway),
 	})
 	watch := router.NewAliasWatch(&router.Router{States: h.registry, Aliases: router.Targets(cfg.Aliases)}, cfg.Aliases, h.metrics, root.Component(logging.Discovery))
 	watch.Start()

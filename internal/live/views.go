@@ -3,6 +3,8 @@ package live
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/Scrin/aigw/internal/config"
 )
 
 // The wire types: what the stream's events carry, as JSON. Times are RFC 3339; durations are seconds. A change here
@@ -162,6 +164,25 @@ type GroupView struct {
 	Rates   RateWindows `json:"rates"`
 	// Latency is the gateway's and each backend's.
 	Latency *Latency `json:"latency,omitempty"`
+	// Spending is how much of each of a client's spending limits is used, the shortest window first.
+	Spending []SpendingView `json:"spending,omitempty"`
+}
+
+// SpendingView is how much of one window's spending limit a client has used.
+type SpendingView struct {
+	// Window is daily, weekly or monthly.
+	Window string `json:"window"`
+	// Used is the part of the limit that's used: 1 is all of it, and more an overshoot.
+	Used float64 `json:"used"`
+	// Spent is by currency, those the limit has no amount in included: they don't count.
+	Spent map[string]float64 `json:"spent"`
+	// Uncounted are the calls whose cost isn't known, which count as nothing.
+	Uncounted int64 `json:"uncounted"`
+	// Began is when this day, week or month began, and Resets when the next one does.
+	Began  time.Time `json:"began"`
+	Resets time.Time `json:"resets"`
+	// CountedSince is when counting began, when that's after Began: spending isn't kept, and aigw started then.
+	CountedSince *time.Time `json:"counted_since,omitempty"`
 }
 
 // Groups are GroupViews by what they're of: models as <backend>/<model>, with names a backend forwards without listing
@@ -287,8 +308,10 @@ type ClientView struct {
 	// Backends are the backends it may use; null is every one.
 	Backends []string `json:"backends"`
 	// Models are the models it may use, its include and exclude patterns; null is every model.
-	Models         *ModelsView `json:"models"`
-	CaptureContent string      `json:"capture_content"`
+	Models *ModelsView `json:"models"`
+	// Limits are what bounds its use, in the config file's shape; null is no limit.
+	Limits         *config.ClientLimits `json:"limits"`
+	CaptureContent string               `json:"capture_content"`
 	// Source is file or store (made in the web UI); a store client may be disabled, and held back (file_defines,
 	// invalid) when it doesn't fit the file.
 	Source      string `json:"source"`

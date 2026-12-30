@@ -78,6 +78,10 @@ be empty.
 | `clients[].capture_content` | inherit | Content capture for this client's calls; wins over the backend's and the global setting ([tracing](tracing.md#content-capture)). |
 | `clients[].max_request_body` | `server.max_request_body` | This client's body limit. |
 | `clients[].streaming.forward_usage` | `streaming.forward_usage` | This client's usage chunks. |
+| `clients[].limits.spending.daily` | no limit | What the client may spend a day: amounts by currency, e.g. `{ EUR: 1, USD: 1.2 }`, each of them all of the same allowance ([spending limits](#spending-limits)). |
+| `clients[].limits.spending.weekly` | no limit | The same for a week, from Monday. |
+| `clients[].limits.spending.monthly` | no limit | The same for a calendar month. Any of the three can be set together; each is counted on its own, and one used up is enough to refuse a call. |
+| `limits.time_zone` | `UTC` | Whose midnight days, weeks and months begin at: an IANA name such as `Europe/Paris`. UTC by default, so a limit resets at the same moment wherever aigw runs. |
 | `auth.realm` | `aigw` | The realm in `WWW-Authenticate` on 401s. |
 | `auth.cache.ttl` | `5m` | How long a successful Basic-auth check is remembered, so the next request doesn't pay for argon2id. `0` turns the cache off. |
 | `auth.cache.max_entries` | `10000` | The cache's size; the least recently used entry goes first. |
@@ -143,6 +147,73 @@ default backend as `<default>/<model>`, an alias as its target.
 
 The web UI shows a backend's filter on its Backends page and a client's patterns on the Clients page, where admins
 also edit those of the clients made in the UI, with a preview of the models a draft leaves ([web UI](web-ui.md)).
+
+### Spending limits
+
+A client can be limited to an amount of money a day, a week and a month. Calls are refused once a limit is used up,
+until it resets by itself: at midnight, on Monday, or on the 1st, in `limits.time_zone`.
+
+```yaml
+clients:
+  - name: ci
+    bearer_token_hashes: ["sha256:…"]
+    limits:
+      spending:
+        daily:   { EUR: 1, USD: 1.2 }
+        monthly: { EUR: 20, USD: 24 }
+
+limits:
+  time_zone: Europe/Paris
+```
+
+**Each amount is all of one allowance**, in the currency a backend bills in ([costs](#costs)): `ci` may spend 1 EUR a
+day, or 1.20 USD, or part of one and the rest of the other. What's used is each currency's spending as a part of its
+amount, added up:
+
+| Spent today | Used | Left, in either currency |
+|---|---|---|
+| 0.50 EUR | 50% | 0.50 EUR or 0.60 USD |
+| 0.50 EUR and 0.30 USD | 50% + 25% = 75% | 0.25 EUR or 0.30 USD |
+| 0.50 EUR and 0.60 USD | 100% | nothing, until the reset |
+
+aigw never converts currencies: the limit's own amounts say what one is worth against the other, for this limit only.
+
+**Without a store, a restart resets spending limits.** aigw counts spending in memory, so after any restart (a
+crash, an upgrade, a config change) every client starts again from zero, and can spend up to its full limit once
+more in the same day, week or month. A daily limit is often good enough that way: it still stops a runaway client.
+If a limit must hold across restarts, configure a [store](store.md#spending).
+
+- **What a client gets when its limit is used up:** 429 with the type and code `insufficient_quota`, as OpenAI answers
+  for a used-up quota, and a message with the time of the reset, but no amounts, which `costs.responses: false` may be
+  hiding from it. `Retry-After` has the seconds until then, and `X-Should-Retry: false` tells OpenAI's SDKs not to
+  try again by themselves. The recorded reason is `spending_limit`. `/v1/models` still answers.
+- **A backend that bills in a currency the limit has no amount in** can't be counted against it, so the client's calls
+  to it are refused: 403 `spending_currency`. That holds for each window on its own: a currency missing from
+  `monthly` alone is refused too. `aigw check-config` lists these backends.
+- **Free models are never refused.** One whose configured price is 0 throughout can be used with the limit used up,
+  whatever its backend's currency.
+- **Running calls are never cut, so a limit can be passed.** A call goes ahead while any of the limit is left, and
+  counts when it ends, on that day. The calls running as the limit is reached come on top: the use then reads 104%,
+  say. The excess isn't carried over to the next day, week or month.
+- **A call whose cost aigw doesn't know counts as nothing** ([when that is](#costs)): a model without a price on a
+  backend that reports no cost, or a stream the client left before its usage came, which the backend usually bills
+  anyway. So price every model a limited client may use (`aigw check-config` lists its backends without prices), and
+  watch `aigw_client_spending_uncounted_total`; the web UI shows the number of such calls beside the limit. **A limit
+  guards against runaway spending by clients you trust;** one that means to get around it can.
+- **Changing a limit** keeps what was spent: raising 1 EUR to 2 turns 100% into 50%. With a store, a limit given to
+  a client in the middle of a month counts the month so far, since every client's spending is kept, limited or not.
+  A client made in the web UI gets its new limit from the next request ([store](store.md#clients)); one in this file
+  with the restart.
+- **The anonymous client** can have a limit, shared by everyone who uses it.
+- **What startup refuses:** an amount that isn't a finite number above 0 (to stop a client from using a backend, leave
+  it out of `backends`), a currency that isn't three capital letters, `limits`, `spending` or a window with no
+  entries, which would mean no limit, an unknown time zone, and a limit with `costs.enabled: false`, which would leave
+  nothing to count.
+
+`aigw check-config` says whether spending survives a restart (`limits.effective.spending_counted`) and, for each
+limited client, which of its backends' calls are refused for their currency
+(`clients[ci].effective.limits.spending.refused_backends`) and which have no prices (`…unpriced_backends`). What's used
+shows on the web UI's Clients page and in `aigw_client_spending_ratio` ([metrics](metrics.md#spending-limits)).
 
 ## Metrics
 
@@ -425,7 +496,7 @@ client's `costs.responses`, and the price each alias's target gets.
 Where aigw keeps state across restarts, when it's given somewhere ([store](store.md)). Without `store.driver` there's
 no store and aigw is stateless, as it always was. With one, aigw runs only while its store works: it doesn't start
 without it, and while the store is down it refuses everything but the web UI and fails both probes. What it keeps is
-switched on below, one feature at a time.
+switched on below, one feature at a time; what clients spent is kept unless it's switched off.
 
 | Key | Default | Description |
 |---|---|---|
@@ -436,7 +507,7 @@ switched on below, one feature at a time.
 | `store.sqlite.path` | (required with `sqlite`) | The database file, on a volume that outlives the container, e.g. `/var/lib/aigw/aigw.db`. Its directory must exist and be writable by aigw (SQLite keeps a `-wal` file beside it); aigw creates the file with mode 0600. One aigw at a time: a second on the same file stops at once. Not on a network filesystem. |
 | `store.sqlite.busy_timeout` | `5s` | How long a write waits for SQLite's own lock, as during a checkpoint, before it fails. |
 | `store.live.enabled` | `false` | Keep the web UI's live view across restarts: the recent requests, the totals and the history ([store](store.md#the-live-view)). Needs `ui.enabled` and a driver. |
-| `store.live.instance` | `default` | The name this aigw's view and sessions are kept under: letters, digits, `.`, `_` or `-`. It matters only when several instances use the same store in turn (with SQLite, one aigw at a time). |
+| `store.live.instance` | `default` | The name this aigw's view, sessions and clients' spending are kept under (a client's limit counts every instance's): letters, digits, `.`, `_` or `-`. It matters only when several instances use the same store in turn (with SQLite, one aigw at a time). |
 | `store.live.flush_interval` | `5s` | How often what changed is saved: the most a crash can lose. Even at thousands of requests a second, a save every 5 s is one small transaction. |
 | `store.live.max_age` | `168h` | The longest a finished request is kept, whatever the instance: a quiet gateway's last requests over a long weekend, and a bound on how long client addresses stay on disk. |
 | `store.live.client_details` | `true` | Keep client addresses and user agents in the saved requests, as the UI shows them. `false` saves requests without them, and clears them from what earlier runs saved. |
@@ -447,6 +518,8 @@ switched on below, one feature at a time.
 | `store.clients.max_model_patterns` | `100` | The most model patterns, include and exclude together, a client made in the UI may have: far above a hand-kept list, and a bound on the matching each of the client's requests and model lists does. |
 | `store.clients.audit_max_age` | `8760h` | How long the audit of changes to clients is kept: a year of who changed what, the period audits usually ask about. Pruned at startup and with each change. |
 | `store.sessions.enabled` | `false` | Keep the web UI's logins across a clean restart ([store](store.md#sessions)). With it on, a restart no longer logs everyone out, so it stops being a way to end every session. Needs `ui.enabled` with users and a driver. Turning it off deletes the kept sessions at the next start. |
+| `store.spending.enabled` | on with a store | Keep what clients spent across restarts, so their [spending limits](#spending-limits) hold over one ([store](store.md#spending)). Off, a restart starts every limit from zero, as without a store, and what was kept is deleted at the next start. |
+| `store.spending.flush_interval` | `1s` | How often new spending is saved: the most a crash can lose, and so spend again. A save writes a few rows, and only when something was spent. |
 
 ## Telemetry
 
@@ -475,7 +548,7 @@ Traces and logs are exported over OTLP. [Tracing](tracing.md) describes the span
 | `telemetry.traces.probes` | `false` | Trace `/healthz` and `/readyz`. |
 | `telemetry.traces.metrics_scrapes` | `false` | Trace `/metrics`. |
 | `telemetry.traces.ui` | `false` | Trace the web UI's API requests (its files never are). |
-| `telemetry.traces.store` | `false` | Trace the store's work that no traced request caused: opening it, its health checks, the live view's saves and restore, sessions kept and restored, clients loaded, the audit's pruning, and admins' changes whose UI request isn't traced. Off by default, as the saves and checks come every few seconds. Store work a traced request causes is traced with it. |
+| `telemetry.traces.store` | `false` | Trace the store's work that no traced request caused: opening it, its health checks, the live view's saves and restore, sessions kept and restored, clients loaded, what they spent loaded and saved, the audit's pruning, and admins' changes whose UI request isn't traced. Off by default, as the saves and checks come every few seconds. Store work a traced request causes is traced with it. |
 | `telemetry.<signal>.batch.max_queue_size` | `2048` | Items waiting for export at most; more are dropped and counted. `telemetry.traces.batch` and `telemetry.logs.batch` take the same keys. |
 | `telemetry.<signal>.batch.max_export_batch_size` | `512` | Items per export at most. |
 | `telemetry.<signal>.batch.schedule_delay` | `5s` (traces), `1s` (logs) | The longest an item waits before its batch is sent. |

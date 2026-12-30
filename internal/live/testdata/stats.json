@@ -205,6 +205,80 @@
       }
     },
     "clients": {
+      "agent": {
+        "requests": 1,
+        "outcomes": {
+          "ok": 1
+        },
+        "rejected": {},
+        "tokens": {
+          "input": 100,
+          "output": 20,
+          "cache_read": 40,
+          "cache_write": 0,
+          "reasoning": 5
+        },
+        "cost": {
+          "USD": 0.002
+        },
+        "chunks": 1,
+        "duration_sum": 1.25,
+        "ttfc_sum": 0.3125,
+        "ttfc_count": 1,
+        "last_seen": "2026-12-09T10:00:01.25Z",
+        "active": 0,
+        "streams": 0,
+        "rates": {
+          "10s": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "1m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          },
+          "5m": {
+            "requests": 0,
+            "errors": 0,
+            "rejected": 0,
+            "input": 0,
+            "output": 0,
+            "chunks": 0
+          }
+        },
+        "spending": [
+          {
+            "window": "daily",
+            "used": 0,
+            "spent": {
+              "EUR": 0.5,
+              "USD": 0.3
+            },
+            "uncounted": 3,
+            "began": "2026-12-09T00:00:00Z",
+            "resets": "2026-12-10T00:00:00Z"
+          },
+          {
+            "window": "monthly",
+            "used": 1.04,
+            "spent": {
+              "EUR": 20.8
+            },
+            "uncounted": 0,
+            "began": "2026-12-01T00:00:00Z",
+            "resets": "2027-01-01T00:00:00Z",
+            "counted_since": "2026-12-08T09:00:00Z"
+          }
+        ]
+      },
       "restricted": {
         "requests": 0,
         "outcomes": {},

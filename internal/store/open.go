@@ -195,6 +195,32 @@ func (i instrumentedClients) PruneAudit(ctx context.Context, before time.Time) (
 // Sessions is the store's kept sessions, every call counted, traced and bounded by store.timeout.
 func (h *Handle) Sessions() Sessions { return instrumentedSessions{in: h.in, s: h.store.Sessions()} }
 
+// Spending is what the store keeps of clients' spending, every call counted, traced and bounded by store.timeout.
+func (h *Handle) Spending() Spending { return instrumentedSpending{in: h.in, s: h.store.Spending()} }
+
+type instrumentedSpending struct {
+	in *instrument
+	s  Spending
+}
+
+func (i instrumentedSpending) Load(ctx context.Context, from string) ([]SpendingDay, error) {
+	var out []SpendingDay
+	err := i.in.run(ctx, "spending_load", func(ctx context.Context) error {
+		var err error
+		out, err = i.s.Load(ctx, from)
+		return err
+	})
+	return out, err
+}
+
+func (i instrumentedSpending) Save(ctx context.Context, days []SpendingDay, before string) error {
+	return i.in.run(ctx, "spending_save", func(ctx context.Context) error { return i.s.Save(ctx, days, before) })
+}
+
+func (i instrumentedSpending) Clear(ctx context.Context) error {
+	return i.in.run(ctx, "spending_clear", func(ctx context.Context) error { return i.s.Clear(ctx) })
+}
+
 type instrumentedLive struct {
 	in *instrument
 	l  Live

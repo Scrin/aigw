@@ -129,6 +129,33 @@ export interface GroupView {
   streams: number
   rates: RateWindows
   latency?: Latency
+  /** How much of each of a client's spending limits is used, the shortest window first. */
+  spending?: SpendingView[]
+}
+
+/** The windows a spending limit may be set for. */
+export type SpendingWindow = 'daily' | 'weekly' | 'monthly'
+
+/** Amounts of money by currency. As a limit, each is all of the same allowance. */
+export type Amounts = Record<string, number>
+
+/** What bounds a client's use, as the config file has it. */
+export interface ClientLimits {
+  spending?: Partial<Record<SpendingWindow, Amounts>>
+}
+
+export interface SpendingView {
+  window: SpendingWindow
+  /** The part of the limit that's used: 1 is all of it, and more an overshoot. */
+  used: number
+  /** By currency, those the limit has no amount in included: they don't count. */
+  spent: Amounts
+  /** Calls whose cost isn't known, which count as nothing. */
+  uncounted: number
+  began: string
+  resets: string
+  /** When counting began, when that's after the window did: spending isn't kept, and aigw started then. */
+  counted_since?: string
 }
 
 /** Groups by what they're of; models as <backend>/<model>. In a stats event, only those that changed. */
@@ -244,6 +271,8 @@ export interface ClientView {
   backends: string[] | null
   /** null: every model. */
   models: ModelsView | null
+  /** null: no limit. */
+  limits: ClientLimits | null
   capture_content: string
   /** file: the config file; store: made in this UI. */
   source: 'file' | 'store'
@@ -271,6 +300,8 @@ export interface ClientRecord {
   max_request_body?: number
   forward_usage?: string
   sees_costs?: boolean
+  /** Left out: no limit. */
+  limits?: ClientLimits
   capture_content?: string
   held_back?: 'file_defines' | 'invalid'
   why?: string
@@ -311,6 +342,10 @@ export interface ClientList {
   editable: boolean
   admin: boolean
   clients: ClientRecord[]
+  /** The currencies the backends bill in, each with its backends, and the time zone days end in, for a spending
+   * limit's form; left out without cost tracking. */
+  currencies?: Record<string, string[]>
+  time_zone?: string
 }
 
 export interface AuditEntry {
@@ -322,7 +357,15 @@ export interface AuditEntry {
   action: string
   target: string
   result: string
-  detail: { fields?: string[]; credential?: string; given?: string; token?: string; error?: string }
+  detail: {
+    fields?: string[]
+    credential?: string
+    given?: string
+    token?: string
+    /** A client's limits before and after, when they changed; null is none. */
+    limits?: { old: ClientLimits | null; new: ClientLimits | null }
+    error?: string
+  }
 }
 
 export interface Relaxation {

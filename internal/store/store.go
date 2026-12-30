@@ -20,7 +20,7 @@ import (
 
 // SchemaVersion is the schema this aigw knows. Every provider's migrations reach it, and a store at a newer version
 // is refused: going back means restoring the copy taken before the migration.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 // The errors a provider reports, which callers tell apart with errors.Is.
 var (
@@ -111,6 +111,30 @@ type Store interface {
 	Sessions() Sessions
 	// Clients keeps the clients made in the web UI, and the audit of changes to them.
 	Clients() Clients
+	// Spending keeps what clients spent.
+	Spending() Spending
+}
+
+// Spending keeps what clients spent, per day and currency, so spending limits hold across restarts.
+type Spending interface {
+	// Load reads every instance's days from a day on, by instance, client, day and currency.
+	Load(ctx context.Context, from string) ([]SpendingDay, error)
+	// Save writes days, replacing the totals kept for them, and deletes every instance's days from before a day, in one
+	// transaction. Totals are absolute, so repeating a save changes nothing.
+	Save(ctx context.Context, days []SpendingDay, before string) error
+	// Clear deletes everything kept, of every instance.
+	Clear(ctx context.Context) error
+}
+
+// SpendingDay is what one client spent in one currency on one day, as one instance counted it.
+type SpendingDay struct {
+	Instance, Client string
+	// Day is YYYY-MM-DD, in limits.time_zone.
+	Day      string
+	Currency string
+	Amount   float64
+	// Uncounted is how many calls had a cost aigw doesn't know, which Amount leaves out.
+	Uncounted int64
 }
 
 // Clients keeps the clients made in the web UI, shared by every instance on the store, and the audit of every change
@@ -151,12 +175,14 @@ type Client struct {
 	MaxRequestBody *int64
 	ForwardUsage   string
 	SeesCosts      *bool
-	Tokens         []Token
-	Basic          *Basic
-	Created        time.Time
-	CreatedBy      string
-	Updated        time.Time
-	UpdatedBy      string
+	// Spending is its spending limits; nil is no limit.
+	Spending  *config.SpendingLimits
+	Tokens    []Token
+	Basic     *Basic
+	Created   time.Time
+	CreatedBy string
+	Updated   time.Time
+	UpdatedBy string
 	// Revision is set by the store: it changes with every write to the client.
 	Revision int64
 }

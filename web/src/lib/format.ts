@@ -110,8 +110,13 @@ export function formatAgo(iso: string | undefined, now: number): string {
 }
 
 /** "3 d 4 h", "2 h 10 min", "45 s": how long since a moment. */
-export function formatUptime(iso: string, now: number): string {
-  const s = Math.max(0, (now - Date.parse(iso)) / 1000)
+export const formatUptime = (iso: string, now: number) => formatSpan((now - Date.parse(iso)) / 1000)
+
+/** "3 d 4 h", "2 h 10 min", "45 s": how long until a moment. */
+export const formatUntil = (iso: string, now: number) => formatSpan((Date.parse(iso) - now) / 1000)
+
+function formatSpan(seconds: number): string {
+  const s = Math.max(0, seconds)
   if (s < 60) return `${Math.floor(s)} s`
   const m = Math.floor(s / 60)
   if (m < 60) return `${m} min`

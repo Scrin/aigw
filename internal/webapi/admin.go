@@ -90,16 +90,18 @@ type clientJSON struct {
 	MaxRequestBody *int64      `json:"max_request_body,omitempty"`
 	ForwardUsage   string      `json:"forward_usage,omitempty"`
 	SeesCosts      *bool       `json:"sees_costs,omitempty"`
-	CaptureContent string      `json:"capture_content,omitempty"`
-	HeldBack       string      `json:"held_back,omitempty"`
-	Why            string      `json:"why,omitempty"`
-	Revision       int64       `json:"revision,omitempty"`
-	Created        *time.Time  `json:"created,omitempty"`
-	CreatedBy      string      `json:"created_by,omitempty"`
-	Updated        *time.Time  `json:"updated,omitempty"`
-	UpdatedBy      string      `json:"updated_by,omitempty"`
-	Tokens         []tokenJSON `json:"tokens,omitempty"`
-	BasicUsername  string      `json:"basic_username,omitempty"`
+	// Limits has the config file's shape; left out is no limit.
+	Limits         *config.ClientLimits `json:"limits,omitempty"`
+	CaptureContent string               `json:"capture_content,omitempty"`
+	HeldBack       string               `json:"held_back,omitempty"`
+	Why            string               `json:"why,omitempty"`
+	Revision       int64                `json:"revision,omitempty"`
+	Created        *time.Time           `json:"created,omitempty"`
+	CreatedBy      string               `json:"created_by,omitempty"`
+	Updated        *time.Time           `json:"updated,omitempty"`
+	UpdatedBy      string               `json:"updated_by,omitempty"`
+	Tokens         []tokenJSON          `json:"tokens,omitempty"`
+	BasicUsername  string               `json:"basic_username,omitempty"`
 }
 
 // modelsJSON is a client's model restriction: its include and exclude patterns.
@@ -126,7 +128,7 @@ func toJSON(e clients.Entry, admin bool) clientJSON {
 	c := e.Client
 	out := clientJSON{
 		Name: e.Name, Source: e.Source, Enabled: true, Backends: c.Backends, Models: modelsOf(c.Models),
-		CaptureContent: c.CaptureContent, HeldBack: e.HeldBack,
+		CaptureContent: c.CaptureContent, HeldBack: e.HeldBack, Limits: c.Limits,
 	}
 	if c.MaxRequestBody != nil {
 		n := int64(*c.MaxRequestBody)
@@ -164,11 +166,23 @@ func (a *API) listClients(w http.ResponseWriter, _ *http.Request, v Viewer) {
 	for _, e := range a.o.Clients.Entries() {
 		list = append(list, toJSON(e, admin))
 	}
-	writeJSON(w, map[string]any{"editable": a.o.Clients.Enabled(), "admin": admin, "clients": list})
+	out := map[string]any{"editable": a.o.Clients.Enabled(), "admin": admin, "clients": list}
+	if a.cfg.Costs.Enabled {
+		// For a limit's form: the currencies to give amounts in, with the backends that bill in each, and whose midnight
+		// a day ends at.
+		currencies := map[string][]string{}
+		for i := range a.cfg.Backends {
+			b := &a.cfg.Backends[i]
+			c := a.cfg.Settings(b).Currency
+			currencies[c] = append(currencies[c], b.Name)
+		}
+		out["currencies"], out["time_zone"] = currencies, a.cfg.Limits.TimeZone
+	}
+	writeJSON(w, out)
 }
 
 // clientBody is a client as an admin sends it. A key left out leaves the field as it is; null sets it back to its
-// default (every backend, every model, the global setting).
+// default (every backend, every model, the global setting, no limit).
 type clientBody struct {
 	Name           string          `json:"name"`
 	Description    *string         `json:"description"`
@@ -178,6 +192,7 @@ type clientBody struct {
 	MaxRequestBody json.RawMessage `json:"max_request_body"`
 	ForwardUsage   *string         `json:"forward_usage"`
 	SeesCosts      json.RawMessage `json:"sees_costs"`
+	Limits         json.RawMessage `json:"limits"`
 	Revision       int64           `json:"revision"`
 	Token          *tokenBody      `json:"token"`
 	Basic          *basicBody      `json:"basic"`
@@ -254,7 +269,28 @@ func (b clientBody) input() (clients.Input, error) {
 		}
 		set("sees_costs")
 	}
+	if b.Limits != nil {
+		var err error
+		if in.Limits, err = parseLimits(b.Limits); err != nil {
+			return in, err
+		}
+		set("limits")
+	}
 	return in, nil
+}
+
+// parseLimits reads a client's limits as an admin sends them, in the config file's shape, or null for no limit.
+func parseLimits(raw json.RawMessage) (*config.ClientLimits, error) {
+	if bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	var l config.ClientLimits
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&l); err != nil {
+		return nil, errors.New(`limits: {"spending": {"daily": {"EUR": 1}}} with daily, weekly and monthly amounts by currency, or null for no limit`)
+	}
+	return &l, nil
 }
 
 // parseBackends reads a client's backends as an admin sends them: a list of names, or null for every backend.

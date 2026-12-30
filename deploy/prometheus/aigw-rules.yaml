@@ -74,6 +74,21 @@ groups:
           summary: "Calls to {{ $labels.aigw_backend }} have a price but no usage"
           description: "Some of its calls in the last hour succeeded without reporting usage, so their price couldn't be applied and their cost went unrecorded (aigw_cost_decisions_total{decision=\"no_usage\"}; the log lines have cost_missing=no_usage). Streams without usage show in aigw_stream_usage_missing_total; check the backend's inject_stream_usage."
 
+      - alert: AigwClientNearSpendingLimit
+        expr: max by (instance, aigw_client, window) (aigw_client_spending_ratio) >= 0.8
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.aigw_client }} has used {{ $value | humanizePercentage }} of its {{ $labels.window }} spending limit"
+          description: "At 100% aigw refuses the client's calls (429, insufficient_quota) until the limit resets. aigw_cost_total says what it spends on; raising its limit lets it go on (docs/operations.md)."
+
+      - alert: AigwSpendingNotSaved
+        expr: aigw_spending_unsaved_clients > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "aigw hasn't saved what clients spent for 5 minutes"
+          description: "{{ $labels.instance }}'s saves of what {{ $value }} clients spent keep failing while its store answers health checks. Spending limits hold as long as aigw runs; a restart now would forget what wasn't saved. aigw_store_operations_total{operation=\"spending_save\"} and the gateway component's log say why."
+
       - alert: AigwHighErrorRate
         expr: |
           sum by (instance, aigw_backend) (rate(aigw_requests_total{outcome!~"ok|cancelled"}[5m]))

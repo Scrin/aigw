@@ -193,6 +193,9 @@ const (
 	ErrTimeout         ErrorKind = "timeout"
 	// ErrMediaType is a request body of a media type the endpoint doesn't take.
 	ErrMediaType ErrorKind = "media_type"
+	// ErrQuota is a client that has used up what it may spend; ErrForbidden something a client may never do.
+	ErrQuota     ErrorKind = "quota"
+	ErrForbidden ErrorKind = "forbidden"
 )
 
 // Error is an error the gateway produces itself.
@@ -213,6 +216,7 @@ func Errorf(kind ErrorKind, code, msg string) *Error {
 		ErrTooLarge: http.StatusRequestEntityTooLarge, ErrNotFound: http.StatusNotFound,
 		ErrUnavailable: http.StatusServiceUnavailable, ErrBadGateway: http.StatusBadGateway,
 		ErrTimeout: http.StatusGatewayTimeout, ErrMediaType: http.StatusUnsupportedMediaType,
+		ErrQuota: http.StatusTooManyRequests, ErrForbidden: http.StatusForbidden,
 	}[kind]
 	return &Error{Kind: kind, Status: status, Message: msg, Code: code}
 }

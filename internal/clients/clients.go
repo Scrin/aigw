@@ -214,6 +214,9 @@ func toConfig(k store.Client) config.Client {
 		v := *k.SeesCosts
 		c.Costs = &config.ClientCosts{Responses: &v}
 	}
+	if k.Spending != nil {
+		c.Limits = &config.ClientLimits{Spending: k.Spending.Clone()}
+	}
 	return c
 }
 
@@ -394,8 +397,10 @@ func exportYAML(c config.Client) (string, error) {
 		MaxRequestBody    string     `yaml:"max_request_body,omitempty"`
 		Streaming         *streaming `yaml:"streaming,omitempty"`
 		Costs             *costs     `yaml:"costs,omitempty"`
+
+		Limits *config.ClientLimits `yaml:"limits,omitempty"`
 	}
-	o := out{Name: c.Name, BearerTokenHashes: c.BearerTokenHashes, Backends: c.Backends}
+	o := out{Name: c.Name, BearerTokenHashes: c.BearerTokenHashes, Backends: c.Backends, Limits: c.Limits}
 	if c.Models != nil {
 		o.Models = &models{Include: c.Models.Include, Exclude: c.Models.Exclude}
 	}
@@ -434,12 +439,14 @@ type Input struct {
 	MaxRequestBody *int64
 	ForwardUsage   string
 	SeesCosts      *bool
+	// Limits are what bounds its use; nil is no limit.
+	Limits *config.ClientLimits
 }
 
 func (in Input) has(field string) bool { return slices.Contains(in.Set, field) }
 
 // The fields an Input can set.
-var Fields = []string{"description", "enabled", "backends", "models", "max_request_body", "forward_usage", "sees_costs"}
+var Fields = []string{"description", "enabled", "backends", "models", "max_request_body", "forward_usage", "sees_costs", "limits"}
 
 // TokenInput is a token as an admin gives it: the token itself, or its hash (sha256:…, from aigw token).
 type TokenInput struct {
@@ -451,13 +458,36 @@ type BasicInput struct {
 	Username, Password, PasswordHash string
 }
 
-// audit is an entry's detail: what changed, never a credential or its hash.
+// audit is an entry's detail: what changed, never a credential or its hash. It names the fields, and gives the values
+// of one: who raised a limit from 10 to 1000 is what an audit is asked, and amounts are no secret.
 type audit struct {
 	Fields     []string `json:"fields,omitempty"`
 	Credential string   `json:"credential,omitempty"`
 	Given      string   `json:"given,omitempty"`
 	Token      string   `json:"token,omitempty"`
-	Error      string   `json:"error,omitempty"`
+	// Limits are the client's limits before and after, when they changed.
+	Limits *limitsChange `json:"limits,omitempty"`
+	Error  string        `json:"error,omitempty"`
+}
+
+// limitsChange is a change of a client's limits; null is no limit.
+type limitsChange struct {
+	Old *config.ClientLimits `json:"old"`
+	New *config.ClientLimits `json:"new"`
+}
+
+// limitsChanged is what the audit says about a client's limits: nil when they're the same.
+func limitsChanged(old, now *config.SpendingLimits) *limitsChange {
+	if old.Equal(now) {
+		return nil
+	}
+	of := func(l *config.SpendingLimits) *config.ClientLimits {
+		if l == nil {
+			return nil
+		}
+		return &config.ClientLimits{Spending: l}
+	}
+	return &limitsChange{Old: of(old), New: of(now)}
 }
 
 // edit is one admin action: it runs f under d.mu, then records how it went in the audit (in the store's write, or on
@@ -666,6 +696,16 @@ func apply(k *store.Client, in Input, all bool) {
 	if all || in.has("sees_costs") {
 		k.SeesCosts = in.SeesCosts
 	}
+	if all || in.has("limits") {
+		k.Spending = nil
+		if in.Limits != nil {
+			k.Spending = in.Limits.Spending.Clone()
+			if k.Spending == nil {
+				// Limits with nothing in them stay so, so the check refuses them rather than keeping no limit.
+				k.Spending = &config.SpendingLimits{}
+			}
+		}
+	}
 }
 
 // commit writes a client and publishes it: the store first, with its audit entry, then the set in force. Under d.mu.
@@ -727,7 +767,7 @@ func (d *Directory) Create(ctx context.Context, a Actor, name string, in Input, 
 		if in.has("enabled") {
 			k.Enabled = in.Enabled
 		}
-		detail.Fields = in.Set
+		detail.Fields, detail.Limits = in.Set, limitsChanged(nil, k.Spending)
 		if tok != nil {
 			t, err := d.token(a, *tok, detail)
 			if err != nil {
@@ -766,9 +806,10 @@ func (d *Directory) Update(ctx context.Context, a Actor, name string, rev int64,
 		if k.Revision != rev {
 			return fail(KindConflict, "%s changed since it was read: read it again", name)
 		}
+		before := k.Spending
 		apply(&k, in, false)
 		k.Updated, k.UpdatedBy = d.clk.Now(), a.User
-		detail.Fields = in.Set
+		detail.Fields, detail.Limits = in.Set, limitsChanged(before, k.Spending)
 		if err := d.check(k); err != nil {
 			return err
 		}

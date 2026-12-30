@@ -365,6 +365,11 @@
     "source": "default"
   },
   {
+    "key": "limits.time_zone",
+    "value": "UTC",
+    "source": "default"
+  },
+  {
     "key": "store.driver",
     "value": "\"\"",
     "source": "default"
@@ -452,6 +457,16 @@
   {
     "key": "store.clients.audit_max_age",
     "value": "8760h0m0s",
+    "source": "default"
+  },
+  {
+    "key": "store.spending.enabled",
+    "value": "false",
+    "source": "default"
+  },
+  {
+    "key": "store.spending.flush_interval",
+    "value": "1s",
     "source": "default"
   },
   {
@@ -702,6 +717,11 @@
   {
     "key": "clients[c].costs",
     "value": "(unset)",
+    "source": "default"
+  },
+  {
+    "key": "clients[c].limits",
+    "value": "(no limit)",
     "source": "default"
   },
   {

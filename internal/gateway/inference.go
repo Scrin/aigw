@@ -120,6 +120,9 @@ func (rq *request) inference() {
 			fmt.Sprintf("model %q: its backend doesn't speak the %s API, and aigw can't translate to one it speaks", req.Model, rq.mod.Name())))
 		return
 	}
+	if !c.maySpend() {
+		return
+	}
 	c.run()
 }
 
@@ -767,7 +770,8 @@ func (c *call) costAttributes() []attribute.KeyValue {
 	return out
 }
 
-// recordCost reports the call's cost decision, its cost when known, and token counts that didn't add up.
+// recordCost reports the call's cost decision, its cost when known, and token counts that didn't add up, and counts the
+// cost against what the client spent.
 func (c *call) recordCost() {
 	d := c.cost
 	c.g.obs.CostDecision(c.be.Name, c.labels.Model, d.Decision)
@@ -777,6 +781,7 @@ func (c *call) recordCost() {
 	if d.Breakdown != nil && d.Breakdown.Clamped {
 		c.g.obs.CostClamped(c.be.Name)
 	}
+	c.charge()
 }
 
 // finish records the call: the GenAI span's response attributes, the GenAI and request metrics, and the log line.

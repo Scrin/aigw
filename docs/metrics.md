@@ -105,7 +105,9 @@ raise `auth.password_check_concurrency` or `auth.cache.ttl`.
 may not use it; the client gets the same 404 as for an unknown backend), `backend_unavailable` (its first discovery
 hasn't succeeded), `unknown_model` (the backend doesn't serve it: it doesn't list it, or its filter leaves it out),
 `model_not_allowed` (the client's model restriction leaves it out; the client gets the same 404 as for an unknown
-model), `unsupported_endpoint` (e.g. stored responses) or `no_translator`.
+model), `unsupported_endpoint` (e.g. stored responses), `no_translator`, `spending_limit` (429: one of the client's
+[spending limits](#spending-limits) is used up) or `spending_currency` (403: the backend bills in a currency the limit
+has no amount in).
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
@@ -129,7 +131,8 @@ substituted:
   (`sum by (…)` without it) when you don't need it. Every panel and rule in `deploy/` already does.
 - Series start at zero for each alias's real combinations only: its target's backend, the clients that may use its
   target, the backend and the model (the alias is invisible to the others), and the refusals that can follow
-  resolving it (`backend_unavailable`, `unknown_model`, `no_translator` and `bad_request`).
+  resolving it (`backend_unavailable`, `unknown_model`, `no_translator`, `bad_request`, `spending_limit` and
+  `spending_currency`).
 - `metrics.labels.alias: false` leaves `aigw_alias` empty on those metrics. The metrics below keep the name either way.
 
 How many tokens did client `legacy-app` use with the model it really got, whatever name it sent?
@@ -181,6 +184,28 @@ sum by (currency, aigw_backend, gen_ai_request_model) (increase(aigw_cost_total{
 The cost counter and histogram, and the decisions counter, start with a backend's first call, like the other GenAI
 metrics, because their model label comes from discovery. The exception is `decision="no_usage"`, which every model with
 a price has at zero as soon as aigw knows the model, so an alert on its `increase()` sees the first such call.
+
+## Spending limits
+
+How much of their [spending limits](configuration.md#spending-limits) clients have used. `window` is `daily`, `weekly`
+or `monthly`. `reason` is why a call's cost isn't known, as `decision` says above: `no_price`, `no_usage`,
+`bad_provider_cost` or `call_failed`.
+
+| Metric | Type | Labels | Records |
+|---|---|---|---|
+| `aigw_client_spending_ratio` | gauge | `aigw_client`, `window` | How much of a client's limit is used, 1 being all of it; more when calls were running as it was reached. Only for the limits a client has, and none with `metrics.labels.client: false`. |
+| `aigw_client_spending_uncounted_total` | counter | `aigw_client`, `reason` | Calls of clients with a limit whose cost isn't known, so they count as nothing against it. |
+| `aigw_spending_unsaved_clients` | gauge |  | Clients whose spending the last save to the store couldn't write: 0 once a save succeeds, and always without a store or with `store.spending.enabled: false`. |
+
+The ratio is worked out at each scrape, so a reset at midnight shows without a call, and a raised limit at once. Without
+a [store](store.md#spending) it also falls to 0 when aigw restarts, because the spending does. It has no currency: the
+limit's amounts bring them together, so it can be compared and alerted on across clients
+(`AigwClientNearSpendingLimit` does, from 80%). The amounts themselves are in `aigw_cost_total`.
+
+What a change means: `aigw_client_spending_ratio` at 1 or more is a client being refused, as
+`aigw_request_rejections_total{reason="spending_limit"}` counts; any `spending_currency` refusal is a limit that lacks a
+currency, or a backend the client shouldn't have; `aigw_client_spending_uncounted_total` growing is spending its limit
+doesn't see: `no_price` wants a price, `call_failed` is calls that failed or that the client left early.
 
 ## Upstream
 
@@ -339,11 +364,12 @@ unlabelled ones are always there, at 0 without a store.
 (the copy taken before migrating an existing store), `ping` (the health check's heartbeat write), `live_load`,
 `live_save` and `live_reset` (the web UI's kept live view), `sessions_save`, `sessions_load` and `sessions_clear` (its
 kept sessions), `clients_load`, `clients_revision`, `client_create`, `client_update` and `client_delete` (clients made
-in the web UI), or `audit_record`, `audit_read` and `audit_prune` (their audit). `outcome` is `ok`, `error`, `timeout`
-(past `store.timeout`, or a ping past `store.ping_timeout`), `conflict` (a change that conflicts with what the store
-holds), `not_found` (about something it doesn't hold) or `locked` (another aigw holds the store). `surface` is where a
-request was refused while the store was down: `api`, `metrics`, `ui_action` (a web UI action that needs the store) or
-`other` (unknown paths, and the root for anything but a browser).
+in the web UI), `audit_record`, `audit_read` and `audit_prune` (their audit), or `spending_load`, `spending_save` and
+`spending_clear` (what clients spent; cleared at a start with `store.spending` off). `outcome` is `ok`, `error`,
+`timeout` (past `store.timeout`, or a ping past `store.ping_timeout`), `conflict` (a change that conflicts with what the
+store holds), `not_found` (about something it doesn't hold) or `locked` (another aigw holds the store). `surface` is
+where a request was refused while the store was down: `api`, `metrics`, `ui_action` (a web UI action that needs the
+store) or `other` (unknown paths, and the root for anything but a browser).
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|

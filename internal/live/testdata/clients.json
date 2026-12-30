@@ -6,6 +6,18 @@
       "name": "agent",
       "backends": null,
       "models": null,
+      "limits": {
+        "spending": {
+          "daily": {
+            "EUR": 1,
+            "USD": 1.2
+          },
+          "monthly": {
+            "EUR": 20,
+            "USD": 24
+          }
+        }
+      },
       "capture_content": "inherit",
       "source": "file",
       "enabled": true
@@ -20,6 +32,7 @@
           "ollama/bge-m3*"
         ]
       },
+      "limits": null,
       "capture_content": "SPAN_ONLY",
       "source": "file",
       "enabled": true
@@ -38,6 +51,13 @@
           "*/*-base"
         ]
       },
+      "limits": {
+        "spending": {
+          "weekly": {
+            "EUR": 5
+          }
+        }
+      },
       "capture_content": "inherit",
       "source": "store",
       "enabled": false,
@@ -47,6 +67,7 @@
       "name": "old",
       "backends": null,
       "models": null,
+      "limits": null,
       "capture_content": "inherit",
       "source": "store",
       "enabled": true,

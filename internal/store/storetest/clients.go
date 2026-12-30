@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/store"
 )
 
@@ -34,6 +35,7 @@ func runClients(t *testing.T, h Harness) {
 	a := store.Client{
 		Name: "agent", Description: "the CI agent", Enabled: true, Backends: []string{"ollama"}, MaxRequestBody: &max,
 		ModelsInclude: []string{"ollama/gemma*", "*/qwen3*"}, ModelsExclude: []string{},
+		Spending:     &config.SpendingLimits{Daily: config.Amounts{"EUR": 1, "USD": 1.2}, Monthly: config.Amounts{"EUR": 20}},
 		ForwardUsage: "always", SeesCosts: &sees, Created: t0, CreatedBy: "admin", Updated: t0, UpdatedBy: "admin",
 		Tokens: []store.Token{{ID: "t1", Hash: hash(1), Label: "ci", Created: t0, CreatedBy: "admin"}},
 	}
@@ -70,7 +72,10 @@ func runClients(t *testing.T, h Harness) {
 	if len(g.ModelsInclude) != 2 || g.ModelsInclude[1] != "*/qwen3*" || g.ModelsExclude == nil || len(g.ModelsExclude) != 0 {
 		t.Errorf("model patterns came back as %#v %#v", g.ModelsInclude, g.ModelsExclude)
 	}
-	if got[1].Backends != nil || got[1].MaxRequestBody != nil || got[1].SeesCosts != nil || got[1].Basic == nil || got[1].Enabled ||
+	if want := a.Spending; !g.Spending.Equal(want) {
+		t.Errorf("spending limits came back as %+v", g.Spending)
+	}
+	if got[1].Spending != nil || got[1].Backends != nil || got[1].MaxRequestBody != nil || got[1].SeesCosts != nil || got[1].Basic == nil || got[1].Enabled ||
 		got[1].ModelsInclude != nil || got[1].ModelsExclude != nil {
 		t.Errorf("unset fields came back as %+v", got[1])
 	}
@@ -78,6 +83,7 @@ func runClients(t *testing.T, h Harness) {
 	g.Tokens = append(g.Tokens, store.Token{ID: "t2", Hash: hash(2), Created: t0.Add(time.Second)})
 	g.Updated = t0.Add(time.Second)
 	g.ModelsInclude, g.ModelsExclude = nil, []string{"ollama/*-base"}
+	g.Spending = &config.SpendingLimits{Weekly: config.Amounts{"USD": 5}}
 	updated, err := c.Update(ctx, g, 1, audit("token_add", "agent"))
 	if err != nil || updated.Revision != 2 {
 		t.Fatalf("update: %+v %v", updated, err)
@@ -103,6 +109,9 @@ func runClients(t *testing.T, h Harness) {
 	}
 	if got[0].ModelsInclude != nil || len(got[0].ModelsExclude) != 1 || got[0].ModelsExclude[0] != "ollama/*-base" {
 		t.Errorf("updated model patterns came back as %#v %#v", got[0].ModelsInclude, got[0].ModelsExclude)
+	}
+	if want := (&config.SpendingLimits{Weekly: config.Amounts{"USD": 5}}); !got[0].Spending.Equal(want) {
+		t.Errorf("updated spending limits came back as %+v", got[0].Spending)
 	}
 	if err := c.Delete(ctx, "agent", 1, audit("client_delete", "agent")); !errors.Is(err, store.ErrConflict) {
 		t.Errorf("a stale delete: %v", err)

@@ -1,7 +1,7 @@
 {
   "title": "aigw",
   "uid": "aigw",
-  "description": "aigw, the self-hosted AI gateway: requests, tokens, aliases, costs, backends, clients, its own telemetry, the web UI and the store. Every metric is described in aigw's docs/metrics.md.",
+  "description": "aigw, the self-hosted AI gateway: requests, tokens, aliases, costs, spending limits, backends, clients, its own telemetry, the web UI and the store. Every metric is described in aigw's docs/metrics.md.",
   "tags": [
     "aigw",
     "genai"
@@ -1512,12 +1512,127 @@
       "id": 46
     },
     {
+      "type": "timeseries",
+      "title": "Spending limits used, by client and window",
+      "description": "How much of each client's daily, weekly and monthly spending limit is used; at 100% its calls are refused until the reset. Without a store, a restart starts it from zero.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 97,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (aigw_client, window) (aigw_client_spending_ratio{aigw_client=~\"$client\"})",
+          "legendFormat": "{{aigw_client}} {{window}}",
+          "refId": "A"
+        }
+      ],
+      "id": 56
+    },
+    {
+      "type": "timeseries",
+      "title": "Calls spending limits can't count, by client and reason",
+      "description": "Calls of clients with a spending limit whose cost isn't known, so they count as nothing against it: no_price wants a price; call_failed is calls that failed, or that the client left before their usage came.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 97,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (aigw_client, reason) (rate(aigw_client_spending_uncounted_total{aigw_client=~\"$client\"}[$__rate_interval]))",
+          "legendFormat": "{{aigw_client}} {{reason}}",
+          "refId": "A"
+        }
+      ],
+      "id": 57
+    },
+    {
       "type": "row",
       "title": "Backends",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 97,
+        "y": 105,
         "w": 24,
         "h": 1
       },
@@ -1534,7 +1649,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 98,
+        "y": 106,
         "w": 12,
         "h": 8
       },
@@ -1585,7 +1700,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 98,
+        "y": 106,
         "w": 12,
         "h": 8
       },
@@ -1645,7 +1760,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 106,
+        "y": 114,
         "w": 12,
         "h": 8
       },
@@ -1705,7 +1820,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 106,
+        "y": 114,
         "w": 12,
         "h": 8
       },
@@ -1756,7 +1871,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 114,
+        "y": 122,
         "w": 12,
         "h": 8
       },
@@ -1807,7 +1922,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 114,
+        "y": 122,
         "w": 12,
         "h": 8
       },
@@ -1854,7 +1969,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 122,
+        "y": 130,
         "w": 24,
         "h": 1
       },
@@ -1871,7 +1986,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 123,
+        "y": 131,
         "w": 12,
         "h": 8
       },
@@ -1922,7 +2037,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 123,
+        "y": 131,
         "w": 12,
         "h": 8
       },
@@ -1978,7 +2093,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 131,
+        "y": 139,
         "w": 24,
         "h": 1
       },
@@ -1995,7 +2110,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 132,
+        "y": 140,
         "w": 12,
         "h": 8
       },
@@ -2046,7 +2161,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 132,
+        "y": 140,
         "w": 12,
         "h": 8
       },
@@ -2106,7 +2221,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 140,
+        "y": 148,
         "w": 12,
         "h": 8
       },
@@ -2157,7 +2272,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 140,
+        "y": 148,
         "w": 12,
         "h": 8
       },
@@ -2204,7 +2319,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 148,
+        "y": 156,
         "w": 24,
         "h": 1
       },
@@ -2221,7 +2336,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 149,
+        "y": 157,
         "w": 8,
         "h": 8
       },
@@ -2281,7 +2396,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 149,
+        "y": 157,
         "w": 8,
         "h": 8
       },
@@ -2341,7 +2456,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 149,
+        "y": 157,
         "w": 8,
         "h": 8
       },
@@ -2397,7 +2512,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 157,
+        "y": 165,
         "w": 24,
         "h": 1
       },
@@ -2414,7 +2529,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 158,
+        "y": 166,
         "w": 8,
         "h": 8
       },
@@ -2465,7 +2580,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 158,
+        "y": 166,
         "w": 8,
         "h": 8
       },
@@ -2516,7 +2631,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 158,
+        "y": 166,
         "w": 8,
         "h": 8
       },
@@ -2585,7 +2700,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 166,
+        "y": 174,
         "w": 12,
         "h": 8
       },

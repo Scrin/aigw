@@ -12,6 +12,8 @@ const vera = { user: 'vera', role: 'viewer', via: 'session' }
 const list: ClientList = {
   editable: true,
   admin: true,
+  currencies: { EUR: ['ollama'], USD: ['vllm'] },
+  time_zone: 'Europe/Paris',
   clients: [
     { name: 'agent', source: 'file', enabled: true, backends: null, capture_content: 'inherit' },
     {
@@ -160,6 +162,73 @@ describe('managing clients', () => {
     expect(sent.revision).toBe(3)
   })
 
+  it('an admin gives a new client a spending limit', async () => {
+    const calls = await live('/clients', ada, { 'POST api/clients': { ...list.clients[1], name: 'new' } })
+    await userEvent.click(await screen.findByRole('button', { name: 'New client' }))
+    const form = screen.getByRole('form', { name: 'New client' })
+    await userEvent.type(within(form).getByRole('textbox', { name: 'Name' }), 'new')
+    await userEvent.type(within(form).getByRole('textbox', { name: 'Token' }), 'aigw_typed')
+    expect(within(form).getByText(/months on the 1st, in Europe\/Paris/)).toBeInTheDocument()
+    await userEvent.type(within(form).getByRole('spinbutton', { name: 'daily limit in EUR' }), '1')
+    // A currency left empty refuses the backends that bill in it, which the form says before it's saved.
+    const refused =
+      'The daily limit has no amount in USD: calls to backend vllm are refused, except to models priced at 0.'
+    expect(within(form).getByText(refused)).toBeInTheDocument()
+    expect(within(form).getByRole('spinbutton', { name: 'daily limit in USD' })).toHaveAttribute(
+      'placeholder',
+      'none: refused',
+    )
+    expect(within(form).getByRole('spinbutton', { name: 'weekly limit in USD' })).toHaveAttribute(
+      'placeholder',
+      'no limit',
+    )
+    await userEvent.type(within(form).getByRole('spinbutton', { name: 'daily limit in USD' }), '1.2')
+    expect(within(form).queryByText(refused)).not.toBeInTheDocument()
+    await userEvent.click(within(form).getByRole('button', { name: 'Create client' }))
+    await vi.waitFor(() => expect(calls.some((c) => c.init?.method === 'POST' && c.url === 'api/clients')).toBe(true))
+    expect(body(calls, 'POST', 'api/clients').limits).toEqual({ spending: { daily: { EUR: 1, USD: 1.2 } } })
+  })
+
+  it("an admin changes a client's spending limit, and takes it away", async () => {
+    // GBP is from before: no backend bills in it now, and it can still be taken away.
+    const ci = { ...list.clients[1]!, limits: { spending: { daily: { EUR: 1, GBP: 0.8 }, monthly: { EUR: 20 } } } }
+    const calls = await live('/clients', ada, {
+      'GET api/clients': { ...list, clients: [list.clients[0]!, ci, list.clients[2]!] },
+      'PATCH api/clients/ci': ci,
+    })
+    const row = (await screen.findByText('the CI pipeline')).closest('tr')!
+    await userEvent.click(await within(row).findByRole('button', { name: 'Manage' }))
+    const form = screen.getByRole('form', { name: 'Settings of ci' })
+    const amount = (name: string) => within(form).getByRole('spinbutton', { name })
+    // ci may use only ollama, which bills in EUR: no USD amount refuses nothing.
+    expect(within(form).queryByText(/limit has no amount/)).not.toBeInTheDocument()
+    expect(amount('daily limit in GBP')).toHaveValue(0.8)
+    await userEvent.clear(amount('daily limit in GBP'))
+    await userEvent.clear(amount('daily limit in EUR'))
+    await userEvent.type(amount('daily limit in EUR'), '2.5')
+    const patches = () => calls.filter((c) => c.init?.method === 'PATCH')
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(patches()).toHaveLength(1))
+    expect(body(patches(), 'PATCH', 'api/clients/ci').limits).toEqual({
+      spending: { daily: { EUR: 2.5 }, monthly: { EUR: 20 } },
+    })
+    await userEvent.clear(amount('daily limit in EUR'))
+    await userEvent.clear(amount('monthly limit in EUR'))
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => expect(patches()).toHaveLength(2))
+    expect(body(patches().slice(1), 'PATCH', 'api/clients/ci').limits).toBeNull()
+  })
+
+  it('without cost tracking, says what a spending limit needs', async () => {
+    await live('/clients', ada, {
+      'GET api/clients': { ...list, currencies: undefined, time_zone: undefined },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'New client' }))
+    const form = screen.getByRole('form', { name: 'New client' })
+    expect(within(form).getByText(/Limits need cost tracking/)).toBeInTheDocument()
+    expect(within(form).queryByRole('spinbutton')).not.toBeInTheDocument()
+  })
+
   it('says why a change was refused, in aigw’s words', async () => {
     await live('/clients', ada, {
       'POST api/clients': () =>
@@ -222,10 +291,30 @@ describe('managing clients', () => {
           result: 'ok',
           detail: { credential: 'token', given: 'value', token: 'tok2' },
         },
+        {
+          id: 1,
+          at: '2026-12-09T10:00:00Z',
+          user: 'ada',
+          via: 'session',
+          client_address: '192.0.2.1',
+          action: 'client_update',
+          target: 'ci',
+          result: 'ok',
+          detail: {
+            fields: ['limits'],
+            limits: {
+              old: { spending: { daily: { EUR: 10, USD: 12 } } },
+              new: { spending: { monthly: { EUR: 1000 } } },
+            },
+          },
+        },
       ],
     })
     const audit = (await screen.findByRole('heading', { name: 'Changes to clients' })).closest('section')!
     expect(await within(audit).findByText('token (given as value); token tok2')).toBeInTheDocument()
+    expect(
+      within(audit).getByText('fields: limits; limits: daily 10 EUR or 12 USD → monthly 1000 EUR'),
+    ).toBeInTheDocument()
   })
 
   it('a viewer sees the clients, and no way to change them', async () => {

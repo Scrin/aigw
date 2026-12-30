@@ -45,7 +45,9 @@ type Options struct {
 	// as the client set in memory may lack something the store holds. nil without a store.
 	StoreErr func() error
 	// Clients is the set of clients in force, which admins can change at runtime; nil is the config file's.
-	Clients   func() *config.ClientSet
+	Clients func() *config.ClientSet
+	// Spending counts what clients spend, for their spending limits; nil when no client can have one.
+	Spending  Spending
 	Telemetry *telemetry.Provider
 	Clock     clock.Clock
 	Log       *slog.Logger
@@ -268,13 +270,13 @@ func (rq *request) authenticate() bool {
 func (rq *request) access() config.Access { return rq.cs.Access() }
 
 // reject refuses a request before it reaches a backend: counted by reason, the reason on the span and in the log,
-// and the client told in its API's shape.
-func (rq *request) reject(reason string, e *api.Error) {
+// and the client told in its API's shape. extra goes on the log line.
+func (rq *request) reject(reason string, e *api.Error, extra ...any) {
 	rq.g.obs.RequestRejected(rq.client, rq.ep.Name, reason, rq.alias)
 	rq.live.Rejected(reason, e.Status)
 	trace.SpanFromContext(rq.ctx()).SetAttributes(attribute.String("error.type", reason))
 	rq.in.WriteError(rq.w, e, "")
-	rq.logLine(e.Status, reason, nil)
+	rq.logLine(e.Status, reason, extra)
 }
 
 // routeError is what a client hears for a model that doesn't route. An unknown backend, a refused one and an unknown

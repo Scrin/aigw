@@ -60,17 +60,17 @@ What to look for with a new backend:
 ## Dashboard and alerts
 
 [`deploy/grafana/aigw.json`](../deploy/grafana/aigw.json) is a Grafana dashboard: requests by outcome and refusal
-reason, latency and time to first chunk, tokens by client and model, aliases, costs, attempts, retries, backends and
-discovery, connections, authentication, aigw's own telemetry, the web UI's streams, sessions and refusals, and the
-store. Import it and pick the Prometheus data source.
+reason, latency and time to first chunk, tokens by client and model, aliases, costs and spending limits, attempts,
+retries, backends and discovery, connections, authentication, aigw's own telemetry, the web UI's streams, sessions and
+refusals, and the store. Import it and pick the Prometheus data source.
 
 [`deploy/prometheus/aigw-rules.yaml`](../deploy/prometheus/aigw-rules.yaml) holds alert rules: aigw or a backend not
-ready, a backend failing its polls or its model list going stale, an alias whose target is missing, calls to a
-priced backend without usage, a high error share, retries exhausted, a burst of failed credential checks, password
-checks queuing, streams without usage, telemetry exports failing or dropping, errors logged, security relaxations in
-force, aigw not answering scrapes (which is also how a store outage shows), a store outage, and the kept live view
-not saved. Thresholds are starting points. Both use only metrics the [metrics reference](metrics.md) describes, which
-a test checks.
+ready, a backend failing its polls or its model list going stale, an alias whose target is missing, calls to a priced
+backend without usage, a high error share, retries exhausted, a burst of failed credential checks, password checks
+queuing, streams without usage, telemetry exports failing or dropping, errors logged, security relaxations in force,
+aigw not answering scrapes (which is also how a store outage shows), a store outage, the kept live view not saved, a
+client close to its spending limit, and what clients spent not saved. Thresholds are starting points. Both use only
+metrics the [metrics reference](metrics.md) describes, which a test checks.
 
 ## Aliases
 
@@ -110,6 +110,32 @@ a test checks.
   without reporting usage, so their cost goes unrecorded (`no_usage`). Calls that failed don't count: they're
   `call_failed`, and `AigwHighErrorRate` covers them. There's no alert on `no_price`, which a setup without prices
   would fire forever.
+
+## Spending limits
+
+A client's [spending limits](configuration.md#spending-limits) stop it when it has spent its allowance for the day,
+week or month. They guard against runaway spending; they aren't an invoice, and can be passed by the calls running as
+the limit is reached.
+
+- **Without a store, a restart starts every client from zero.** Each restart can let a client spend up to one more full
+  allowance: with 1 EUR a day and two restarts that day, up to 3 EUR. A restart is a crash, an upgrade, an orchestrator
+  moving aigw, and every config change, such as a new price or another client's settings. Shorter windows lose less: a
+  daily limit gives away at most a day's allowance per restart, a monthly one a month's. So prefer daily limits when
+  there's no store, and configure a [store](store.md#spending) for a limit that must hold. aigw logs
+  `spending limits are counted in memory: a restart resets them` at startup when that's the case.
+- **Seeing one come:** `AigwClientNearSpendingLimit` fires from 80% of any of a client's limits, and the web UI's
+  Clients page shows how much of each is used. When one is used up, aigw logs a NOTICE `spending limit reached` with
+  the client, the window and when it resets, once per window; each refused call is then a 429 with the reason
+  `spending_limit` on its log line, span and in `aigw_request_rejections_total`.
+- **Letting a client go on** before the reset means raising its limit. For a client made in the web UI that applies
+  from the next request. For one in the config file it takes a restart, which without a store also starts every
+  client from zero.
+- **Spending a limit doesn't see:** calls whose cost isn't known count as nothing.
+  `aigw_client_spending_uncounted_total` says how many there are and why. With `no_price`, add a price; with
+  `call_failed`, the calls failed, or the client left before the usage came, and the backend may still bill them. Keep
+  the limit your provider offers on its own side as well.
+- **Prices matter more with limits:** a wrong price makes a limit wrong by as much, and a price changed later doesn't
+  touch what's already counted.
 
 ## TLS and the network
 
@@ -178,14 +204,18 @@ volume and backups the access control you give the config file. A web UI `admin`
 work at once: give the role on purpose, to few people, with generated passwords, and watch
 `aigw_ui_actions_total` and the `ui action` NOTICE lines.
 
+The store also keeps what clients spent, so their limits hold across restarts. `AigwSpendingNotSaved` fires when that
+hasn't been saved for 5 minutes: limits still hold while aigw runs, but a restart would forget what wasn't saved.
+
 ## Shutdown
 
 On SIGTERM or SIGINT aigw stops accepting connections, turns `/readyz` to 503, and lets requests finish for
 `server.shutdown_grace` (30 s). Requests still running then are cancelled (their backends stop generating), counted
 in `aigw_shutdown_cut_requests_total`, and recorded with the outcome `shutdown`. Queued spans and log records are
 sent before the process exits. A separate `/metrics` listener stays up until the API has drained. With a store, the
-live view's last save and the kept sessions are written once the server has stopped, and then the store is closed; a
-store that's down by then loses them, with a WARN.
+live view's last save, what clients spent and the kept sessions are written once the server has stopped, and then the
+store is closed; a store that's down by then loses them, with a WARN, or an ERROR for what clients spent, as their
+limits then start from less than they used.
 
 ## Secrets
 
@@ -219,15 +249,16 @@ telemetry backends (Tempo, Loki), capped per attribute. Users aren't asked, and 
 the decision is the operator's. Tell your users, and give the telemetry backends the retention and access control
 that data needs.
 
-With a store, aigw keeps personal data on disk too: recent requests' client addresses and user agents (`store.live`,
-at most `store.live.max_age`; `store.live.client_details: false` leaves them out), UI user names, admins' addresses
-in the audit (`store.clients.audit_max_age`), and whatever admins type into descriptions and labels.
-[What the store holds](store.md#what-the-store-holds) lists it.
+With a store, aigw keeps personal data on disk too: recent requests' client addresses and user agents (`store.live`, at
+most `store.live.max_age`; `store.live.client_details: false` leaves them out), UI user names, admins' addresses in the
+audit (`store.clients.audit_max_age`), whatever admins type into descriptions and labels, and what each client spent a
+day (`store.spending`, some five weeks at most), which says something of a person when a client is one person's. [What
+the store holds](store.md#what-the-store-holds) lists it.
 
 ## Logs
 
-One JSON line per event on stdout (`logging.format: text` for people), with `level`, `component`, a short stable
-`msg`, and `trace_id`/`span_id` when the line belongs to a recorded trace. Levels: TRACE (every step, and bodies),
-DEBUG (each unit of work), INFO (one line per request), NOTICE (starts, stops, config loaded, backends coming up or
-going down, web UI logins and logouts, admins' actions, the store opened or back), WARN (failures aigw carries on
-from), ERROR, CRITICAL.
+One JSON line per event on stdout (`logging.format: text` for people), with `level`, `component`, a short stable `msg`,
+and `trace_id`/`span_id` when the line belongs to a recorded trace. Levels: TRACE (every step, and bodies), DEBUG (each
+unit of work), INFO (one line per request), NOTICE (starts, stops, config loaded, backends coming up or going down, web
+UI logins and logouts, admins' actions, a spending limit reached, the store opened or back), WARN (failures aigw carries
+on from), ERROR, CRITICAL.

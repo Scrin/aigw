@@ -101,6 +101,7 @@ func Run(t *testing.T, h Harness) {
 	t.Run("live", func(t *testing.T) { runLive(t, h) })
 	t.Run("sessions", func(t *testing.T) { runSessions(t, h) })
 	t.Run("clients", func(t *testing.T) { runClients(t, h) })
+	t.Run("spending", func(t *testing.T) { runSpending(t, h) })
 	t.Run("newer schema", func(t *testing.T) {
 		d, cfg := h.New(t)
 		s, _ := mustOpen(t, d, cfg)
@@ -126,6 +127,8 @@ type Faulty struct {
 	saveErr  error
 	writeErr error
 	loadErr  error
+	// spendErr and spendLoadErr fail the saves and loads of spending.
+	spendErr, spendLoadErr error
 }
 
 var _ store.Driver = (*Faulty)(nil)
@@ -167,6 +170,21 @@ func (f *Faulty) FailClientLoads(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.loadErr = err
+}
+
+// FailSpendingSaves makes saves of clients' spending fail with err; nil lets them through.
+func (f *Faulty) FailSpendingSaves(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.spendErr = err
+}
+
+// FailSpendingLoads makes reading clients' spending fail with err, while the store otherwise works; nil lets it
+// through.
+func (f *Faulty) FailSpendingLoads(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.spendLoadErr = err
 }
 
 // HangPings makes pings block, past their context, until release is called.
@@ -225,6 +243,35 @@ func (s *faultyStore) Live() store.Live { return faultyLive{Live: s.Store.Live()
 
 func (s *faultyStore) Clients() store.Clients {
 	return faultyClients{Clients: s.Store.Clients(), f: s.f}
+}
+
+func (s *faultyStore) Spending() store.Spending {
+	return faultySpending{Spending: s.Store.Spending(), f: s.f}
+}
+
+type faultySpending struct {
+	store.Spending
+	f *Faulty
+}
+
+func (s faultySpending) Load(ctx context.Context, from string) ([]store.SpendingDay, error) {
+	s.f.mu.Lock()
+	err := s.f.spendLoadErr
+	s.f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.Spending.Load(ctx, from)
+}
+
+func (s faultySpending) Save(ctx context.Context, days []store.SpendingDay, before string) error {
+	s.f.mu.Lock()
+	err := s.f.spendErr
+	s.f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.Spending.Save(ctx, days, before)
 }
 
 type faultyClients struct {

@@ -5,7 +5,6 @@ package cost
 
 import (
 	"math"
-	"strconv"
 
 	"github.com/Scrin/aigw/internal/api"
 	"github.com/Scrin/aigw/internal/config"
@@ -32,18 +31,6 @@ const (
 // tokensPerPrice is the unit prices are given in: per million tokens.
 const tokensPerPrice = 1_000_000
 
-// significantDigits bounds a computed cost: far more precision than any price has, and few enough digits that sums
-// of floats read 0.0000049 rather than 0.0000049000000000000005, the same on every signal.
-const significantDigits = 12
-
-func round(v float64) float64 {
-	r, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', significantDigits, 64), 64)
-	if err != nil {
-		return v
-	}
-	return r
-}
-
 // Breakdown is a computed cost by token class. The classes are disjoint, each token priced once.
 type Breakdown struct {
 	Input, CacheRead, CacheWrite, Output, Reasoning, Request float64
@@ -54,7 +41,7 @@ type Breakdown struct {
 
 // Total is the call's cost.
 func (b Breakdown) Total() float64 {
-	return round(b.Input + b.CacheRead + b.CacheWrite + b.Output + b.Reasoning + b.Request)
+	return config.RoundAmount(b.Input + b.CacheRead + b.CacheWrite + b.Output + b.Reasoning + b.Request)
 }
 
 // Compute prices a call's usage. Usage follows the GenAI conventions: input includes cached tokens, read and written,
@@ -69,7 +56,9 @@ func Compute(u observe.Usage, p config.PriceValues) Breakdown {
 	if answer < 0 {
 		answer, b.Clamped = 0, true
 	}
-	per := func(tokens int64, price float64) float64 { return round(float64(tokens) * price / tokensPerPrice) }
+	per := func(tokens int64, price float64) float64 {
+		return config.RoundAmount(float64(tokens) * price / tokensPerPrice)
+	}
 	b.Input = per(plain, p.Input)
 	b.CacheRead = per(u.CacheRead, p.CacheRead)
 	b.CacheWrite = per(u.CacheWrite, p.CacheWrite)
@@ -128,7 +117,7 @@ func Decide(u *observe.Usage, price *config.PriceValues, provider *api.ProviderC
 		d.Decision, d.Known, d.Amount, d.Source = DecisionProvider, true, provider.Amount, SourceProvider
 		if provider.BYOK && provider.Upstream != nil && valid(*provider.Upstream) {
 			up := *provider.Upstream
-			d.Amount = round(d.Amount + up)
+			d.Amount = config.RoundAmount(d.Amount + up)
 			d.Upstream = &up
 		}
 	}

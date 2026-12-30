@@ -17,7 +17,7 @@ Traces cover most of what happens, not strictly everything; the complete record 
 | Probes (`/healthz`, `/readyz`) | off | `telemetry.traces.probes` |
 | `/metrics` scrapes | off | `telemetry.traces.metrics_scrapes` |
 | The web UI's API requests (never its files), with the UI user who made them in `aigw.ui.user`: with the store's spans below, the trace-side record of an admin's action | off | `telemetry.traces.ui` |
-| The store's work no traced request caused: opening it, its health checks (every `store.ping_interval`), the live view's saves (every `store.live.flush_interval`) and restore, sessions kept and restored, clients loaded and reloaded, the audit's pruning, and admins' changes whose UI request isn't traced. CLIENT spans `store <operation>`, named as `aigw_store_operations_total`'s operations, with `db.system.name`, `db.operation.name` and `error.type` on failure, and no SQL or values; migrating and the copy before it are counted inside `store open`. Store work a traced request causes is a child of its span, whatever the switch | off | `telemetry.traces.store` |
+| The store's work no traced request caused: opening it, its health checks (every `store.ping_interval`), the live view's saves (every `store.live.flush_interval`) and restore, sessions kept and restored, clients loaded and reloaded, what they spent loaded and saved (every `store.spending.flush_interval` when something was), the audit's pruning, and admins' changes whose UI request isn't traced. CLIENT spans `store <operation>`, named as `aigw_store_operations_total`'s operations, with `db.system.name`, `db.operation.name` and `error.type` on failure, and no SQL or values; migrating and the copy before it are counted inside `store open`. Store work a traced request causes is a child of its span, whatever the switch | off | `telemetry.traces.store` |
 
 Deliberately not spans, and where they show instead:
 
@@ -53,13 +53,14 @@ for the events, and make sure no backend's or client's `capture_content` lowers 
 
 ## The spans of an inference request
 
-1. **SERVER** `POST /v1/chat/completions`: `http.request.method`, `http.route`, `http.response.status_code`,
-   `url.path`, `client.address` (the socket's, or `X-Forwarded-For`'s from a trusted proxy), `user_agent.original`,
-   and aigw's `aigw.client`, `aigw.api`, `aigw.model` and `aigw.alias.name` ([below](#aliases)). A refusal records its
-   real reason in `error.type`, e.g. `backend_not_allowed` or `model_not_allowed`, though the client got a plain 404
-   ([restricting models](configuration.md#restricting-models)); `store_unavailable`
-   while a configured store is down, and `auth_superseded` for a credential that checked out just as an admin deleted
-   or disabled its client.
+1. **SERVER** `POST /v1/chat/completions`: `http.request.method`, `http.route`, `http.response.status_code`, `url.path`,
+   `client.address` (the socket's, or `X-Forwarded-For`'s from a trusted proxy), `user_agent.original`, and aigw's
+   `aigw.client`, `aigw.api`, `aigw.model` and `aigw.alias.name` ([below](#aliases)). A refusal records its real reason
+   in `error.type`, e.g. `backend_not_allowed` or `model_not_allowed`, though the client got a plain 404 ([restricting
+   models](configuration.md#restricting-models)); `spending_limit`, with the used-up limit's window in
+   `aigw.spending.window` (`daily`, `weekly` or `monthly`), or `spending_currency`, for a client's [spending
+   limit](configuration.md#spending-limits); `store_unavailable` while a configured store is down, and `auth_superseded`
+   for a credential that checked out just as an admin deleted or disabled its client.
 2. **CLIENT** `chat gemma4:e2b` (`{gen_ai.operation.name} {gen_ai.request.model}`): the GenAI inference span for the
    logical call, covering every attempt and retry wait, as the backend saw it:
    - `gen_ai.operation.name` (`chat` for chat completions and responses, `embeddings`), `gen_ai.provider.name`

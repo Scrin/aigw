@@ -51,17 +51,22 @@ to start with `ui.enabled: true`: build the UI first (`npm run build` in `web/`)
   failed, its models with their figures, its model filter (`discovery.include` and `exclude`, which bound what it
   forwards too), and the aliases that point at it.
 - **Clients:** each client's source (config file or web UI), state (disabled, or held back, and for admins why),
-  backends, models (its include and exclude patterns; one for a backend the client may not use is shown struck
-  through, as inactive), capture mode, requests in flight, rates, refusals by reason, tokens, cost and when it was
-  last seen. For admins, with `store.clients`: a new client (its settings, and a token, a Basic username and password,
-  or both, each typed, generated or given as its hash), and for each client made in the UI its settings, tokens,
-  password, an export as YAML for the config file, and deletion (confirmed by typing its name); and the audit of every
-  change. A credential's field is marked so the browser doesn't fill in the admin's own password; a credential is
-  shown only until it's saved. The settings' model patterns ([restricting
-  models](configuration.md#restricting-models)) come with a preview of what the draft leaves the client, from the
-  backends' lists as they stand: how many models it sees and which, and a warning on a pattern that matches none, as a
-  misspelt model's name does. It refreshes when the form opens, when a pattern field is left, and when the backends
-  change.
+  backends, models (its include and exclude patterns; one for a backend the client may not use is shown struck through,
+  as inactive), [spending limits](configuration.md#spending-limits), capture mode, requests in flight, rates, refusals
+  by reason, tokens, cost and when it was last seen. Each spending limit has a bar with the percentage used, rounded
+  down, so 100% is a limit that's used up, and the time to its reset; the bar changes colour from 80%, the amounts show
+  on hover, and calls of unknown cost, which count as nothing, are listed below it. Without a store, it says since when
+  it's counted, if aigw started after the day, week or month did. For admins, with `store.clients`: a new client (its
+  settings, and a token, a Basic username and password, or both, each typed, generated or given as its hash), and for
+  each client made in the UI its settings, tokens, password, an export as YAML for the config file, and deletion
+  (confirmed by typing its name); and the audit of every change. A credential's field is marked so the browser doesn't
+  fill in the admin's own password; a credential is shown only until it's saved. The settings' model patterns
+  ([restricting models](configuration.md#restricting-models)) come with a preview of what the draft leaves the client,
+  from the backends' lists as they stand: how many models it sees and which, and a warning on a pattern that matches
+  none, as a misspelt model's name does. It refreshes when the form opens, when a pattern field is left, and when the
+  backends change. The form's spending limits have a field for each currency the backends bill in, by day, week and
+  month, and say which backends' calls a limit without their currency would refuse. The audit shows a limit's old and
+  new amounts.
 - **Models:** each model's requests, failures, mean duration and time to first chunk, output tokens per second,
   tokens and cost; each alias's target and whether it routes now.
 - **Status:** the version, uptime, readiness and its rule, the security relaxations, credential checks by realm and
@@ -192,9 +197,9 @@ body (`{}` when there's nothing to say); requests from other sites' pages are re
 
 | Request | Does |
 |---|---|
-| `GET clients` | Every client, with its source, state and settings, and for a client made in the UI its revision and who made and changed it; for admins also its tokens' IDs and labels, its Basic username, and why it's held back. Never a credential or a hash. Viewers may read it too, without the admins' part. |
-| `POST clients` | Makes a client: `name`, and any of `description`, `enabled`, `backends` (a list, or `null` for every backend), `models` (`{"include": [...], "exclude": [...]}` with `<backend>/<model>` patterns, either list left out for none, or `null` for every model), `max_request_body` (bytes), `forward_usage`, `sees_costs`, with `token` (`{"label", "token"}` or `{"label", "hash"}`) and/or `basic` (`{"username", "password"}` or `{"username", "password_hash"}`). 201 with the client. |
-| `PATCH clients/{name}` | Changes its settings: `revision` (as read) and the fields to change. `null` sets `max_request_body` and `sees_costs` back to the config's, `backends` to every backend and `models` to every model; `""` sets `forward_usage` back to the config's. `models` changes include and exclude together. 409 if it changed since. |
+| `GET clients` | Every client, with its source, state and settings, and for a client made in the UI its revision and who made and changed it; for admins also its tokens' IDs and labels, its Basic username, and why it's held back. Never a credential or a hash. Viewers may read it too, without the admins' part. With `costs.enabled`, also `currencies` (each currency the backends bill in, with those backends) and `time_zone` (`limits.time_zone`), for a spending limit's form. |
+| `POST clients` | Makes a client: `name`, and any of `description`, `enabled`, `backends` (a list, or `null` for every backend), `models` (`{"include": [...], "exclude": [...]}` with `<backend>/<model>` patterns, either list left out for none, or `null` for every model), `max_request_body` (bytes), `forward_usage`, `sees_costs`, `limits` (`{"spending": {"daily": {"EUR": 1}}}`, with any of `daily`, `weekly` and `monthly`, or `null` for no limit), with `token` (`{"label", "token"}` or `{"label", "hash"}`) and/or `basic` (`{"username", "password"}` or `{"username", "password_hash"}`). 201 with the client. |
+| `PATCH clients/{name}` | Changes its settings: `revision` (as read) and the fields to change. `null` sets `max_request_body` and `sees_costs` back to the config's, `backends` to every backend, `models` to every model and `limits` to no limit; `""` sets `forward_usage` back to the config's. `models` changes include and exclude together, and `limits` every window: one left out is removed. 409 if it changed since. |
 | `POST clients/preview-models` | What a draft restriction would leave a client, changing nothing: `{"backends", "models"}` as above. `visible` is what its `/v1/models` would list (`{"id"}`, with `"alias": true` for an alias); `backends` each backend's `may_use`, `ready`, `forwards`, `listed` and `allowed` counts; `patterns` each pattern's `list`, `matches` among the listed models of the backends it names (`null` while one hasn't been discovered), `inactive`, and `forwards` when a backend it names forwards names it doesn't list, which it may match too. A draft a save would refuse gets the same 400. It doesn't need the store. |
 | `DELETE clients/{name}?revision=N` | Deletes it, its tokens and password. |
 | `POST clients/{name}/tokens` | Adds a token: `{"label", "token"}` or `{"label", "hash"}`. |

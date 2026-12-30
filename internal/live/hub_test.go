@@ -17,6 +17,7 @@ import (
 	"github.com/Scrin/aigw/internal/clock"
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/observe"
+	"github.com/Scrin/aigw/internal/spend"
 	"github.com/Scrin/aigw/internal/sse"
 )
 
@@ -27,7 +28,7 @@ var t0 = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
 const testConfig = `
 clients:
-  - { name: agent, bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa"] }
+  - { name: agent, bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000aa"], limits: { spending: { daily: { EUR: 1, USD: 1.2 }, monthly: { EUR: 20, USD: 24 } } } }
   - { name: restricted, bearer_token_hashes: ["sha256:3b1f0000000000000000000000000000000000000000000000000000000000ab"], backends: [ollama], capture_content: SPAN_ONLY, models: { exclude: ["ollama/bge-m3*"] } }
 metrics: { auth: none }
 backends:
@@ -303,6 +304,39 @@ func TestStatsSendOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+// TestSpendingFollowsTheClock: a client's use of its limits goes to the pages when only the time has changed it, as at
+// midnight, and not otherwise.
+func TestSpendingFollowsTheClock(t *testing.T) {
+	f := newHub(t)
+	used := 1.0
+	f.hub.SetSpending(func(client string) []spend.Use {
+		if client != "agent" {
+			return nil
+		}
+		return []spend.Use{{Window: "daily", Used: used}}
+	})
+	snap, sub := f.hub.Subscribe()
+	first := decode[Snapshot](t, events(t, snap)["snapshot"])
+	if g := decode[GroupView](t, first.Groups.Clients["agent"]); len(g.Spending) != 1 || g.Spending[0].Used != 1 || g.Spending[0].CountedSince != nil {
+		t.Errorf("the snapshot's spending: %+v", g.Spending)
+	}
+	if g := decode[GroupView](t, first.Groups.Clients["restricted"]); g.Spending != nil {
+		t.Errorf("a client without a limit: %+v", g.Spending)
+	}
+	f.clk.Advance(time.Second)
+	f.hub.Frame(true)
+	if st := decode[StatsEvent](t, next(t, sub)["stats"]); len(st.Groups.Clients) != 0 {
+		t.Errorf("sent with nothing changed: %v", st.Groups.Clients)
+	}
+	used = 0
+	f.clk.Advance(time.Second)
+	f.hub.Frame(true)
+	st := decode[StatsEvent](t, next(t, sub)["stats"])
+	if g := decode[GroupView](t, st.Groups.Clients["agent"]); len(st.Groups.Clients) != 1 || g.Spending[0].Used != 0 {
+		t.Errorf("after the reset: %v", st.Groups.Clients)
+	}
+}
+
 func TestSubscribersGetASnapshotThenEveryFrame(t *testing.T) {
 	f := newHub(t)
 	finish(f.chat("agent", "chat"), time.Second)
@@ -497,6 +531,20 @@ func TestGolden(t *testing.T) {
 	f.hub.AuthAttempt("api", "bearer", "ok")
 	f.hub.UpstreamAttempt("ollama", "ok")
 	f.hub.TelemetryExport("traces", "ok", 10, time.Second)
+	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	used := 0.75
+	f.hub.SetSpending(func(client string) []spend.Use {
+		if client != "agent" {
+			return nil
+		}
+		return []spend.Use{
+			{Window: "daily", Used: used, Spent: map[string]float64{"EUR": 0.5, "USD": 0.3}, Uncounted: 3, Began: day, Resets: day.AddDate(0, 0, 1)},
+			{
+				Window: "monthly", Used: 1.04, Spent: map[string]float64{"EUR": 20.8}, Began: day.AddDate(0, 0, -8), Resets: day.AddDate(0, 0, 23),
+				CountedSince: day.Add(-15 * time.Hour),
+			},
+		}
+	})
 	done := f.chat("agent", "chat")
 	done.Responding(200)
 	f.clk.Advance(250 * time.Millisecond)
@@ -518,6 +566,7 @@ func TestGolden(t *testing.T) {
 	running.Chunk()
 	running.Chunk()
 	f.clk.Advance(600 * time.Millisecond)
+	used = 0
 	f.hub.Frame(true)
 	ev := next(t, sub)
 	golden(t, "snapshot.json", events(t, snap)["snapshot"])
@@ -531,11 +580,12 @@ func TestGolden(t *testing.T) {
 	f.hub.StoreRefused("api")
 	f.hub.ShuttingDown(true)
 	f.hub.SetClients([]ClientView{
-		{Name: "agent", CaptureContent: "inherit", Source: "file", Enabled: true},
+		FileClientView(f.hub.cfg.Clients[0]),
 		{Name: "restricted", Backends: []string{"ollama"}, Models: &ModelsView{Exclude: []string{"ollama/bge-m3*"}}, CaptureContent: "SPAN_ONLY", Source: "file", Enabled: true},
 		{
 			Name: "ci", Backends: []string{"ollama"}, Models: &ModelsView{Include: []string{"ollama/gemma*", "vllm/qwen3*"}, Exclude: []string{"*/*-base"}},
 			CaptureContent: "inherit", Source: "store", Enabled: false, Description: "the CI pipeline",
+			Limits: &config.ClientLimits{Spending: &config.SpendingLimits{Weekly: config.Amounts{"EUR": 5}}},
 		},
 		{Name: "old", CaptureContent: "inherit", Source: "store", Enabled: true, HeldBack: "invalid"},
 	})

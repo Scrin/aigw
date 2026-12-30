@@ -30,6 +30,7 @@ handles every request; API modules know the wire formats.
 | `internal/sse` | Server-sent events, shared by every streaming API. |
 | `internal/auth` | Credential checks; the API decides where credentials are, `auth` checks them. |
 | `internal/cost` | A call's cost from its usage and the configured price, else the backend's own cost; API-neutral. |
+| `internal/spend` | The ledger of what clients spend, by day and currency, in memory; with `store.spending`, loaded at startup and saved behind. |
 | `internal/router` | Model ID or alias → backend and backend model, with the client's restriction; the watch on aliases' targets. |
 | `internal/backend` | The outbound client per backend, secrets, discovery and the model registry. |
 | `internal/observe` | The observer interfaces the core reports through, and the fixed label value sets. |
@@ -45,7 +46,7 @@ handles every request; API modules know the wire formats.
 | `internal/clients` | The client directory: the config file's clients and those made in the web UI, merged and validated into the set in force, and admins' edits, each written to the store with its audit entry before it's published. |
 
 A test keeps the boundary: `gateway`, `router`, `backend`, `auth` and `api` import no API module, no Prometheus,
-nothing of the web UI, nothing of the store and not the client directory.
+nothing of the web UI, nothing of the store, and neither the client directory nor the ledger of what clients spend.
 
 ## The web UI's live view
 
@@ -61,11 +62,11 @@ nothing and gets nothing twice. The UI being off costs nothing: no hub, no tee, 
 
 A store is optional ([store](store.md)). `internal/store` defines what every provider implements (`Driver` opens a
 store; `Store` reports what it is, answers pings and closes, and gives `Live`, which keeps the web UI's live view per
-instance, `Sessions`, which keeps its sessions over a clean restart, and `Clients`, which keeps the clients made in the
-web UI, each change written with its audit entry, and the audit) and does what they share: `Open` picks the driver,
-opens the store, takes its lock and migrates it within `store.timeout`, counting and tracing every step, so no provider
-measures itself; `Health` pings it every `store.ping_interval` and says whether it's up. Consumers use the interfaces
-and never see SQL.
+instance, `Sessions`, which keeps its sessions over a clean restart, `Clients`, which keeps the clients made in the web
+UI, each change written with its audit entry, and the audit, and `Spending`, which keeps what clients spent) and does
+what they share: `Open` picks the driver, opens the store, takes its lock and migrates it within `store.timeout`,
+counting and tracing every step, so no provider measures itself; `Health` pings it every `store.ping_interval` and says
+whether it's up. Consumers use the interfaces and never see SQL.
 
 The core doesn't know the store. The gateway and the server are given one function, the store's state, which they
 ask per request: while it says the store is down, the gateway refuses API requests before authentication, and the
@@ -83,6 +84,12 @@ gateway reads it per request (a request keeps the settings it started with), and
 tells auth (identity tables swapped atomically, the changed clients' cached password checks dropped), the metrics
 (series made for a new client, deleted with a deleted one) and the live view. The core imports neither the store nor
 the directory.
+
+What clients spend is counted in `internal/spend`, which the gateway sees as a small interface: is a limit used up,
+charge this, this one's cost isn't known. The ledger holds an amount per client, day and currency; weeks and months are
+sums of days, so nothing resets on a timer, and a limit changed at any moment applies to what was really spent. How much
+of a limit is used is one function, `config.Amounts.Used`, which the gateway's refusals, the metrics and the web UI all
+go through. With a store, absolute day totals are saved behind, so a save repeated after a failure can't count twice.
 
 Adding a provider takes a config block, a package that implements `Driver` (on `sqlstore` if it speaks SQL), its
 migration files, one line in `cmd/aigw`'s list of drivers, rows in the docs, and `storetest.Run` passing. Migrations
@@ -113,8 +120,9 @@ For `POST /v1/chat/completions`:
    `check-config` all decide.
    From here on the request is recorded under the model it resolved to, with the alias beside it: aliases are
    resolved before any API module is involved, so modules know nothing of them and every API gets them.
-5. The path: straight through when the backend speaks the client's API; else through a translator from the
-   client's API to one the backend speaks; else a clear error.
+5. The path: straight through when the backend speaks the client's API; else through a translator from the client's API
+   to one the backend speaks; else a clear error. Then the client's spending limit, unless the model is priced at 0: 403
+   when the limit has no amount in the backend's currency, 429 when it's used up.
 6. The outbound side prepares the upstream body: the backend's model name, and for OpenAI streams
    `stream_options.include_usage`.
 7. The core starts the GenAI CLIENT span for the logical call, then makes attempts, each with its own HTTP CLIENT
@@ -126,8 +134,8 @@ For `POST /v1/chat/completions`:
    presenter. A translator, if any, converts what the backend sent into the client's API; then the inbound side's
    presenter shapes it for the client (the model's name, usage the client didn't ask for held back, the cost in the
    usage object). Streams go event by event, flushed after each.
-9. The core ends the spans, records the GenAI, cost and request metrics through the observers, captures content if
-   the call's mode says so, and writes the request's log line.
+9. The core ends the spans, records the GenAI, cost and request metrics through the observers, adds the cost to what
+   the client spent, captures content if the call's mode says so, and writes the request's log line.
 
 Observation reads the backend's side, before anything is translated, so a translated call is measured exactly as a
 direct one, in the backend's terms.

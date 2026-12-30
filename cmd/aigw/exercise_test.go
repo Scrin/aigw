@@ -53,6 +53,7 @@ func TestEveryMetricIsExercised(t *testing.T) {
 	x.discovery()
 	x.aliases()
 	x.costs()
+	x.spending()
 	x.sampling()
 	x.cors()
 	x.ui()
@@ -145,6 +146,7 @@ clients:
   - { name: loud, bearer_token_hashes: [%q], capture_content: SPAN_AND_EVENT }
   - { name: tiny, bearer_token_hashes: [%q], max_request_body: 64 }
   - { name: guest, backends: [main] }
+  - { name: spender, bearer_token_hashes: [%q], limits: { spending: { daily: { EUR: 1 }, weekly: { EUR: 2 }, monthly: { EUR: 4 } } } }
 metrics: { auth: { bearer_token_hashes: [%q] } }
 retries: { max: 1, initial_backoff: 1ms, max_backoff: 5ms, on_status: [429, 500, 502, 503, 504] }
 discovery: { interval: 40ms, timeout: 150ms }
@@ -202,8 +204,9 @@ store:
   live: { enabled: true, flush_interval: 100ms }
   sessions: { enabled: true }
   clients: { enabled: true }
+  spending: { flush_interval: 50ms }
 `, auth.HashToken("aigw_agent"), auth.HashToken("aigw_restricted"), pwAlice, pwBob, auth.HashToken("aigw_loud"),
-		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
+		auth.HashToken("aigw_tiny"), auth.HashToken("aigw_spender"), auth.HashToken("aigw_metrics"), x.otlp.URL, mainURL, ca, x.slow.BaseURL(), x.flaky.BaseURL(),
 		closedPort(t), closedPort(t), x.priced.BaseURL(), pwAlice, auth.HashToken("aigw_ui_carol"), auth.HashToken("aigw_ui_dave"), filepath.Join(dir, "aigw.db"))
 	file := filepath.Join(dir, "aigw.yaml")
 	if err := os.WriteFile(file, []byte(cfg), 0o600); err != nil {
@@ -509,6 +512,52 @@ func (x *exercise) costs() {
 	c, _ := x.chat(agent, "priced/p1", "")
 	x.expect("a priced call that fails", c, 400)
 	x.waitMetric("the costs recorded", "aigw_cost_clamped_total", map[string]string{"aigw_backend": "priced"})
+}
+
+// spending uses up a client's spending limit: calls whose cost isn't known count beside it, a backend that bills in
+// another currency is refused, and once a call's cost passes the limit, so is the next one. Saves of what was spent
+// fail, and recover.
+func (x *exercise) spending() {
+	spender := bearer("aigw_spender")
+	for _, s := range []struct {
+		reason, model, extra string
+		step                 testutil.Step
+		status               int
+	}{
+		{reason: "no_price", model: "priced/p2", status: 200},
+		{reason: "bad_provider_cost", model: "priced/p2", step: testutil.Step{Usage: `{"prompt_tokens":4,"completion_tokens":2,"cost":"x"}`}, status: 200},
+		{reason: "no_usage", model: "priced/p1", extra: `,"stream":true`, step: testutil.Step{NoUsage: true}, status: 200},
+		{reason: "call_failed", model: "priced/p1", step: testutil.Step{Status: 400}, status: 400},
+	} {
+		x.priced.Script(s.step)
+		c, _ := x.chat(spender, s.model, s.extra)
+		x.expect(s.reason, c, s.status)
+		x.waitMetric(s.reason, "aigw_client_spending_uncounted_total", map[string]string{"aigw_client": "spender", "reason": s.reason})
+	}
+	c, _ := x.chat(spender, "main/m1", "")
+	x.expect("spending_currency", c, 403)
+	x.faulty.FailSpendingSaves(errors.New("disk full"))
+	x.priced.Script(testutil.Step{Usage: `{"prompt_tokens":4,"completion_tokens":2,"cost":1.5}`})
+	c, _ = x.chat(spender, "priced/p2", "")
+	x.expect("a call that passes the limit", c, 200)
+	x.waitMetric("the daily limit used up", "aigw_client_spending_ratio", map[string]string{"aigw_client": "spender", "window": "daily"})
+	for window, want := range map[string]float64{"daily": 1.5, "weekly": 0.75, "monthly": 0.375} {
+		if v := x.metric("aigw_client_spending_ratio", map[string]string{"aigw_client": "spender", "window": window}); v != want {
+			x.t.Errorf("%s spending %v, want %v", window, v, want)
+		}
+	}
+	c, body := x.chat(spender, "priced/p1", "")
+	x.expect("spending_limit", c, 429)
+	if !strings.Contains(body, "insufficient_quota") {
+		x.t.Errorf("the refusal's body: %s", body)
+	}
+	x.waitMetric("spending that can't be saved", "aigw_spending_unsaved_clients", nil)
+	x.faulty.FailSpendingSaves(nil)
+	for deadline := time.Now().Add(10 * time.Second); x.metric("aigw_spending_unsaved_clients", nil) != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			x.t.Fatalf("saves of spending didn't recover\n%s", x.logs)
+		}
+	}
 }
 
 func (x *exercise) sampling() {
@@ -962,12 +1011,16 @@ func labelSets() map[string]map[string][]string {
 		"aigw_upstream_connect_duration_seconds": {"phase": {"dns", "connect", "tls"}},
 		"aigw_discovery_model_changes_total":     {"change": {"added", "removed"}},
 		"aigw_cors_requests_total":               {"kind": {"preflight", "request"}, "result": {"allowed", "denied"}},
-		// sessions_clear needs store.sessions off (TestLiveViewKeptAcrossRestart); backup an existing store with
+		// aigw_client_spending_ratio's windows are checked where they're used up: a day may end before this looks.
+		"aigw_client_spending_uncounted_total": {"reason": observe.UncountedReasons},
+		// sessions_clear needs store.sessions off (TestLiveViewKeptAcrossRestart), and spending_clear store.spending off
+		// (TestSpendingAcrossRestarts); backup an existing store with
 		// migrations to apply, locked a second aigw on the store, and conflict and not_found a change the directory
 		// didn't already refuse, such as another instance's (internal/store's tests).
 		"aigw_store_operations_total": {"operation": {
 			"open", "migrate", "ping", "live_load", "live_save", "live_reset", "sessions_load", "sessions_save", "clients_load",
 			"clients_revision", "client_create", "client_update", "client_delete", "audit_record", "audit_read", "audit_prune",
+			"spending_load", "spending_save",
 		}, "outcome": {"ok", "error", "timeout"}},
 		"aigw_ui_actions_total":    {"action": observe.UIActions, "result": observe.UIActionResults},
 		"aigw_store_refused_total": {"surface": observe.StoreSurfaces},

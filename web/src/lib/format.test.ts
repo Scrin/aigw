@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { formatAgo, formatCost, formatCosts, formatPercent, formatRate, formatSeconds, formatUptime } from './format'
+import {
+  formatAgo,
+  formatCost,
+  formatCosts,
+  formatPercent,
+  formatRate,
+  formatSeconds,
+  formatUntil,
+  formatUptime,
+} from './format'
 
 describe('formatting', () => {
   it('reads durations as people do', () => {
@@ -31,5 +40,7 @@ describe('formatting', () => {
     expect(formatAgo('2026-12-09T09:59:55Z', now)).toBe('5 s ago')
     expect(formatAgo(undefined, now)).toBe('never')
     expect(formatUptime('2026-12-07T08:00:00Z', now)).toBe('2 d 2 h')
+    expect(formatUntil('2026-12-10T00:00:00Z', now)).toBe('14 h 0 min')
+    expect(formatUntil('2026-12-09T09:59:59Z', now)).toBe('0 s')
   })
 })

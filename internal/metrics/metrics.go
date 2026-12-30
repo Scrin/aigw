@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -15,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/Scrin/aigw/internal/config"
+	"github.com/Scrin/aigw/internal/observe"
 	"github.com/Scrin/aigw/internal/version"
 )
 
@@ -148,6 +150,11 @@ type Metrics struct {
 	bounds       Bounds
 	known        map[string][]string
 
+	// Spending limits. spendingRatios reads how much of each is used, at each scrape; nil before SpendingRatios is set.
+	spendingUncounted *prometheus.CounterVec
+	spendingUnsaved   prometheus.Gauge
+	spendingRatios    atomic.Pointer[func() []observe.SpendingRatio]
+
 	// Config, build and lifecycle.
 	buildInfo      *prometheus.GaugeVec
 	configInfo     *prometheus.GaugeVec
@@ -271,6 +278,10 @@ func New(cfg *config.Config) *Metrics {
 	m.heldBack = m.gauge("aigw_clients_held_back", "Clients in the store not loaded, by reason (file_defines: the config file defines a client of that name; invalid: no longer valid against the file).", "reason")
 	m.uiActions = m.counter("aigw_ui_actions_total", "Admin actions in the web UI, by action and result.", "action", "result")
 
+	m.spendingRatio("aigw_client_spending_ratio", "How much of a client's spending limit is used, by window (daily, weekly, monthly): 1 is all of it. Read at each scrape. No series with metrics.labels.client off.")
+	m.spendingUncounted = m.counter("aigw_client_spending_uncounted_total", "Calls of clients with a spending limit whose cost isn't known, so they count as nothing against it, by client and reason (no_price, no_usage, bad_provider_cost, call_failed).", "aigw_client", "reason")
+	m.spendingUnsaved = m.gauge1("aigw_spending_unsaved_clients", "Clients whose spending the last save to the store couldn't write; 0 once a save succeeds, and always without store.spending.")
+
 	m.storeInfo = m.gauge("aigw_store_info", "The store aigw keeps state in, by driver; always 1. No series without a store.", "driver")
 	m.storeSchema = m.gauge1("aigw_store_schema_version", "The store's schema version.")
 	m.storeSize = m.gauge1("aigw_store_size_bytes", "The store's size, as the last successful ping found it, when the provider can tell.")
@@ -327,6 +338,34 @@ func (m *Metrics) gauge(name, help string, labels ...string) *prometheus.GaugeVe
 	m.reg.MustRegister(g)
 	return g
 }
+
+// spendingRatio defines the one metric that's read from its source at each scrape, rather than set as things happen: a
+// limit's use falls to 0 when its window begins again, without a call to set it.
+func (m *Metrics) spendingRatio(name, help string) {
+	labels := []string{"aigw_client", "window"}
+	m.def(name, "gauge", help, labels)
+	m.reg.MustRegister(&ratioCollector{m: m, desc: prometheus.NewDesc(name, help, labels, nil)})
+}
+
+type ratioCollector struct {
+	m    *Metrics
+	desc *prometheus.Desc
+}
+
+func (c *ratioCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
+
+func (c *ratioCollector) Collect(ch chan<- prometheus.Metric) {
+	read := c.m.spendingRatios.Load()
+	if read == nil || !c.m.labels.Client { // without the client label, one series can't say whose limit it is
+		return
+	}
+	for _, r := range (*read)() {
+		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, r.Used, r.Client, r.Window)
+	}
+}
+
+// SpendingRatios sets where aigw_client_spending_ratio reads from.
+func (m *Metrics) SpendingRatios(read func() []observe.SpendingRatio) { m.spendingRatios.Store(&read) }
 
 func (m *Metrics) gauge1(name, help string) prometheus.Gauge {
 	m.def(name, "gauge", help, nil)

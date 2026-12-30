@@ -24,6 +24,7 @@ import (
 	"github.com/Scrin/aigw/internal/config"
 	"github.com/Scrin/aigw/internal/logging"
 	"github.com/Scrin/aigw/internal/observe"
+	"github.com/Scrin/aigw/internal/spend"
 	"github.com/Scrin/aigw/internal/sse"
 	"github.com/Scrin/aigw/internal/store"
 )
@@ -114,6 +115,8 @@ type Hub struct {
 	// clientList is every client once SetClients has given them; dirtyClients sends it.
 	clientList   []ClientView
 	dirtyClients bool
+	// spending is how much of each of a client's spending limits is used; nil when nothing counts it.
+	spending func(client string) []spend.Use
 	// resnap sends every stream a fresh snapshot in the next frame: after a reset, nothing short of one will do.
 	resnap bool
 }
@@ -903,8 +906,8 @@ func (h *Hub) groupsNow(now time.Time) groupCache {
 		}
 	}
 	lat := h.latency(now)
-	view := func(g *group, latency *Latency) json.RawMessage {
-		v := GroupView{Totals: g.t, Active: active[g], Streams: streams[g], Latency: latency}
+	view := func(g *group, latency *Latency, spending []SpendingView) json.RawMessage {
+		v := GroupView{Totals: g.t, Active: active[g], Streams: streams[g], Latency: latency, Spending: spending}
 		v.Rates = RateWindows{S10: g.ring.rates(now, rateWindows[0]), M1: g.ring.rates(now, rateWindows[1]), M5: g.ring.rates(now, rateWindows[2])}
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -913,7 +916,7 @@ func (h *Hub) groupsNow(now time.Time) groupCache {
 		return b
 	}
 	c := groupCache{
-		global: view(h.global, lat[""]), backends: map[string]json.RawMessage{}, clients: map[string]json.RawMessage{},
+		global: view(h.global, lat[""], nil), backends: map[string]json.RawMessage{}, clients: map[string]json.RawMessage{},
 		models: map[string]json.RawMessage{}, aliases: map[string]json.RawMessage{},
 	}
 	for k, g := range h.backends {
@@ -921,18 +924,42 @@ func (h *Hub) groupsNow(now time.Time) groupCache {
 		if l == nil {
 			l = &Latency{}
 		}
-		c.backends[k] = view(g, l)
+		c.backends[k] = view(g, l, nil)
 	}
 	for k, g := range h.clients {
-		c.clients[k] = view(g, nil)
+		c.clients[k] = view(g, nil, h.spendingOf(k))
 	}
 	for k, g := range h.models {
-		c.models[k] = view(g, nil)
+		c.models[k] = view(g, nil, nil)
 	}
 	for k, g := range h.aliases {
-		c.aliases[k] = view(g, nil)
+		c.aliases[k] = view(g, nil, nil)
 	}
 	return c
+}
+
+// SetSpending gives the view how much of each of a client's spending limits is used, read once a slot: it falls back
+// to 0 when a day, week or month begins, with nothing to say so.
+func (h *Hub) SetSpending(uses func(client string) []spend.Use) {
+	h.mu.Lock()
+	h.spending = uses
+	h.mu.Unlock()
+}
+
+// spendingOf is how much of a client's spending limits is used, as the UI shows it. Under h.mu.
+func (h *Hub) spendingOf(client string) []SpendingView {
+	if h.spending == nil {
+		return nil
+	}
+	var out []SpendingView
+	for _, u := range h.spending(client) {
+		v := SpendingView{Window: u.Window, Used: u.Used, Spent: u.Spent, Uncounted: u.Uncounted, Began: u.Began, Resets: u.Resets}
+		if !u.CountedSince.IsZero() {
+			v.CountedSince = &u.CountedSince
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 // latency is the duration and time to first chunk of the routed calls among the recent requests that ended in the
@@ -1140,7 +1167,7 @@ func FileClientView(c config.Client) ClientView {
 	if capture == "" {
 		capture = "inherit"
 	}
-	return ClientView{Name: c.Name, Backends: c.Backends, Models: ModelsOf(c.Models), CaptureContent: capture, Source: config.SourceFile, Enabled: true}
+	return ClientView{Name: c.Name, Backends: c.Backends, Models: ModelsOf(c.Models), Limits: c.Limits, CaptureContent: capture, Source: config.SourceFile, Enabled: true}
 }
 
 // SetClients follows the clients as admins change them: every page gets the new list, and the totals of a client

@@ -21,15 +21,18 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
 - **Costs, as OpenRouter reports them.** Each call's cost, from prices you set per backend (in its own currency) or
   from the backend's own report, goes into the response's `usage.cost` and onto the span, the log line and the
   metrics, so clients that show OpenRouter's costs show aigw's.
+- **Spending limits.** A client can be limited to an amount of money a day, a week and a month, each resetting by
+  itself. A limit can hold several currencies as one allowance (1 EUR or 1.20 USD, or part of each), so it works across
+  backends that bill differently ([how](docs/configuration.md#spending-limits)).
 - **Traced end to end.** OTLP traces (HTTP or gRPC) to Tempo or any collector, following the GenAI conventions. A
   client's W3C trace context is continued and passed to the backend, and every response carries its trace ID.
   Prompts and responses can be captured, by the operator's decision only.
 - **A live web UI.** Requests in flight and just finished, tokens, rates, latency, costs, backends and clients, as
   they happen, over one stream per page; with its own users (read-only viewers, and admins who can manage clients
   with a store), off by default ([web UI](docs/web-ui.md)).
-- **Stateless unless you want state.** No database by default. An optional store (SQLite) keeps the web UI's view
-  and logins across restarts, and lets admins add, change and revoke clients in the web UI without a restart, with an
-  audit of every change; with a store, aigw runs only while it works ([store](docs/store.md)).
+- **Stateless unless you want state.** No database by default. An optional store (SQLite) keeps the web UI's view and
+  logins and what clients spent across restarts, and lets admins add, change and revoke clients in the web UI without a
+  restart, with an audit of every change; with a store, aigw runs only while it works ([store](docs/store.md)).
 - **Configurable, with sane defaults.** A ten-line config works and is secure; nearly every limit, timeout, retry and
   switch can be changed, per backend or per client where it makes sense.
 - **Room to grow.** The core doesn't depend on any one API: Anthropic-compatible clients and backends, with

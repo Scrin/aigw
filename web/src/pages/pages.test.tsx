@@ -127,6 +127,31 @@ describe('the pages', () => {
     expect(within(agent).getByText('every model')).toBeInTheDocument()
   })
 
+  it("how much of each client's spending limits is used", async () => {
+    await live('/clients')
+    FakeEventSource.last.emit('snapshot', fixtures.snapshot) // before the day ended in the stats
+    const agent = screen.getByRole('link', { name: 'agent' }).closest('tr')!
+    const day = within(agent).getByRole('meter', { name: 'agent: spending this day' })
+    expect(day).toHaveAttribute('aria-valuenow', '75')
+    expect(day.parentElement).toHaveAttribute('title', '€0.5 of €1.00\nUS$0.3 of US$1.20')
+    expect(day.parentElement).toHaveTextContent(/^day 75%resets in 13 h 59 min/)
+    expect(day.parentElement).toHaveTextContent('+3 calls of unknown cost')
+    // Over its limit, and counted only since aigw started, which is after the month did.
+    const month = within(agent).getByRole('meter', { name: 'agent: spending this month' })
+    expect(month).toHaveAttribute('aria-valuenow', '100')
+    expect(month.parentElement).toHaveTextContent('month 104% used up')
+    expect(month.parentElement).toHaveTextContent(/counted since 8 Dec 2026, .*, when aigw started/)
+    const restricted = screen.getByRole('link', { name: 'restricted' }).closest('tr')!
+    expect(within(restricted).getByText('no limit')).toBeInTheDocument()
+    // The next day begins without a call.
+    FakeEventSource.last.emit('stats', fixtures.stats)
+    expect(day).toHaveAttribute('aria-valuenow', '0')
+    // A client whose use isn't known yet shows its limit.
+    FakeEventSource.last.emit('clients', fixtures.clients)
+    const ci = (await screen.findByText('the CI pipeline')).closest('tr')!
+    expect(within(ci).getByText('5 EUR')).toBeInTheDocument()
+  })
+
   it('the clients, models and aliases', async () => {
     await live('/clients')
     expect(screen.getByRole('link', { name: 'agent' })).toBeInTheDocument()

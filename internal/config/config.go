@@ -39,6 +39,7 @@ type Config struct {
 	Backends          []Backend        `yaml:"backends"`
 	Aliases           []Alias          `yaml:"aliases"`
 	Costs             Costs            `yaml:"costs"`
+	Limits            Limits           `yaml:"limits"`
 	Store             Store            `yaml:"store"`
 	Telemetry         Telemetry        `yaml:"telemetry"`
 	Logging           Logging          `yaml:"logging"`
@@ -173,6 +174,7 @@ type Client struct {
 	MaxRequestBody    *ByteSize        `yaml:"max_request_body"`
 	Streaming         *ClientStreaming `yaml:"streaming"`
 	Costs             *ClientCosts     `yaml:"costs"`
+	Limits            *ClientLimits    `yaml:"limits"`
 }
 
 // ModelFilter is a client's model restriction: patterns <backend>/<model> a model must match one of (any model, when
@@ -526,6 +528,7 @@ type Store struct {
 	Live         StoreLive     `yaml:"live"`
 	Sessions     StoreSessions `yaml:"sessions"`
 	Clients      StoreClients  `yaml:"clients"`
+	Spending     StoreSpending `yaml:"spending"`
 }
 
 // StoreClients lets admins make clients in the web UI, kept in the store and in force at once.
@@ -559,6 +562,14 @@ type StoreLive struct {
 // StoreSessions keeps the web UI's sessions across a clean restart.
 type StoreSessions struct {
 	Enabled bool `yaml:"enabled"`
+}
+
+// StoreSpending keeps what clients spent across restarts, so their spending limits hold over one.
+type StoreSpending struct {
+	// Enabled is whether it's kept; unset is on with a store.
+	Enabled *bool `yaml:"enabled"`
+	// FlushInterval is how often what was spent is saved: the most a crash can lose.
+	FlushInterval Duration `yaml:"flush_interval"`
 }
 
 // The store drivers.
@@ -744,6 +755,8 @@ func Default() *Config {
 		},
 		// US dollars by default: OpenRouter reports costs in them, and clients that show its costs assume them.
 		Costs: Costs{Enabled: true, Responses: true, Currency: "USD"},
+		// The same days wherever aigw runs, and whatever daylight saving does.
+		Limits: Limits{TimeZone: "UTC"},
 		Store: Store{
 			// Far above what a healthy local disk needs for any one operation, short enough that a hung store shows.
 			Timeout: Duration(10 * time.Second),
@@ -776,6 +789,9 @@ func Default() *Config {
 				// A year of who changed what, the period audits usually ask about.
 				AuditMaxAge: Duration(365 * 24 * time.Hour),
 			},
+			// What a crash loses is spent for nothing, so it's short; a save writes a few rows, and only when something
+			// was spent.
+			Spending: StoreSpending{FlushInterval: Duration(time.Second)},
 		},
 		Logging: Logging{Level: "info", Format: "json", RequestLine: true},
 	}
@@ -811,7 +827,7 @@ func Parse(b []byte) (*Config, error) {
 // emptyRestrictions finds restrictions whose key is there but empty: a YAML null, as when every entry is commented
 // out. It decodes to no list, the same as leaving the key out, which allows everything: a restriction would fail
 // open. The decoded config can't tell the two apart, so this reads the document itself. It covers a client's
-// backends, models and models.include, and a backend's discovery.include.
+// backends, models, models.include and limits, and a backend's discovery.include.
 func emptyRestrictions(b []byte) error {
 	var root yaml.Node
 	_ = yaml.Unmarshal(b, &root) // the strict decoder has already accepted the document
@@ -849,6 +865,23 @@ func emptyRestrictions(b []byte) error {
 				errs = append(errs, fmt.Errorf("%s.models: has no entries, which would allow every model: list include or exclude patterns, or remove the key", key))
 			case m != nil && empty(mapValue(m, "include")):
 				errs = append(errs, fmt.Errorf("%s.models.include: has no entries, which would allow every model: list the patterns the client may use, or remove the key", key))
+			}
+			noLimit := func(n *yaml.Node, at, set string) bool {
+				if empty(n) {
+					errs = append(errs, fmt.Errorf("%s.%s: has no entries, which would mean no limit: set %s, or remove the key", key, at, set))
+				}
+				return n == nil || empty(n)
+			}
+			l := mapValue(item, "limits")
+			if noLimit(l, "limits", "limits.spending") {
+				continue
+			}
+			sp := mapValue(l, "spending")
+			if noLimit(sp, "limits.spending", "daily, weekly or monthly") {
+				continue
+			}
+			for _, w := range []string{WindowDaily, WindowWeekly, WindowMonthly} {
+				noLimit(mapValue(sp, w), "limits.spending."+w, "amounts by currency, e.g. { EUR: 1 }")
 			}
 		}
 	}
