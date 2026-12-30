@@ -43,7 +43,7 @@ func (l liveStore) Load(ctx context.Context, instance string, q store.LiveQuery)
 		}
 		st.Others = append(st.Others, o)
 	}
-	if err := others.Close(); err != nil {
+	if err := others.Err(); err != nil {
 		return st, err
 	}
 	if !st.Found {
@@ -66,7 +66,7 @@ func (l liveStore) Load(ctx context.Context, instance string, q store.LiveQuery)
 		r.ID, r.Ended = uint64(id), fromMS(ended) //nolint:gosec // an ID the store was given
 		st.Requests = append(st.Requests, r)
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return st, err
 	}
 	rows, err = l.db.QueryContext(ctx, "SELECT kind, name, doc FROM live_groups WHERE instance = ? ORDER BY kind, name", instance)
@@ -81,7 +81,7 @@ func (l liveStore) Load(ctx context.Context, instance string, q store.LiveQuery)
 		}
 		st.Groups = append(st.Groups, g)
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return st, err
 	}
 	rows, err = l.db.QueryContext(ctx, "SELECT kind, name, at, doc FROM live_slots WHERE instance = ? AND at >= ? ORDER BY kind, name, at",
@@ -99,7 +99,7 @@ func (l liveStore) Load(ctx context.Context, instance string, q store.LiveQuery)
 		sl.At = fromMS(at)
 		st.Slots = append(st.Slots, sl)
 	}
-	return st, rows.Close()
+	return st, rows.Err()
 }
 
 func (l liveStore) Save(ctx context.Context, instance string, b store.LiveBatch) error {
@@ -217,7 +217,7 @@ func (s sessionStore) Take(ctx context.Context, instance string) ([]store.Sessio
 		}
 		out = append(out, x)
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM ui_sessions WHERE instance = ?", instance); err != nil {

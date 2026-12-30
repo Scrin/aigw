@@ -107,7 +107,7 @@ func (c clientStore) List(ctx context.Context) ([]store.Client, int64, error) {
 		byName[cl.Name] = len(out)
 		out = append(out, cl)
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 	rows, err = tx.QueryContext(ctx, "SELECT id, client, hash, label, created_at, created_by FROM client_tokens ORDER BY client, created_at, id")
@@ -127,7 +127,7 @@ func (c clientStore) List(ctx context.Context) ([]store.Client, int64, error) {
 			out[i].Tokens = append(out[i].Tokens, t)
 		}
 	}
-	return out, rev, rows.Close()
+	return out, rev, rows.Err()
 }
 
 // jsonList reads a list kept as a JSON array: nil for NULL, and never nil for an array, even an empty one, so a list
@@ -324,7 +324,7 @@ func (c clientStore) Audit(ctx context.Context, q store.AuditQuery) ([]store.Aud
 		a.At = fromMS(at)
 		out = append(out, a)
 	}
-	return out, rows.Close()
+	return out, rows.Err()
 }
 
 func (c clientStore) PruneAudit(ctx context.Context, before time.Time) (int, error) {

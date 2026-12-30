@@ -37,6 +37,10 @@ Configs without limits behave as before.
   `store.spending` from the config.
 - **With a store configured, what each client spends is now kept in it**, by day and currency, for some five weeks at
   most, whether or not it has a limit. `store.spending.enabled: false` keeps nothing.
+- **Fixed: a read of the store that failed part of the way passed for a complete one.** After a disk error or a read past
+  `store.timeout`, aigw could start with some of the clients made in the web UI missing, or without some of their tokens
+  (their credentials were refused), show a shorter audit or live view, or lose kept sessions. Such a read now fails like
+  any other: aigw doesn't start without all its clients, and sessions stay in the store.
 
 ### Settings
 

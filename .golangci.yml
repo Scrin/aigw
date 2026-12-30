@@ -10,6 +10,7 @@ linters:
     - misspell
     - nilerr
     - noctx
+    - rowserrcheck
     - unconvert
     - unparam
     - usestdlibvars
