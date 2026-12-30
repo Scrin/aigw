@@ -8,8 +8,8 @@ with no shell, for `linux/amd64` and `linux/arm64`. It reads `/etc/aigw/aigw.yam
 
 | Tag | Is | Use it for |
 |---|---|---|
-| `v<version>`, e.g. `v0.3.0` | one release, never moved | pinning exactly |
-| `<major>.<minor>`, e.g. `0.3` | the newest release of that minor version | following fixes within it |
+| `v<version>`, e.g. `v0.5.0` | one release, never moved | pinning exactly |
+| `<major>.<minor>`, e.g. `0.5` | the newest release of that minor version | following fixes within it |
 | `latest` | the newest release | trying aigw out |
 | `edge` | the main branch, rebuilt on every change | testing what's next; not for production |
 | `sha-<commit>` | one commit of the main branch | pinning a build of `edge` |
@@ -21,10 +21,10 @@ volume: add `-v aigw-data:/var/lib/aigw` with a store ([store](store.md#sqlite))
 docker run -d --name aigw -p 8080:8080 \
   -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro \
   -v /srv/aigw/secrets:/run/secrets:ro \
-  ghcr.io/scrin/aigw:0.3
+  ghcr.io/scrin/aigw:0.5
 ```
 
-Check a config before deploying it: `docker run --rm -v …:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.3 check-config`.
+Check a config before deploying it: `docker run --rm -v …:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.5 check-config`.
 It doesn't open the store: whether the store opens, and which clients made in the web UI a new file holds back, show
 at startup.
 The licence and third-party notices are in `/usr/share/doc/aigw/`; `aigw version --notices` prints the notices.

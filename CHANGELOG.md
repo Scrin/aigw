@@ -3,10 +3,11 @@
 What each release of aigw changed. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor
 version may change configuration or metrics, and its entry here says how.
 
-## Unreleased
+## 0.5.0
 
 Spending limits: a client can be limited to an amount of money a day, a week and a month, each resetting by itself.
-Configs without limits behave as before.
+Configs without limits behave as before. With a store, the upgrade migrates it, and it now keeps what each client
+spends, as below.
 
 ### Spending limits
 

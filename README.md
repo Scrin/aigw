@@ -43,7 +43,7 @@ client ── Authorization: Bearer <token> ──► aigw ──► ollama  (mo
 Make a client token and a `/metrics` token, and write the config:
 
 ```sh
-docker run --rm ghcr.io/scrin/aigw:0.4 token   # twice: once for the client, once for /metrics
+docker run --rm ghcr.io/scrin/aigw:0.5 token   # twice: once for the client, once for /metrics
 ```
 
 ```yaml
@@ -61,7 +61,7 @@ backends:
 ```
 
 ```sh
-docker run -d -p 8080:8080 -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.4
+docker run -d -p 8080:8080 -v /srv/aigw/aigw.yaml:/etc/aigw/aigw.yaml:ro ghcr.io/scrin/aigw:0.5
 curl -H "Authorization: Bearer aigw_…" http://localhost:8080/v1/models
 ```
 
