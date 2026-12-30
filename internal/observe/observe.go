@@ -165,6 +165,8 @@ type Discovery interface {
 	DiscoveryModelChange(backend, change string, n int)
 	// BackendState is a backend's state after a poll, or at startup for a static list.
 	BackendState(backend string, ready, up bool, models int, lastSuccess time.Time)
+	// ModelPriced is a model a poll added that a configured price applies to.
+	ModelPriced(backend, model string)
 }
 
 // Aliases is told about aliases' targets.
@@ -257,9 +259,12 @@ type CallRoute struct {
 	// Alias, Backend and BackendModel are what the name resolved to; "" where it didn't.
 	Alias, Backend, BackendModel string
 	// ModelLabel is the backend's model as the metrics label it: names a backend forwards without listing them share
-	// "other", so it's bounded.
+	// OtherModel, so it's bounded.
 	ModelLabel string
 }
+
+// OtherModel is the model label of names a backend forwards without listing them.
+const OtherModel = "other"
 
 // CallCost is a call's known cost.
 type CallCost struct {
@@ -372,6 +377,7 @@ func (Nop) GenAIEvent(string)           {}
 func (Nop) DiscoveryPoll(string, string, time.Duration)     {}
 func (Nop) DiscoveryModelChange(string, string, int)        {}
 func (Nop) BackendState(string, bool, bool, int, time.Time) {}
+func (Nop) ModelPriced(string, string)                      {}
 
 func (Nop) AliasTarget(string, string, bool) {}
 
@@ -424,8 +430,9 @@ var (
 	// GenAIEvents are the GenAI events aigw emits.
 	GenAIEvents = []string{"operation_details", "exception"}
 	// CostDecisions are how a call's cost is decided: a configured price, one replacing the backend's own cost, the
-	// backend's cost, or unknown for want of a price, of usage, or of a valid reported cost.
-	CostDecisions = []string{"local", "local_over_provider", "provider", "no_price", "no_usage", "bad_provider_cost"}
+	// backend's cost, or unknown for want of a price, of usage, or of a valid reported cost, or because the call failed
+	// first.
+	CostDecisions = []string{"local", "local_over_provider", "provider", "no_price", "no_usage", "bad_provider_cost", "call_failed"}
 	// CostSources are where a known cost came from.
 	CostSources = []string{"local", "provider"}
 	// RelaxedSettings are the security relaxations aigw reports.

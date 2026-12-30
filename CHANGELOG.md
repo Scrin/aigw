@@ -3,6 +3,21 @@
 What each release of aigw changed. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor
 version may change configuration or metrics, and its entry here says how.
 
+## Unreleased
+
+### Metrics and logs
+
+- **Changed: a call that fails or is cancelled before the backend reports usage or a cost is `call_failed`**, a new
+  value of `aigw_cost_decisions_total`'s `decision`, `aigw.cost.missing` on spans and events, and `cost_missing` on the
+  request line. It was `no_usage` with a price and `no_price` without one; those two now count only calls that
+  succeeded, or failed after their usage.
+- `aigw_cost_decisions_total{decision="no_usage"}` exists at zero for every model with a price, so `increase()` sees a
+  model's first call without usage.
+- **Update a copy of the `AigwCostWithoutUsage` alert rule together with aigw.** The shipped rule no longer subtracts
+  failed calls: `increase()` extrapolates each series on its own, so equal counts could leave a small remainder, and
+  the alert fired when calls had only failed. The old rule against this version still subtracts the failures, which
+  `no_usage` no longer includes, and so misses real calls without usage.
+
 ## 0.4.0
 
 Model restrictions: a backend can serve only some of the models it lists, and a client can be restricted to some of

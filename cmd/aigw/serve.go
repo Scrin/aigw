@@ -448,10 +448,40 @@ func bounds(cfg *config.Config, modules *api.Registry) metrics.Bounds {
 	for _, be := range cfg.Backends {
 		b.Backends = append(b.Backends, be.Name)
 	}
+	b.PricedModels = pricedModels(cfg)
 	for i := range cfg.Clients {
 		b.Clients[cfg.Clients[i].Name] = cfg.ClientSettings(&cfg.Clients[i]).Access()
 	}
 	return b
+}
+
+// pricedModels are, by backend, the models a price applies to that the config names, as the metrics label them: a static
+// list's, aliases' targets, and the one label all forwarded names share, where a price may apply to one. Discovery
+// reports the models it finds itself.
+func pricedModels(cfg *config.Config) map[string][]string {
+	out := map[string][]string{}
+	for i := range cfg.Backends {
+		s, name := cfg.Settings(&cfg.Backends[i]), cfg.Backends[i].Name
+		add := func(model string) {
+			if _, ok := s.PriceFor(model); ok {
+				out[name] = append(out[name], model)
+			}
+		}
+		if !s.DiscoveryEnabled {
+			for _, m := range s.Models {
+				add(m)
+			}
+		}
+		for _, a := range cfg.Aliases {
+			if backendName, model, _ := a.Split(); backendName == name {
+				add(model)
+			}
+		}
+		if s.ForwardUnknown && len(s.Prices) > 0 {
+			out[name] = append(out[name], observe.OtherModel)
+		}
+	}
+	return out
 }
 
 // priceSummary counts the price entries across backends and lists the currencies the backends' costs are in.

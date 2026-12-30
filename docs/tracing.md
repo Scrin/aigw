@@ -117,8 +117,8 @@ The GenAI span carries the call's cost, and so do both GenAI events ([configurat
 - for a `local` cost, its breakdown by token class: `aigw.cost.input`, `aigw.cost.cache_read`,
   `aigw.cost.cache_write`, `aigw.cost.output`, `aigw.cost.reasoning`, and the per-call `aigw.cost.request`;
 - for a BYOK cost through OpenRouter, `aigw.cost.upstream`: the provider's part of the amount;
-- when the cost isn't known, `aigw.cost.missing` instead, with the reason: `no_price`, `no_usage` or
-  `bad_provider_cost`.
+- when the cost isn't known, `aigw.cost.missing` instead, with the reason: `no_price`, `no_usage`,
+  `bad_provider_cost` or `call_failed`.
 
 With `costs.enabled: false`, none of these are set. In Loki they arrive as `aigw_cost_amount`, `aigw_cost_currency`,
 and so on.

@@ -119,6 +119,11 @@ func (d *Discoverer) Poll(ctx context.Context, b *Backend) {
 	st, ch := d.Registry.Update(b.Name, models, ok, d.Clock.Now())
 	if ch.Added > 0 {
 		d.Observer.DiscoveryModelChange(b.Name, "added", ch.Added)
+		for _, m := range st.List {
+			if _, priced := b.Settings.PriceFor(m.ID); priced {
+				d.Observer.ModelPriced(b.Name, m.ID)
+			}
+		}
 	}
 	if ch.Removed > 0 {
 		d.Observer.DiscoveryModelChange(b.Name, "removed", ch.Removed)

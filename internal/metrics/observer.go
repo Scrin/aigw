@@ -26,6 +26,9 @@ type Bounds struct {
 	APIs, InferenceAPIs, ModelAPIs []string
 	// Aliases are the aliases, each with its target's backend, in config order.
 	Aliases []AliasBound
+	// PricedModels are, by backend, the models a configured price applies to, as far as the config names them. Those a
+	// poll finds come through ModelPriced.
+	PricedModels map[string][]string
 	// Realms, Schemes, AuthResults and LogLevels, Components come from the packages that use them.
 	Realms, Schemes, AuthResults []string
 	LogLevels, Components        []string
@@ -102,6 +105,9 @@ func (m *Metrics) Init(b Bounds) {
 		m.backendReady.WithLabelValues(backend)
 		m.backendUp.WithLabelValues(backend)
 		m.backendModels.WithLabelValues(backend)
+		for _, model := range b.PricedModels[backend] {
+			m.ModelPriced(backend, model)
+		}
 	}
 	for _, s := range observe.ContentSignals {
 		m.contentCaptured.WithLabelValues(s)
@@ -408,6 +414,15 @@ func (m *Metrics) BackendState(backend string, ready, up bool, models int, lastS
 	m.backendModels.WithLabelValues(backend).Set(float64(models))
 	if !lastSuccess.IsZero() {
 		m.lastSuccess.WithLabelValues(backend).Set(float64(lastSuccess.Unix()))
+	}
+}
+
+// ModelPriced creates the series of a priced model's calls without usage at zero, so that an alert on their increase
+// sees the first one. The other decisions start with the model's first call: a series for each would be many on a
+// backend with hundreds of models, and nothing waits for their first event.
+func (m *Metrics) ModelPriced(backend, model string) {
+	if m.costs {
+		m.costDecisions.WithLabelValues(backend, m.model(model), "no_usage")
 	}
 }
 

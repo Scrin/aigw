@@ -20,6 +20,7 @@ const (
 	DecisionNoPrice           = "no_price"
 	DecisionNoUsage           = "no_usage"
 	DecisionBadProviderCost   = "bad_provider_cost"
+	DecisionCallFailed        = "call_failed"
 )
 
 // Where a known cost came from, as aigw.cost.source and the source label name it.
@@ -91,19 +92,26 @@ type Decision struct {
 	Breakdown *Breakdown
 	// Upstream is the provider's part of a BYOK cost the backend reported.
 	Upstream *float64
-	// Missing is why the cost isn't known: no_price, no_usage or bad_provider_cost.
+	// Missing is why the cost isn't known: no_price, no_usage, bad_provider_cost or call_failed.
 	Missing string
 }
 
 // Decide decides a call's cost from its usage (nil when the backend reported none), the configured price for its
-// model (nil when none applies), the cost the backend reported (nil when none), and the backend's currency.
+// model (nil when none applies), the cost the backend reported (nil when none), the backend's currency, and whether
+// the call failed or was cancelled.
 //
 // A configured price wins whenever one applies; without usage it can't be applied, and the cost is unknown rather
 // than guessed. Otherwise the backend's own cost is used, with a BYOK call's upstream charge added: what the call cost
 // in total.
-func Decide(u *observe.Usage, price *config.PriceValues, provider *api.ProviderCost, currency string) Decision {
+//
+// A failed call that ended before the backend reported what its cost needs is call_failed, whether or not a price
+// applies: no_usage and no_price are left to calls that succeeded, where they mean a backend that doesn't report usage
+// and a model without a price. A failed call whose cost is known costs what any other does.
+func Decide(u *observe.Usage, price *config.PriceValues, provider *api.ProviderCost, currency string, failed bool) Decision {
 	d := Decision{Currency: currency}
 	switch {
+	case failed && u == nil && (price != nil || provider == nil):
+		d.Decision, d.Missing = DecisionCallFailed, DecisionCallFailed
 	case price != nil && u == nil:
 		d.Decision, d.Missing = DecisionNoUsage, DecisionNoUsage
 	case price != nil:

@@ -183,6 +183,11 @@ func (t Tee) BackendState(backend string, ready, up bool, models int, lastSucces
 	t.B.BackendState(backend, ready, up, models, lastSuccess)
 }
 
+func (t Tee) ModelPriced(backend, model string) {
+	t.A.ModelPriced(backend, model)
+	t.B.ModelPriced(backend, model)
+}
+
 func (t Tee) AliasTarget(alias, backend string, available bool) {
 	t.A.AliasTarget(alias, backend, available)
 	t.B.AliasTarget(alias, backend, available)

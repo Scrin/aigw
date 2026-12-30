@@ -204,6 +204,56 @@ func TestCostDecisions(t *testing.T) {
 	})
 }
 
+// TestFailedCallsAreNotWithoutUsage: a call that fails before its usage is call_failed, with a price or without one, so
+// no_usage counts only calls that succeeded and an alert on it needs no correction for failures.
+func TestFailedCallsAreNotWithoutUsage(t *testing.T) {
+	h, eu, us := costHarness(t, "")
+	for _, c := range []struct {
+		name, model, extra string
+		step               testutil.Step
+		backend            *testutil.Fake
+	}{
+		{"an error status", "alpha/m1", "", testutil.Step{Status: 400}, eu},
+		{"a body cut short", "alpha/m1", "", testutil.Step{CutBody: true}, eu},
+		{"a stream broken off", "alpha/m1", `,"stream":true`, testutil.Step{BreakAfter: 1}, eu},
+		{"no price either", "beta/m1", "", testutil.Step{Status: 400}, us},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.backend.Script(c.step)
+			o := h.observe("/v1/chat/completions", tokenAgent, fmt.Sprintf(chatBody, c.model, c.extra))
+			if v := delta(o, "aigw_cost_decisions_total", map[string]string{"decision": "call_failed"}); v != 1 {
+				t.Errorf("call_failed counted %v times", v)
+			}
+			if v := delta(o, "aigw_cost_decisions_total", nil); v != 1 {
+				t.Errorf("%v decisions for one call", v)
+			}
+			if o.spans["chat m1"]["aigw.cost.missing"] != "call_failed" || o.line["cost_missing"] != "call_failed" {
+				t.Errorf("why it's missing: span %v, log %v", o.spans["chat m1"]["aigw.cost.missing"], o.line["cost_missing"])
+			}
+		})
+	}
+}
+
+// TestNoUsageStartsAtZero: a discovered model with a price has its no_usage series before its first call, so increase()
+// sees the first call without usage. A model without a price can't have one, and gets no series.
+func TestNoUsageStartsAtZero(t *testing.T) {
+	h, _, _ := costHarness(t, "")
+	value := func(backendName, model, decision string) float64 {
+		return testutil.MetricValue(h.metrics.Registry(), "aigw_cost_decisions_total", map[string]string{
+			"aigw_backend": backendName, "gen_ai_request_model": model, "decision": decision,
+		})
+	}
+	if v := value("alpha", "m1", "no_usage"); v != 0 {
+		t.Errorf("a priced model's no_usage: %v, want 0 (present)", v)
+	}
+	if v := value("alpha", "m2", "no_usage"); v >= 0 {
+		t.Errorf("a model without a price has a no_usage series: %v", v)
+	}
+	if v := value("beta", "m1", "no_usage"); v >= 0 {
+		t.Errorf("a backend without prices has a no_usage series: %v", v)
+	}
+}
+
 func TestCostThroughEveryAPI(t *testing.T) {
 	h, _, _ := costHarness(t, "")
 	// An alias costs what its target does, in the same currency.

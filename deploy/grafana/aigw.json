@@ -1412,7 +1412,7 @@
     {
       "type": "timeseries",
       "title": "How costs were decided",
-      "description": "local: a configured price; provider: the backend's own cost; no_price, no_usage, bad_provider_cost: no cost.",
+      "description": "local: a configured price; provider: the backend's own cost; no_price, no_usage, bad_provider_cost, call_failed: no cost.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

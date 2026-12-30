@@ -30,8 +30,10 @@ type Metrics struct {
 	defs   []Def
 	labels config.MetricLabels
 	native bool
-	durB   []float64
-	tokB   []float64
+	// costs is costs.enabled: with it off, no cost series exist.
+	costs bool
+	durB  []float64
+	tokB  []float64
 
 	// GenAI, from the semantic conventions.
 	inferenceDuration, ttfc, tpoc       *prometheus.HistogramVec
@@ -170,7 +172,7 @@ var (
 // New defines every metric, with the buckets and label switches the config sets.
 func New(cfg *config.Config) *Metrics {
 	m := &Metrics{
-		reg: prometheus.NewRegistry(), labels: cfg.Metrics.Labels, native: cfg.Metrics.NativeHistograms,
+		reg: prometheus.NewRegistry(), labels: cfg.Metrics.Labels, native: cfg.Metrics.NativeHistograms, costs: cfg.Costs.Enabled,
 		durB: cfg.Metrics.Buckets.Duration, tokB: cfg.Metrics.Buckets.Tokens,
 	}
 	m.reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
@@ -188,7 +190,7 @@ func New(cfg *config.Config) *Metrics {
 	m.embeddingsDuration = m.histogram("gen_ai_client_embeddings_duration_seconds", "GenAI client embeddings operation duration (semconv gen_ai.client.embeddings.duration).", m.durB, genaiErrLabels...)
 	m.costTotal = m.counter("aigw_cost_total", "Spend, in the currency its currency label names, by everything a GenAI call is labelled with and by where the cost came from (source: local, a configured price; provider, the backend's own).", costLabels...)
 	m.opCost = m.histogram("aigw_operation_cost", "Cost per call, in the currency its currency label names (aigw's counterpart of the proposed gen_ai.client.operation.cost).", cfg.Metrics.Buckets.Cost, costLabels...)
-	m.costDecisions = m.counter("aigw_cost_decisions_total", "How every call's cost was decided: local, local_over_provider, provider, no_price, no_usage, bad_provider_cost.", "aigw_backend", "gen_ai_request_model", "decision")
+	m.costDecisions = m.counter("aigw_cost_decisions_total", "How every call's cost was decided: local, local_over_provider, provider, no_price, no_usage, bad_provider_cost, call_failed.", "aigw_backend", "gen_ai_request_model", "decision")
 	m.costClamped = m.counter("aigw_cost_clamped_total", "Priced calls whose token counts didn't add up, so a token class was priced at 0.", "aigw_backend")
 	m.embeddingsInTok = m.histogram("gen_ai_client_embeddings_operation_input_tokens", "Input tokens per embeddings operation (semconv gen_ai.client.embeddings.operation.input_tokens).", m.tokB, genaiLabels...)
 

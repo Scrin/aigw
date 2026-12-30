@@ -505,6 +505,9 @@ func (x *exercise) costs() {
 		c, _ := x.chat(agent, s.model, s.extra)
 		x.expect(s.what, c, 200)
 	}
+	x.priced.Script(testutil.Step{Status: 400})
+	c, _ := x.chat(agent, "priced/p1", "")
+	x.expect("a priced call that fails", c, 400)
 	x.waitMetric("the costs recorded", "aigw_cost_clamped_total", map[string]string{"aigw_backend": "priced"})
 }
 

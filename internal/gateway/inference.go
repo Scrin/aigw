@@ -256,7 +256,7 @@ func (c *call) startSpan() {
 // target is bounded by the config, so it keeps its name.
 func modelLabel(r router.Route) string {
 	if r.Forwarded && r.Alias == "" {
-		return "other"
+		return observe.OtherModel
 	}
 	return r.Model
 }
@@ -728,16 +728,16 @@ func (c *call) traceBody(msg string, body []byte) {
 	}
 }
 
-// decideCost decides what the call cost from what the backend's response showed so far.
-func (c *call) decideCost(res api.Observation) cost.Decision {
-	return cost.Decide(res.Usage, c.price, res.ProviderCost, c.be.Settings.Currency)
+// decideCost decides what the call cost from what the backend's response showed so far, and whether the call failed.
+func (c *call) decideCost(res api.Observation, failed bool) cost.Decision {
+	return cost.Decide(res.Usage, c.price, res.ProviderCost, c.be.Settings.Currency, failed)
 }
 
 // presentCost hands the presenter the call's cost as soon as its usage is known, before the body or event that
 // carries the usage is presented, so the client gets the cost in the same usage object.
 func (c *call) presentCost() {
 	if c.g.cfg.Costs.Enabled {
-		c.pres.SetCost(c.decideCost(c.observer.Result()).ForClient())
+		c.pres.SetCost(c.decideCost(c.observer.Result(), false).ForClient())
 	}
 }
 
@@ -782,11 +782,11 @@ func (c *call) recordCost() {
 // finish records the call: the GenAI span's response attributes, the GenAI and request metrics, and the log line.
 func (c *call) finish() {
 	res := c.observer.Result()
-	if c.g.cfg.Costs.Enabled {
-		c.cost = c.decideCost(res)
-	}
 	if c.outcome == "ok" && res.ErrorMessage != "" {
 		c.errType = "backend_error"
+	}
+	if c.g.cfg.Costs.Enabled {
+		c.cost = c.decideCost(res, c.outcome != "ok" || c.errType != "")
 	}
 	if c.outcome == "ok" && c.req.Stream && c.streamed && res.Usage == nil {
 		c.g.obs.StreamUsageMissing(c.be.Name)

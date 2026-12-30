@@ -68,37 +68,44 @@ func TestDecide(t *testing.T) {
 		usage    *observe.Usage
 		price    *config.PriceValues
 		provider *api.ProviderCost
+		failed   bool
 		want     Decision
 	}{
-		{"a configured price", usage, price, nil, Decision{Decision: DecisionLocal, Known: true, Amount: 3, Currency: "EUR", Source: SourceLocal}},
-		{"a configured price over the backend's", usage, price, reported, Decision{Decision: DecisionLocalOverProvider, Known: true, Amount: 3, Currency: "EUR", Source: SourceLocal}},
-		{"even over a malformed one", usage, price, &api.ProviderCost{}, Decision{Decision: DecisionLocalOverProvider, Known: true, Amount: 3, Currency: "EUR", Source: SourceLocal}},
-		{"the backend's", usage, nil, reported, Decision{Decision: DecisionProvider, Known: true, Amount: 0.5, Currency: "EUR", Source: SourceProvider}},
-		{"the backend's, without usage", nil, nil, reported, Decision{Decision: DecisionProvider, Known: true, Amount: 0.5, Currency: "EUR", Source: SourceProvider}},
-		{"a price but no usage", nil, price, reported, Decision{Decision: DecisionNoUsage, Currency: "EUR", Missing: DecisionNoUsage}},
-		{"neither", usage, nil, nil, Decision{Decision: DecisionNoPrice, Currency: "EUR", Missing: DecisionNoPrice}},
-		{"a malformed reported cost", usage, nil, &api.ProviderCost{}, Decision{Decision: DecisionBadProviderCost, Currency: "EUR", Missing: DecisionBadProviderCost}},
+		{"a configured price", usage, price, nil, false, Decision{Decision: DecisionLocal, Known: true, Amount: 3, Currency: "EUR", Source: SourceLocal}},
+		{"a configured price over the backend's", usage, price, reported, false, Decision{Decision: DecisionLocalOverProvider, Known: true, Amount: 3, Currency: "EUR", Source: SourceLocal}},
+		{"even over a malformed one", usage, price, &api.ProviderCost{}, false, Decision{Decision: DecisionLocalOverProvider, Known: true, Amount: 3, Currency: "EUR", Source: SourceLocal}},
+		{"the backend's", usage, nil, reported, false, Decision{Decision: DecisionProvider, Known: true, Amount: 0.5, Currency: "EUR", Source: SourceProvider}},
+		{"the backend's, without usage", nil, nil, reported, false, Decision{Decision: DecisionProvider, Known: true, Amount: 0.5, Currency: "EUR", Source: SourceProvider}},
+		{"a price but no usage", nil, price, reported, false, Decision{Decision: DecisionNoUsage, Currency: "EUR", Missing: DecisionNoUsage}},
+		{"neither", usage, nil, nil, false, Decision{Decision: DecisionNoPrice, Currency: "EUR", Missing: DecisionNoPrice}},
+		{"a malformed reported cost", usage, nil, &api.ProviderCost{}, false, Decision{Decision: DecisionBadProviderCost, Currency: "EUR", Missing: DecisionBadProviderCost}},
+		// A failed call without usage is neither a backend that doesn't report it nor a model without a price.
+		{"a price, failed before usage", nil, price, nil, true, Decision{Decision: DecisionCallFailed, Currency: "EUR", Missing: DecisionCallFailed}},
+		{"no price, failed before usage", nil, nil, nil, true, Decision{Decision: DecisionCallFailed, Currency: "EUR", Missing: DecisionCallFailed}},
+		{"a price, failed after usage", usage, price, nil, true, Decision{Decision: DecisionLocal, Known: true, Amount: 3, Currency: "EUR", Source: SourceLocal}},
+		{"the backend's, failed", nil, nil, reported, true, Decision{Decision: DecisionProvider, Known: true, Amount: 0.5, Currency: "EUR", Source: SourceProvider}},
+		{"no price, failed after usage", usage, nil, nil, true, Decision{Decision: DecisionNoPrice, Currency: "EUR", Missing: DecisionNoPrice}},
 	}
 	for _, c := range cases {
-		got := Decide(c.usage, c.price, c.provider, "EUR")
+		got := Decide(c.usage, c.price, c.provider, "EUR", c.failed)
 		got.Breakdown = nil
 		if got != c.want {
 			t.Errorf("%s:\n got  %+v\n want %+v", c.name, got, c.want)
 		}
 	}
-	if d := Decide(usage, price, nil, "EUR"); d.Breakdown == nil || !near(d.Breakdown.Output, 2) {
+	if d := Decide(usage, price, nil, "EUR", false); d.Breakdown == nil || !near(d.Breakdown.Output, 2) {
 		t.Errorf("a computed cost keeps its breakdown: %+v", d.Breakdown)
 	}
 }
 
 func TestDecideBYOK(t *testing.T) {
 	up := 0.25
-	d := Decide(&observe.Usage{}, nil, &api.ProviderCost{Amount: 0.01, Valid: true, BYOK: true, Upstream: &up}, "USD")
+	d := Decide(&observe.Usage{}, nil, &api.ProviderCost{Amount: 0.01, Valid: true, BYOK: true, Upstream: &up}, "USD", false)
 	if !near(d.Amount, 0.26) || d.Upstream == nil || *d.Upstream != 0.25 {
 		t.Errorf("a BYOK call costs the fee and the provider's charge: %+v", d)
 	}
 	// Without BYOK, an upstream figure is informational only: cost already includes it.
-	if d := Decide(&observe.Usage{}, nil, &api.ProviderCost{Amount: 0.3, Valid: true, Upstream: &up}, "USD"); d.Amount != 0.3 || d.Upstream != nil {
+	if d := Decide(&observe.Usage{}, nil, &api.ProviderCost{Amount: 0.3, Valid: true, Upstream: &up}, "USD", false); d.Amount != 0.3 || d.Upstream != nil {
 		t.Errorf("not BYOK: %+v", d)
 	}
 }
@@ -116,7 +123,7 @@ func TestForClient(t *testing.T) {
 }
 
 func TestDecisionsMatchTheFixedSet(t *testing.T) {
-	ours := []string{DecisionLocal, DecisionLocalOverProvider, DecisionProvider, DecisionNoPrice, DecisionNoUsage, DecisionBadProviderCost}
+	ours := []string{DecisionLocal, DecisionLocalOverProvider, DecisionProvider, DecisionNoPrice, DecisionNoUsage, DecisionBadProviderCost, DecisionCallFailed}
 	if !slices.Equal(ours, observe.CostDecisions) {
 		t.Errorf("observe.CostDecisions %v, cost's %v", observe.CostDecisions, ours)
 	}
@@ -132,7 +139,7 @@ func TestComputedCostsAreTidy(t *testing.T) {
 	if b.Total() != 4.67e-06 {
 		t.Errorf("total %v", b.Total())
 	}
-	d := Decide(&observe.Usage{Input: 22, CacheRead: 17, Output: 11}, &config.PriceValues{Input: 0.1, Output: 0.4, CacheRead: 0.01, CacheWrite: 0.1, Reasoning: 0.4}, nil, "EUR")
+	d := Decide(&observe.Usage{Input: 22, CacheRead: 17, Output: 11}, &config.PriceValues{Input: 0.1, Output: 0.4, CacheRead: 0.01, CacheWrite: 0.1, Reasoning: 0.4}, nil, "EUR", false)
 	if d.Amount != 5.07e-06 {
 		t.Errorf("amount %v", d.Amount)
 	}

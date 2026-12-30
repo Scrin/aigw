@@ -159,8 +159,11 @@ every `by` list, or select one; each backend has exactly one currency, so `by (a
 
 `decision` is how a call's cost was decided: `local` (a configured price), `local_over_provider` (a configured price
 replaced the backend's own cost), `provider` (the backend's cost), `no_price` (no price applies and the backend
-reported none), `no_usage` (a price applies but the backend reported no usage, so it can't be applied) or
-`bad_provider_cost` (the backend's cost wasn't a finite number of at least 0).
+reported none), `no_usage` (a price applies and the call succeeded, but the backend reported no usage, so it can't be
+applied), `bad_provider_cost` (the backend's cost wasn't a finite number of at least 0) or `call_failed` (the call
+failed or was cancelled before the backend reported its usage or a cost, whether or not a price applies). A call has
+failed when its `error_type` is set, an error the backend reported inside a stream included. One that fails after its
+usage is priced like any other.
 
 | Metric | Type | Labels | Records |
 |---|---|---|---|
@@ -176,7 +179,8 @@ sum by (currency, aigw_backend, gen_ai_request_model) (increase(aigw_cost_total{
 ```
 
 The cost counter and histogram, and the decisions counter, start with a backend's first call, like the other GenAI
-metrics, because their model label comes from discovery.
+metrics, because their model label comes from discovery. The exception is `decision="no_usage"`, which every model with
+a price has at zero as soon as aigw knows the model, so an alert on its `increase()` sees the first such call.
 
 ## Upstream
 

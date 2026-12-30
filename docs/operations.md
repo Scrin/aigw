@@ -93,7 +93,8 @@ a test checks.
 - **Prices aren't invoices.** A `local` cost comes from the operator's price table, frozen when the call is recorded:
   changing a price is a config change and a restart, which shows in `aigw_config_info`'s hash, and doesn't touch
   costs already recorded. A `provider` cost is what the backend said it charged. Neither covers what a provider bills
-  for calls it never reported usage for, such as a stream cut off before its usage chunk (`no_usage`).
+  for calls it never reported usage for: a stream cut off before its usage chunk, or a call cancelled or timed out
+  while the backend was working on it (`call_failed`).
 - **Currencies:** each backend's costs are in its currency (`costs.currency`, or the backend's own), and aigw never
   converts. Queries and dashboards split by the `currency` label. Clients made for OpenRouter show every cost with
   `$`, so a backend priced in euros shows its euro amounts with a dollar sign there; `usage.cost_currency` tells a
@@ -106,8 +107,9 @@ a test checks.
   response passes through unchanged so clients do their own sum, as they do against OpenRouter.
 - **The dashboard's "Costs" row** shows spend by client, model and alias for one currency at a time, the cost per
   call, and calls without a cost by reason. `AigwCostWithoutUsage` fires when calls to a priced backend succeed
-  without reporting usage, so their cost goes unrecorded; there's no alert on `no_price`, which a setup without
-  prices would fire forever.
+  without reporting usage, so their cost goes unrecorded (`no_usage`). Calls that failed don't count: they're
+  `call_failed`, and `AigwHighErrorRate` covers them. There's no alert on `no_price`, which a setup without prices
+  would fire forever.
 
 ## TLS and the network
 

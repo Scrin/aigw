@@ -381,6 +381,7 @@ Where a call's cost comes from, once its usage is known:
 | … and the backend also reported a cost | the computed one; the backend's is replaced | `local` (`local_over_provider`) |
 | No configured price applies, and the backend reported a cost (as OpenRouter does) | the backend's | `provider` |
 | A configured price applies, but the backend reported no usage | unknown (`no_usage`) | |
+| The call failed or was cancelled before the backend reported usage or a cost | unknown (`call_failed`) | |
 | No configured price, and no reported cost | unknown (`no_price`) | |
 | The backend's cost isn't a finite number of at least 0 | unknown (`bad_provider_cost`), unless a price applies | |
 
